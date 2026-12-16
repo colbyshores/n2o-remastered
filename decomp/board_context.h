@@ -849,7 +849,7 @@ u32 *func_8002AA54(u32 *, u8 *, u8 *, s32);
 u32 *func_800282E8(void *, s32, s32, u32 *, s32, s32, s32);
 
 /* ---- structlane v1.01 shared structs (mined from matched sources' raw offset casts; unkNN = byte offset 0xNN, meaning not known yet; sizes are lower bounds) ---- */
-/* structlane v1.00: 55 matched fn(s), 433 raw offset accesses; seen via add_capped_counter_and_update_digits, func_80021980, level_load, func_80023684 .... Base 0x8011B160 per decomp-32 recomp notes 2026-11-22: lives +0x1F4 (set to 3 by func_8003BD24), cheat toggles +0x311..+0x317 set by the main-menu code handler, +0x318 cheat lockout, +0x37C ship count (4 -> 5 with the Speedcore code). +0x1F2 rises while the ship survives (lap/progress counter?). */
+/* structlane v1.00: 55 matched fn(s), 433 raw offset accesses; seen via add_capped_counter_and_update_digits, func_80021980, level_load, func_80023684 .... Base 0x8011B160 per recomp notes 2026-11-22: lives +0x1F4 (set to 3 by func_8003BD24), cheat toggles +0x311..+0x317 set by the main-menu code handler, +0x318 cheat lockout, +0x37C ship count (4 -> 5 with the Speedcore code). +0x1F2 rises while the ship survives (lap/progress counter?). */
 typedef struct Unk067 {
     /* 0x000 */ u8 unk0[0x4];
     /* 0x004 */ u32 cappedCounter;

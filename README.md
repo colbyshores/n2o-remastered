@@ -117,6 +117,8 @@ address-based names (`func_8001309C`); better names and cleaner versions replace
 - License: the files in `decomp/` are provided for interoperability and preservation only.
   No license is granted beyond that, and the MIT grant elsewhere in this repository does not
   apply to them. See [decomp/LICENSE](decomp/LICENSE).
+- A function map (names and address ranges for all 1,367 functions, by executable section, as CSV
+  and Ghidra symbol files) is in [decomp/names](decomp/names/README.md).
 
 ## Progress
 
