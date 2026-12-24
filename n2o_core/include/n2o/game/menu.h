@@ -91,7 +91,7 @@ typedef struct n2o_menu {
 
     /* ---- added by module 7. Others read level_serial and depth. */
     uint8_t level_serial;                   /* changes when the menus have loaded a level */
-    uint8_t depth;                          /* 0-10, strength of the 3DS's third dimension; 5 = as designed */
+    uint8_t depth;                          /* 0-10, strength of the 3DS's third dimension, at first the most; 5 = as designed */
     uint8_t ambient_volume;                 /* 8008E888 0-31 like the other two: engine and wind */
     uint8_t music_choice;                   /* 8008E88E 0 in order, 1 random, 2-11 that CD track */
     uint8_t help;                           /* 1: help popups in play */
@@ -102,6 +102,7 @@ typedef struct n2o_menu {
     uint8_t taking_part;                    /* 80090636 bit per player in the game */
     uint8_t next_stage, bonus_for;          /* where the level pages lead; 1 or 2: into this player's bonus stage */
     uint8_t pause_mode, pause_owner, pause_yes;         /* n2o_pause_mode; who paused; what is selected */
+    uint8_t pause_menu;                     /* n2o_pause_menu: the port's own, over "Paused"; not told to a network game's other player */
     uint8_t message;                        /* help text on a page or in play, 0 none: number of 8007EB68 */
     uint8_t score_entry;                    /* 394 player who writes his name, 0 none */
     uint8_t name_rank[2], name_length[2], name_at[2];   /* 8009137C 80091384 8009138C */
@@ -127,11 +128,14 @@ typedef struct n2o_menu {
     uint8_t paint[2][4];                    /* 800909EC three colours 0-63 and a pattern 0-15, bit 7 of that: chosen, else the disc's */
     n2o_saved_game saved[N2O_SAVED_GAMES];
     uint8_t asking;                         /* the pages of saved games: 0 choosing, 1 "no" and 2 "yes" to the question, 3 done */
+    n2o_update update;                      /* what the title says about a newer version of the program */
+    uint16_t update_told;                   /* steps to go on saying that it failed; 1: said */
     uint8_t fifth_found, cheat_ship;        /* the first level's secret, kept; and the switch that does without it. The other cheats are in `options` */
     uint8_t paint_take[2], paint_row[2], paint_held[2];         /* 80091394 80090D84 80091230 what is being chosen on the page of ships */
 } n2o_menu;
 
 typedef enum { N2O_PAUSE_PLAIN, N2O_PAUSE_QUIT_ASK, N2O_PAUSE_QUIT_SURE, N2O_PAUSE_PANEL } n2o_pause_mode;
+typedef enum { N2O_PAUSE_MENU_NONE, N2O_PAUSE_MENU_LIST, N2O_PAUSE_MENU_PORT, N2O_PAUSE_MENU_LOOK } n2o_pause_menu;
 typedef enum { N2O_SAVE_GOOD, N2O_SAVE_NONE, N2O_SAVE_DAMAGED } n2o_save_state;
 
 /* The page being shown, also while it fades. */

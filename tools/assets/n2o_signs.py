@@ -1,16 +1,19 @@
 """The signs of the face buttons for controllers other than the PS1's, drawn here: A B X Y of a 3DS and of an Xbox controller.
 
 One square texture of 4 x 4 cells, which n2o_core/src/game/flat.c reads. Columns: the button that stands where the PS1 has
-triangle, square, circle, cross. Rows: 3DS in text, 3DS on a page's pill, Xbox in text, Xbox on a pill. Those in text are white
-on a dark disc, because text gives them its colour, like the original's; those on pills have the colours of the real buttons.
-A disc fills 7/8 of its cell; the rest keeps mipmaps from mixing neighbours."""
+triangle, square, circle, cross. Rows: 3DS in text, 3DS on a page's pill, Xbox in text, Xbox on a pill. All have the colours of
+the real buttons, whatever the colour of the text around them; those in text are on a flat disc, those on pills on a shaded one.
+A disc fills 15/16 of its cell from the upper left corner; the rest keeps mipmaps from mixing neighbours."""
 import numpy as np
 
 CELLS = 4
 LETTERS = ("XYAB", "YXBA")                                      # 3DS, Xbox: by place, not by name
 RED, YELLOW, BLUE, GREEN = (240, 72, 64), (250, 205, 40), (72, 150, 255), (72, 210, 90)
 COLORS = ({"A": RED, "B": YELLOW, "X": BLUE, "Y": GREEN}, {"A": GREEN, "B": RED, "X": BLUE, "Y": YELLOW})
-HALF_STROKE = 0.115                                             # of the disc's radius
+HALF_STROKE = {False: 0.15, True: 0.13}                         # of the disc's radius; in text, on a pill
+# On the 3DS a sign is drawn 15 pixels wide. In a cell of 16 it is that, pixel by pixel: ETC1A4 has two colours for 4 x 4
+# pixels, too few for a letter on a disc, and yellow became olive.
+SIDE_3DS = CELLS * 16
 
 
 def _bowl(x, top, bottom, reach):
@@ -40,10 +43,10 @@ def _distance(x, y, letter):
     return best
 
 
-def _cell(size, letter, color):
-    """RGBA of one sign; color None: the plain one for text."""
-    radius = size * 7 / 16
-    at = (np.arange(size) + 0.5 - size / 2) / radius
+def _cell(size, letter, color, shaded):
+    """RGBA of one sign; shaded: the one for a pill."""
+    radius = size * 15 / 32
+    at = (np.arange(size) + 0.5) / radius - 1
     x, y = np.meshgrid(at, at)
     r = np.hypot(x, y)
     edge = 1.0 / radius                                         # one pixel, over which everything fades
@@ -51,20 +54,21 @@ def _cell(size, letter, color):
     def within(d):
         return np.clip(0.5 - d / edge, 0, 1)[..., None]
 
-    if color is None:
-        disc, rim, ink = np.full((size, size, 3), 40.0), np.full((size, size, 3), 136.0), np.array([255.0] * 3)
+    ink, half = np.array(color, float), HALF_STROKE[shaded]
+    if not shaded:
+        disc, rim = np.full((size, size, 3), 24.0), ink * 0.6 + np.zeros((size, size, 3))
     else:
         light = np.clip(-(x + y) / 2.4 + 0.5, 0, 1)[..., None]  # from above left, like the original's pills
-        disc, rim, ink = 14 + 46 * light ** 2 + np.zeros(3), 48 + 130 * light + np.zeros(3), np.array(color, float)
+        disc, rim = 14 + 46 * light ** 2 + np.zeros(3), 48 + 130 * light + np.zeros(3)
     rgb = rim + (disc - rim) * within(r - 0.88)
     d = _distance(x, y, letter)
-    rgb = rgb * (1 - 0.8 * within(d - HALF_STROKE - 0.07))      # a dark edge, so that the letter stays clear when small
-    rgb = rgb + (ink - rgb) * within(d - HALF_STROKE)
+    rgb = rgb * (1 - 0.8 * within(d - half - 0.07))             # a dark edge, so that the letter stays clear when small
+    rgb = rgb + (ink - rgb) * within(d - half)
     return np.dstack([rgb, 255 * within(r - 1.0)[..., 0]]).round().clip(0, 255).astype(np.uint8)
 
 
 def sheet(size):
     """RGBA, size x size."""
     cell = size // CELLS
-    rows = [np.hstack([_cell(cell, c, COLORS[s][c] if pill else None) for c in LETTERS[s]]) for s in range(2) for pill in (False, True)]
+    rows = [np.hstack([_cell(cell, c, COLORS[s][c], pill) for c in LETTERS[s]]) for s in range(2) for pill in (False, True)]
     return np.vstack(rows)

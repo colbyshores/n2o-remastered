@@ -447,6 +447,12 @@ clock, stereo setting and scene with every number.
 - Music lies beside the pack folders on the 3DS (`romfs:/music`), in them on Linux. Ask
   `au_music_bytes`, never `plat_file_size`: a wrong length ended every track after ten
   seconds on the console and nowhere else. A build for a person has all ten tracks.
+- Flat art with small letters is not for ETC1A4: two colours for 4x4 pixels. The logo and the button signs are RGBA8 at
+  the size they are drawn, without mips. A wide picture in a square texture gets blurred along one side.
+- The HOME Menu's banner: rigid parts only, never a skin; rules at the top of `tools/banner/build.py`. The banner holds the
+  disc's beetle, so commit the recipe and `made.sha256`, never the `.cgfx`.
+- Release: `docs/port/RELEASE.md`. **Never upload a `.cia` or `.3dsx` anywhere public unless the owner says so for that
+  release**: they hold the disc's art and music. The version is `n2o_3ds/VERSION` and nothing else.
 - No blocking SD access in the frame loop. Check HOME, lid and exit paths.
 
 **Anything that changes the art gets an option** to go back to the original look
@@ -458,7 +464,8 @@ Host-authoritative state over ENet, never lockstep: float results are not proven
 identical across ARM11 and x86-64. Fields are encoded one by one in
 little-endian; structs never go on the wire. Any change of what is sent raises
 `N2O_NET_PROTOCOL`; `n2o_core/tests/net/test_wire.c` holds the bytes. Tests bind
-127.0.0.1 only. `third_party/enet` is never edited.
+127.0.0.1 only. `third_party/enet`, `third_party/pycgfx` and
+`third_party/3ds-updater` are never edited.
 
 There is one console. Prove netplay between the Linux build and the 3DS, each
 side hosting in turn. **Never claim 3DS-to-3DS was tested on hardware**; console

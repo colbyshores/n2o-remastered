@@ -330,7 +330,7 @@ bool n2o_art_load(const n2o_pack *pack)
     uint32_t size;
     memset(a, 0, sizeof *a);
     a->pack = pack;
-    a->buttons = -1;
+    a->buttons = a->logo = -1;
     a->look = chosen;
     a->missing = (uint8_t)((pack_has(pack, "old/") ? 0 : N2O_LOOK_NO_OLD_TEXTURES) | (pack_has(pack, "hd/") ? 0 : N2O_LOOK_NO_DETAILED_MODELS));
     a->image = n2o_pack_find(pack, "images", &size);
@@ -356,6 +356,8 @@ bool n2o_art_load(const n2o_pack *pack)
             a->backdrops = NULL;
     const uint16_t *buttons = n2o_pack_find(pack, "buttons", &size);
     a->buttons = buttons && size >= sizeof *buttons && *buttons < a->image_count ? *buttons : -1;
+    const uint16_t *logo = n2o_pack_find(pack, "logo", &size);
+    a->logo = logo && size >= sizeof *logo && *logo < a->image_count ? *logo : -1;
     a->ship_colors = n2o_pack_find(pack, "table/ship_colours", &size);
     load_images(a);
     for (int i = 0; i < ART_MODELS; i++)

@@ -7,7 +7,7 @@
 #include "n2o/game/menu.h"
 #include "n2o/game/view.h"
 
-enum { MENU_SCORES = 8, MENU_VOLUME_MAX = 31, MENU_DEPTH_MAX = 10, MENU_STAGES = 30, MENU_FADE = 10, MENU_SETUPS = 6 };
+enum { MENU_SCORES = 8, MENU_VOLUME_MAX = 31, MENU_DEPTH_MAX = 10, MENU_MUSIC = MENU_VOLUME_MAX, MENU_EFFECTS = 25, MENU_STAGES = 30, MENU_FADE = 10, MENU_SETUPS = 6 };
 
 /* What the pages hear and play. */
 enum { SOUND_YES = 0x29, SOUND_CHANGE = 0x1B, SOUND_MOVE = 0x2C, SOUND_BACK = 0x3C, SOUND_STAR = 0x1C, SOUND_PAY = 0x22, SOUND_BUY = 0x3A };
@@ -92,12 +92,19 @@ void n2o_ink_heading(const menu_ink *i, const char *text);
 void n2o_ink_footer(const menu_ink *i, const char *left, const char *right);     /* what triangle and cross do */
 void n2o_ink_message(n2o_scene *out, const char *text, bool can_disable, bool tutorial);
 void n2o_ink_backdrop(const n2o_menu *m, int page, n2o_scene *out);
+void n2o_ink_logo(const menu_ink *i, float aside);
 void n2o_ink_window(const n2o_menu *m, n2o_scene *out);                          /* the title: all but the demo's window */
 void n2o_ink_best(const menu_ink *i, int32_t score);
 void n2o_ink_white(n2o_scene *out, float strength);
 /* From x on, the letters `spread` further apart than they are; palette -1: any, for shadows. */
 void n2o_ink_big_at(const menu_ink *i, const char *text, float x, float y, float spread, int palette, const float color[4]);
 float n2o_ink_big_width(const char *text, float spread);
+
+/* ---------------------------------------------------------------- update_note.c */
+
+bool n2o_update_step(n2o_menu *m, uint16_t pressed);                             /* true: the title page is locked */
+const char *n2o_update_words(const n2o_menu *m);
+void n2o_update_build(const n2o_menu *m, const menu_ink *ink);
 
 /* ---------------------------------------------------------------- menu_ship.c */
 

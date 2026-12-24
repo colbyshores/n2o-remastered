@@ -478,6 +478,7 @@ look is the default; nobody has to like it.
 | Enemy models | detailed, §5.7 | the original meshes |
 | Tunnel walls | rounded, §5.6 | the original flat panels |
 | Motion | blended between steps | one picture per step |
+| Title's logo | `art/logo.png` | the disc's; goes with the textures |
 | **Look** | sets all four to new | sets all four to original; shows "custom" when mixed |
 
 - With the original walls, things stand on the flat panel, not on the curve.
@@ -491,6 +492,25 @@ look is the default; nobody has to like it.
 - Never an option: game rules, speed, hit tests. Both looks play the same game,
   so players with different looks can meet online.
 - A new visual feature that changes the art ships with its row here.
+
+### 5.9 Banner and icon in the HOME Menu (owner, 2026-12-24)
+
+The logo of `art/logo.png` over the detailed red beetle, which crawls on the spot. `tools/banner/build.py` makes it, and
+its top lists what a banner may be; the sibling ports found that out on consoles.
+
+- The menu freezes on skinned models, so the body and the six legs are solid parts. Each leg turns at its hip so far that
+  its foot goes as high and as fast as in the game: 32 units, once in 12 steps, in three groups.
+- The beetle's painted light is baked into its texture and the menu's light is off.
+- 245 KB of the 512 allowed. The checksum is in `tools/banner/made.sha256`.
+- Not seen on a console yet: that the menu shows it, how far it turns the beetle, and what its rounded edge cuts off.
+
+### 5.10 Updates (owner, 2026-12-24)
+
+As in the sibling ports, with their library: one check a start, archive.org first (`n2o-3ds`), then GitHub
+(`colbyshores/n2o-remastered`). The title shows a running line only when there is something newer; Y takes it. The core
+knows only `plat_update` and `plat_update_do` (`platform.h`), and never waits for the network. The updater holds 4.1 MB of
+the 12 MB main heap and the socket service, so it ends as soon as there is nothing to offer, before a level is loaded for
+play and before a network game. Releasing: `docs/port/RELEASE.md`.
 
 ---
 

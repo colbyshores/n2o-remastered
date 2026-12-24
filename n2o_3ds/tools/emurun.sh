@@ -7,7 +7,8 @@
 #     --dt S        fixed seconds per frame (default 0.0166667; 0 = the real clock)
 #     --script F    scripted input, a path on the emulated SD card
 #     --exit        let the program quit instead of holding its last frame (tests the shutdown)
-#     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench, tour, cpu_walls; may be repeated
+#     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench, tour, cpu_walls, update; may be repeated
+#     --put FILE    a file for the card's 3ds/n2o beforehand, such as an updater.cfg
 #     --out DIR     results (default: a new temporary directory)     --timeout S  (default 300)
 #
 # Results: n2o.log, settings.json, saves.json, bench.txt after bench, window.png (the emulator's window), left.png and right.png (the console's own
@@ -19,13 +20,13 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 app=$here/../../build-3ds/n2o.3dsx emulator=${MANDARINE:-/mnt/nas/Development/mandarine.AppImage}
-settings=() level=-1 frames=120 dt=0.0166667 script= stereo=0 new=true hold=1 out= timeout=300
+settings=() level=-1 frames=120 dt=0.0166667 script= stereo=0 new=true hold=1 out= put= timeout=300
 die() { echo "emurun: $*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case $1 in
     --set) [ $# -ge 2 ] || die "$1 needs a value"; settings+=("$2"); shift ;;
     --old) new=false ;; --exit) hold=0 ;;
-    --level|--frames|--dt|--script|--stereo|--out|--timeout)
+    --level|--frames|--dt|--script|--stereo|--out|--timeout|--put)
       [ $# -ge 2 ] || die "$1 needs a value"; printf -v "${1#--}" %s "$2"; shift ;;
     -*) die "unknown option $1" ;;
     *) app=$1 ;;
@@ -81,6 +82,7 @@ mkdir -p "$sd/n2o" "$lane/config/mandarine-emu" "$lane/run" && chmod 700 "$lane/
 cp "$HOME/.local/share/mandarine-emu/sysdata/dspfirm.cdc" "$sd/" 2>/dev/null
 printf '%s\n' "level=$level" "frames=$frames" "dt=$dt" "script=$script" "hold=$hold" "${settings[@]}" \
   "capture=sdmc:/3ds/n2o/frame.ppm" >"$sd/n2o/n2o_test.cfg"
+[ -z "$put" ] || cp "$put" "$sd/n2o/" || die "cannot copy $put"
 config=$lane/config/mandarine-emu/qt-config.ini; cp "$own_settings" "$config"
 set_key() {                                   # a value only counts while its "\default" twin is false
   sed -i -e "s|^$1=.*|$1=$2|" -e "s|^$1\\\\default=.*|$1\\\\default=false|" "$config"
@@ -113,6 +115,7 @@ done
 [ $hold = 1 ] && sleep 2                      # let the held frame reach the window
 DISPLAY=$display import -window root "$out/window.png" 2>/dev/null
 cp "$log" "$out/n2o.log" 2>/dev/null || echo "emurun: the program wrote no log"
+cp "$sd/n2o/updater.log" "$sd/n2o/updater.cfg" "$out/" 2>/dev/null
 [ -f "$sd/n2o/bench.txt" ] && cp "$sd/n2o/bench.txt" "$out/"
 cp "$sd"/n2o/*.json "$out/" 2>/dev/null
 [ -f "$sd/n2o/frame.ppm" ] && convert "$sd/n2o/frame.ppm" "$out/left.png"

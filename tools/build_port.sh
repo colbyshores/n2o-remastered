@@ -7,7 +7,8 @@
 #   tools/build_port.sh linux      build-linux/n2o
 #   tools/build_port.sh 3ds        build-3ds/n2o.3dsx
 #   tools/build_port.sh play       build-3ds-play/n2o.3dsx, half the size: for a person with an Old 3DS
-#   tools/build_port.sh cia        build-3ds/n2o.cia
+#   tools/build_port.sh banner     build-assets/banner: the moving picture of the 3DS's HOME Menu
+#   tools/build_port.sh cia        build-3ds/n2o.cia, with it
 #   tools/build_port.sh hw         build-3ds-hw/n2o.3dsx: runs by itself on a console, then leaves its log
 #                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1)
 #   tools/build_port.sh test       core, audio, network and Linux renderer tests; the network's stay on 127.0.0.1
@@ -38,13 +39,15 @@ build_doctor() {
 	}
 	need "everything" "C compiler, make" sh -c 'cc --version && make --version'
 	need "everything" "Python 3.11+" "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))'
-	need "assets" "Python numpy, Pillow" "$PY" -c 'import numpy, PIL'
+	need "assets, 3ds, cia" "Python numpy, Pillow" "$PY" -c 'import numpy, PIL'
 	need "assets" "Python capstone" "$PY" -c 'import capstone'
 	need "assets" "ffmpeg" ffmpeg -version
 	need "assets, unless N2O_ART=plain" "Vulkan GPU" sh -c 'ls /dev/dri/renderD* && ldconfig -p | grep libvulkan.so.1'
+	need "banner, cia" "Python venv" "$PY" -c 'import venv, ensurepip'
 	need "models" "Python scipy" "$PY" -c 'import scipy'
 	need "assets (3DS), 3ds, cia" "devkitPro tex3ds" test -x "$DEVKITPRO/tools/bin/tex3ds"
 	need "3ds, cia" "devkitARM, libctru, citro3d" sh -c "test -x $DEVKITPRO/devkitARM/bin/arm-none-eabi-gcc && test -f $DEVKITPRO/libctru/lib/libcitro3d.a"
+	need "3ds, cia" "3ds-curl, 3ds-mbedtls" sh -c "test -f $DEVKITPRO/portlibs/3ds/lib/libcurl.a && test -f $DEVKITPRO/portlibs/3ds/lib/libmbedtls.a"
 	need "linux, test" "SDL3" pkg-config --exists sdl3
 	need "linux, test" "Vulkan 1.3 headers" pkg-config --exists 'vulkan >= 1.3'
 	need "linux, test" "glslangValidator" glslangValidator --version
@@ -130,7 +133,29 @@ build_linux() { low make -C n2o_linux -j"$N2O_JOBS"; }
 build_3ds() { low make -C n2o_3ds -j"$N2O_JOBS"; }
 # For a person with an Old 3DS: without the New 3DS's textures, which triple the file.
 build_play() { low make -C n2o_3ds -j"$N2O_JOBS" TIERS=256 OUT="$PWD/build-3ds-play"; }
-build_cia() { low make -C n2o_3ds -j"$N2O_JOBS" cia; }
+build_cia() { build_banner && low make -C n2o_3ds -j"$N2O_JOBS" cia; }
+# The HOME Menu's banner. Python packages of fixed versions, in a folder of their own: others may give other bytes.
+build_banner() (
+	venv=build-assets/tools/banner-venv
+	export PYTHONDONTWRITEBYTECODE=1
+	mkdir -p build-assets/tools build-assets/banner
+	exec 9>build-assets/banner/.lock; flock 9
+	[ -f build-assets/hd/models/008.bin ] || build_models beetle
+	key=$(cat tools/banner/* tools/assets/n2o_logo.py art/logo.png build-assets/hd/models/008.bin build-assets/hd/textures/008.png third_party/pycgfx/*.py third_party/pycgfx/cgfx/*.py | sha256sum)
+	if [ ! -f build-assets/banner/banner.cgfx ] || [ "$(cat build-assets/banner/made-from 2>/dev/null)" != "$key" ]; then
+		rm -f build-assets/banner/made-from
+		if ! cmp -s tools/banner/requirements.txt "$venv/made-from"; then
+			step "Python packages for the banner"
+			"$PY" -m venv --clear "$venv" && "$venv/bin/pip" install -q --disable-pip-version-check -r tools/banner/requirements.txt
+			cp tools/banner/requirements.txt "$venv/made-from"
+		fi
+		low "$venv/bin/python" tools/banner/build.py --preview
+		echo "$key" >build-assets/banner/made-from
+	fi
+	read -r want _ <tools/banner/made.sha256
+	read -r got _ < <(sha256sum build-assets/banner/banner.cgfx)
+	if [ "$want" = "$got" ]; then echo "banner.cgfx is the recorded one"; else echo "NOTE: banner.cgfx differs from the one in tools/banner/made.sha256"; fi
+)
 build_hw() { low make -C n2o_3ds -j"$N2O_JOBS" HW=1 OUT="$PWD/build-3ds-hw"; }
 build_emulator() { low n2o_3ds/tools/emurun.sh "$@"; }
 build_checks() { tools/perf/check.sh --quick; }
@@ -138,7 +163,7 @@ build_all() { for s in checks disc assets test linux 3ds; do step "$s"; "build_$
 
 command=${1:-help}; shift || true
 case $command in
-doctor | disc | assets | models | linux | 3ds | play | cia | hw | test | emulator | all) "build_$command" "$@" ;;
+doctor | disc | assets | models | linux | 3ds | play | banner | cia | hw | test | emulator | all) "build_$command" "$@" ;;
 test-game) build_test_game ;;
 *) sed -n '2,20p' "$self" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

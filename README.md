@@ -134,9 +134,10 @@ build-linux/n2o
 | `assets` | `build-assets/`: textures, models, sound, music | Python with numpy, Pillow and capstone; ffmpeg; devkitPro for the 3DS files; a Vulkan GPU, or `N2O_ART=plain` |
 | `models` | `build-assets/hd/`: detailed enemies for the next `assets`, from your disc and the scripts in `tools/hd_models`. All enemies, mushrooms and the last boss; takes about ten minutes | Python with numpy, scipy and Pillow |
 | `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
-| `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru and citro3d |
+| `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru, citro3d, 3ds-curl and 3ds-mbedtls; Python with numpy and Pillow |
 | `play` | `build-3ds-play/n2o.3dsx`, for an Old 3DS: only its textures, so half the size to send | the same as `3ds` |
-| `cia` | `build-3ds/n2o.cia` | the same, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |
+| `banner` | `build-assets/banner/banner.cgfx`, the moving picture in the HOME Menu, and `preview.gif` of it | the red beetle of `models`, which it makes if missing; downloads Python packages of fixed versions once |
+| `cia` | `build-3ds/n2o.cia`, to install, with icon and banner | the same as `3ds` and `banner`, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |
 | `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself; `HW_NET=2 HW_NET_ADDRESS=...` joins a network game there, `HW_NET=1` hosts one | the same as `3ds` |
 | `test` | nothing: runs the tests; those of the network stay on 127.0.0.1 | SDL3, Vulkan and its validation layer |
 | `test-game` | nothing: compares the game rules with the original code | your disc; slow the first time |
@@ -163,14 +164,28 @@ the original textures, enemy models, tunnel walls and motion, each by itself or 
 choice is saved; saves from before it existed still load. If a pack lacks a set, its row says so and
 the other set is shown.
 
+**Updates.** The installed 3DS version looks for a newer one at each start. If there is one, a line runs along the bottom of
+the title: Y installs it, B breaks the download off, and the game then restarts into it. Without a network, or without
+news, it says nothing; `checked=0` in `sdmc:/3ds/n2o/updater.cfg` switches it off. The `.3dsx` and the Linux version do not
+update themselves. No release is public yet ([docs/port/RELEASE.md](docs/port/RELEASE.md)).
+
+**Logo, icon and banner.** The title's logo and the icon come from [art/](art/README.md). The banner that the 3DS shows in
+its HOME Menu has the logo and the red beetle, whose legs move as in the game. It is made from your disc, so the repo holds
+only how to make it; the same input gives the same bytes, which `banner` checks. No emulator here runs the HOME Menu, and
+**nobody has seen the banner on a console yet**.
+
 **Paint.** On the page where you choose your ship, square goes on to its colours and its pattern, as in
 the original. The paint is saved with the options.
 
-**Buttons on the pages.** The signs are those of your controller: `A B X Y` of the 3DS, those of an Xbox
+**Buttons on the pages.** The signs are those of your controller, in the colours of its buttons: `A B X Y` of the 3DS, those of an Xbox
 controller, or the original's PlayStation signs. Port options, Buttons, sets one of them for good. The
 place of a button counts, not its letter: the lowest of the four confirms, the highest goes back.
 
-**3D on the 3DS.** Port options has the style and the depth. *Deep*, the default, puts your ship and the walls
+**Paused.** Start stops the game and offers to continue, the port options and to quit. The options lie over the game, so
+that you see at once what 3D, look and volume do. Select still opens the original's own options. In a network game only the
+host has this menu.
+
+**3D on the 3DS.** Port options has the style and the depth, which starts at its most. *Deep*, the default, puts your ship and the walls
 beside it in front of the screen and the far end behind it; *classic* keeps nearly everything behind the glass.
 The console's slider works on top of both.
 
@@ -262,7 +277,9 @@ recompiler translates the whole game from your disc.
 - Licenses: see [LICENSE](LICENSE). Our own code is MIT; the psxrecomp engine
   is PolyForm Noncommercial, so the project as a whole may not be sold; `decomp/`
   has its own terms (interoperability and preservation only). The native port's network
-  library, ENet, is MIT (`third_party/enet/LICENSE`).
+  library, ENet, is MIT (`third_party/enet/LICENSE`), and so is pycgfx, which writes the 3DS banner
+  (`third_party/pycgfx/LICENSE`), and 3ds-updater
+  (`third_party/3ds-updater/LICENSE`). The pictures in `art/` show N2O's own logo and cover and are not under our licence.
 
 ## Credits
 

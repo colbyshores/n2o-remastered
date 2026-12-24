@@ -11,6 +11,8 @@ Changes made here since then are ordinary commits in this repo; `git log -- <fol
 | `psxrecomp/lib/retcomm-rbengine/` | https://github.com/RetroPortingToolKit/rbengine | `28a2a472986a7d692d0378a22e756b0936413507` | MIT |
 | `recomp-ui/` | https://github.com/RetroPortingToolKit/recomp-ui | `042e21dd4945f92538c12ac69f9cecac629c3c15` | MIT |
 | `third_party/enet/` (native port) | https://github.com/lsalzman/enet | tag v1.3.18, `2662c0de09e36f2a2030ccc2c528a3e4c9e8138a`; only the files the port uses, never edited (`PINNED.txt`) | MIT (`third_party/enet/LICENSE`) |
+| `third_party/3ds-updater/` (native port) | https://github.com/colbyshores/3ds-updater | `9a69d9c`, never edited (`PINNED.txt`) | MIT (`third_party/3ds-updater/LICENSE`) |
+| `third_party/pycgfx/` (native port) | https://github.com/skyfloogle/pycgfx | `6c2e0cd53a5f4c3265b9aa9a1f30806f8291116e`, never edited, without its demo files (`PINNED.txt`) | MIT (`third_party/pycgfx/LICENSE`) |
 
 ## Taking an upstream update
 

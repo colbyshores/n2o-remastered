@@ -50,7 +50,11 @@ static void place(const menu_ink *i, const char *text, float x, float y, float r
         return;
     const float full = n2o_text_measure(text, 1.0f), scale = full > room ? room / full : 1.0f;
     const float width = full * scale;
-    const float left = n2o_clamp(MIDDLE + x - width * side, 2.0f, 318.0f - width), top = y + (1.0f - scale) * LINE * 0.5f;
+    float left = n2o_clamp(MIDDLE + x - width * side, 2.0f, 318.0f - width), top = y + (1.0f - scale) * LINE * 0.5f;
+    if (scale == 1.0f) {                    /* on whole pixels of the 3DS's 240 lines, or every letter is blurred */
+        left = floorf(left + 0.5f);
+        top = floorf(top + 0.5f);
+    }
     run(i, text, left + 1.0f, top + 2.0f, scale, 0, true);
     run(i, text, left, top, scale, color, false);
 }
@@ -139,6 +143,16 @@ void n2o_ink_picture(const menu_ink *i, int image, float iw, float ih, float u, 
     n2o_flat_part(i->out, &part, MIDDLE + x, y, w, h, (const float[4]){ 1.0f, 1.0f, 1.0f, i->shown }, N2O_BLEND_ALPHA);
 }
 
+/* The port's own is drawn as large as n2o_logo.py made it for the 3DS, one to one. With the original's pictures it is the original's. */
+void n2o_ink_logo(const menu_ink *i, float aside)
+{
+    enum { ORIGINAL = 119 };
+    if (n2o_the_art.logo < 0 || (n2o_the_art.look.textures && !(n2o_the_art.missing & N2O_LOOK_NO_OLD_TEXTURES)))
+        n2o_ink_picture(i, ORIGINAL, 128.0f, 64.0f, 0.0f, 0.0f, 128.0f, 64.0f, -64.0f + aside, 63.0f);
+    else
+        n2o_ink_picture(i, n2o_the_art.logo, 160.0f, 90.0f, 0.0f, 0.0f, 160.0f, 90.0f, -80.0f + aside, 54.0f);
+}
+
 /* The original's picture is 368 wide, and one of 320 has to do where the display is no wider. */
 float n2o_ink_fit(void)
 {
@@ -176,7 +190,7 @@ static void pill(const menu_ink *i, float x, float y, float w, bool triangle, bo
     if ((triangle || cross) && n2o_flat_sign(triangle ? '^' : '%', true, &sign)) {      /* another controller's: on a plain one */
         const float from = triangle ? 6.0f : 0.0f;
         pill(i, x + from, y, w - 6.0f, false, false);
-        n2o_flat_part(i->out, &sign, MIDDLE + (triangle ? x : x + w - 16.0f), y - 0.5f, 16.0f, 16.0f, (const float[4]){ 1.0f, 1.0f, 1.0f, i->shown }, N2O_BLEND_ALPHA);
+        n2o_flat_part(i->out, &sign, floorf(MIDDLE + (triangle ? x : x + w - 15.0f) + 0.5f), floorf(y + 1.0f), 15.0f, 15.0f, (const float[4]){ 1.0f, 1.0f, 1.0f, i->shown }, N2O_BLEND_ALPHA);
         return;
     }
     const float left = (float)(triangle ? PILL_SIGN : PILL_END), right = (float)(cross ? PILL_SIGN : PILL_END);

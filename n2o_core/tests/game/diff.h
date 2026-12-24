@@ -3,6 +3,7 @@
 #define N2O_TEST_DIFF_H
 
 #include "n2o/game/level.h"
+#include "n2o/platform.h"
 
 #include <stdio.h>
 
@@ -34,6 +35,9 @@ uint32_t n2o_diff_after(uint32_t address, int bytes);
 
 /* Plain checks. */
 extern int n2o_failures;
+extern bool n2o_test_rumble;                 /* seams.c: whether the controller has a motor */
+extern n2o_update n2o_test_update;           /* what plat_update says, and the last wish of plat_update_do */
+extern int n2o_test_wish;
 #define CHECK(x) do { if (!(x)) { printf("FAILED %s:%d %s\n", __FILE__, __LINE__, #x); n2o_failures++; } } while (0)
 
 #endif

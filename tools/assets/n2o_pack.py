@@ -21,7 +21,7 @@ LEVELS, MODELS, SOUNDS, WALL_TILES = 30, 147, 71, 256
 BLENDS = ("opaque", "cutout", "mix", "add", "sub", "add_quarter")
 OPAQUE, CUTOUT, MIX = 0, 1, 2
 LIT, FADE, TWO_SIDED = 1, 2, 4
-T3X_RGBA5551, T3X_ETC1, T3X_ETC1A4 = 2, 12, 13
+T3X_RGBA8, T3X_RGBA5551, T3X_ETC1, T3X_ETC1A4 = 0, 2, 12, 13
 T3X = struct.Struct("<HBBB6HI")
 
 
@@ -90,8 +90,31 @@ def mip_count(size):
     return size.bit_length() - 3
 
 
+def mips_of(width, height):
+    """Levels of a picture of any shape: halved while both sides are even and over 8."""
+    levels = 1
+    while min(width, height) > 8 and not (width | height) & 1:
+        width, height, levels = width // 2, height // 2, levels + 1
+    return levels
+
+
+def _exact(blob, target):
+    """Whether it is a texture that keeps its own shape and every pixel (n2o_logo.py)."""
+    if target == "linux":
+        w, h, _, _ = IMAGE.unpack_from(blob)
+        return w != h
+    return _t3x(blob)[2] == T3X_RGBA8
+
+
 def _texture(blob, target, size):
     """Checks one texture blob; returns whether it has alpha."""
+    if _exact(blob, target):
+        w, h, mips, alpha = IMAGE.unpack_from(blob) if target == "linux" else (*_t3x(blob)[:2], 1 + _t3x(blob)[3], 1)
+        if max(w, h) > 2048 or mips != (mips_of(w, h) if target == "linux" else 1):
+            raise ValueError(f"{w}x{h} with {mips} mips")
+        if target == "linux" and len(blob) != IMAGE.size + sum(4 * (w >> i) * (h >> i) for i in range(mips)):
+            raise ValueError("wrong length")
+        return bool(alpha)
     if target == "linux":
         w, h, mips, alpha = IMAGE.unpack_from(blob)
         if w != h or w != size or mips != mip_count(w):
@@ -109,7 +132,7 @@ def _t3x(blob):
     """(width, height, format, extra mips) of a t3x file that holds one uncompressed picture."""
     subs, params, fmt, mips = struct.unpack_from("<HBBB", blob)
     w, h = 8 << (params & 7), 8 << (params >> 3 & 7)
-    bits = {T3X_RGBA5551: 16, T3X_ETC1: 4, T3X_ETC1A4: 8}.get(fmt, 0)
+    bits = {T3X_RGBA8: 32, T3X_RGBA5551: 16, T3X_ETC1: 4, T3X_ETC1A4: 8}.get(fmt, 0)
     raw = sum((w >> i) * (h >> i) * bits // 8 for i in range(mips + 1))
     plain = blob[T3X.size - 4:T3X.size] == struct.pack("<I", raw << 8) and len(blob) == T3X.size + raw
     if subs != 1 or params & 64 or not bits or not plain:
@@ -207,8 +230,8 @@ def _backdrops(blob, images):
         raise ValueError("not the numbers of 16 pictures")
 
 
-def _buttons(blob, images):
-    """The texture with the signs of the other controllers' buttons."""
+def _own_picture(blob, images):
+    """The texture of a picture made for the port: the signs of the other controllers' buttons, the logo."""
     number, = struct.unpack("<H", blob)
     if number >= len(images) or images[number][0] == NO_TEXTURE:
         raise ValueError("not the number of a picture")
@@ -226,13 +249,13 @@ def check(path, target, size, tables):
     except (OSError, ValueError, struct.error) as error:
         return [f"{path}: {error}"]
     want = [f"level/{i:02d}" for i in range(LEVELS)] + [f"walls/{i:02d}" for i in range(LEVELS)]
-    want += [f"model/{i:03d}" for i in range(MODELS)] + ["images", "backdrops", "buttons", "text/english"]
+    want += [f"model/{i:03d}" for i in range(MODELS)] + ["images", "backdrops", "buttons", "logo", "text/english"]
     want += [f"sfx/{i:02d}" for i in range(SOUNDS)] + list(tables)
     problems = [f"{name}: missing" for name in want if name not in entries]
     problems += [f"{name}: wrong length" for name, n in tables.items() if len(entries.get(name, bytes(n))) != n]
     kinds = {}                                              # kind -> its entries
     for name in entries:
-        if re.fullmatch(r"(tex|old|model|hd|hdtex)/\d{3}|(walls|level|sfx)/\d{2}|images|backdrops|buttons|text/english", name):
+        if re.fullmatch(r"(tex|old|model|hd|hdtex)/\d{3}|(walls|level|sfx)/\d{2}|images|backdrops|buttons|logo|text/english", name):
             kinds.setdefault(name.split("/")[0], []).append(name)
         elif name not in tables:
             problems.append(f"{name}: unknown entry")
@@ -259,14 +282,16 @@ def check(path, target, size, tables):
     each("sfx", n2o_sound.check_dsp)
     each("text", n2o_text.check)
     each("backdrops", _backdrops, images)
-    buttons = each("buttons", _buttons, images).get("buttons")
+    buttons, logo = (each(name, _own_picture, images).get(name) for name in ("buttons", "logo"))
+    exact = {int(name[4:]) for name in kinds.get("tex", []) if textures.get(int(name[4:])) is not None and _exact(entries[name], target)}
+    problems += [f"tex/{n:03d}: only the logo and the buttons may be stored pixel by pixel" for n in sorted(exact - {logo, buttons})]
 
     # Detailed models, and the textures that have no original because they belong to one.
     own = {name[6:]: image[0] for name, image in each("hdtex", n2o_detail.check_picture, images).items() if image}
     problems += [f"hdtex/{number}: no hd/{number}" for number in own if f"hd/{number}" not in entries]
     for name in kinds.get("hd", []):
         attempt(name, n2o_detail.check, target, images, name[3:] in own)
-    made = {images[image][0] for image in own.values()} | {buttons}             # drawn for the port: no original
+    made = {images[image][0] for image in own.values()} | {buttons, logo}             # drawn for the port: no original
     problems += [f"old/{n:03d}: missing" for n in sorted(set(textures) - set(old) - made)]
     problems += [f"old/{n:03d}: no tex/{n:03d}" for n in sorted(set(old) - set(textures))]
     return problems

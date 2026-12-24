@@ -20,10 +20,12 @@ static void defaults(n2o_menu *m)
 {
     memset(m, 0, sizeof *m);
     m->page = m->next = m->previous = N2O_PAGE_NONE;
-    m->music_volume = m->effect_volume = m->ambient_volume = 22;     /* 15 in the original; see the volumes in sound_events.c */
+    m->music_volume = MENU_MUSIC;           /* 15 each in the original; see the volumes in sound_events.c */
+    m->effect_volume = MENU_EFFECTS;
+    m->ambient_volume = 22;
     m->rumble = 1;
     m->best_stage = 1;                      /* 800903C0 */
-    m->depth = 7;                           /* two thirds of the most, as in Turok */
+    m->depth = MENU_DEPTH_MAX;
     m->help = 1;
     m->ship_count = 4;
     m->wheel_last = -1;
@@ -132,6 +134,7 @@ static bool loaded(n2o_menu *m, bool good)
 
 void n2o_menu_play(n2o_menu *m, n2o_game *g, int stage, int bonus, bool first)
 {
+    plat_update_do(N2O_UPDATE_DROP);
     if (first)
         apply_choices(m, g);
     if (!loaded(m, first ? n2o_play_start(g, stage, (n2o_players)m->players) : n2o_play_next(g, stage, bonus)))
@@ -141,6 +144,7 @@ void n2o_menu_play(n2o_menu *m, n2o_game *g, int stage, int bonus, bool first)
 /* 8006E500. The level itself is loaded once more when the player agrees to it on its page. */
 void n2o_menu_resume(n2o_menu *m, n2o_game *g, const n2o_saved_game *from)
 {
+    plat_update_do(N2O_UPDATE_DROP);
     m->players = from->players;
     m->difficulty = from->difficulty;
     apply_choices(m, g);
@@ -177,6 +181,7 @@ void n2o_menu_resume(n2o_menu *m, n2o_game *g, const n2o_saved_game *from)
 /* 8006761C, page 7 with `tutorial` 1: the computer flies the fifth tube and explains. */
 static void tutorial_start(n2o_menu *m, n2o_game *g)
 {
+    plat_update_do(N2O_UPDATE_DROP);
     apply_choices(m, g);
     memset(g->help_seen, 0, sizeof g->help_seen);
     g->options.tutorial = 2;
@@ -281,6 +286,7 @@ static void pause_open(n2o_menu *m, n2o_game *g, int who, n2o_pause_mode mode)
     m->pause_owner = (uint8_t)who;
     m->pause_mode = (uint8_t)mode;
     m->pause_yes = 0;
+    m->pause_menu = mode == N2O_PAUSE_PLAIN && !(who && m->net.role) ? N2O_PAUSE_MENU_LIST : N2O_PAUSE_MENU_NONE;    /* the options are this machine's */
     m->row = 0;
     m->page = N2O_PAGE_PAUSED;
     n2o_pause_set(g, mode == N2O_PAUSE_PANEL ? N2O_PAUSE_OPTIONS : N2O_PAUSE_PAUSED, true);
@@ -425,6 +431,8 @@ void n2o_menu_step(n2o_menu *m, n2o_game *g, const n2o_input in[2])
         return;
     m->page_timer++;
     if (m->page == N2O_PAGE_TITLE) {
+        if (n2o_update_step(m, keys_any(&k)))
+            return;
         if (keys_any(&k) & (KEY_YES | KEY_START)) {     /* 80063CD8 */
             n2o_sound_menu(SOUND_YES);
             to_main(m, g);
@@ -485,18 +493,20 @@ void n2o_menu_input(n2o_menu *m, const n2o_pad pads[2], bool in_menu, n2o_input 
 /* 80063114, 8002378C: the logo slides in, stays four seconds and leaves; then the tube has the screen to itself. */
 static void title_build(const n2o_menu *m, n2o_scene *out)
 {
-    enum { LOGO = 119, LOGO_STEPS = 250, SLIDE = 10 };
+    enum { LOGO_STEPS = 250, SLIDE = 10 };
     const menu_ink ink = { out, 1.0f };
     const int t = m->page_timer;
     n2o_ink_window(m, out);
     n2o_ink_best(&ink, m->scores[0].score);
     if (t < LOGO_STEPS) {
         const int away = t < SLIDE ? SLIDE - t : t > LOGO_STEPS - SLIDE ? t - (LOGO_STEPS - SLIDE) : 0;
-        n2o_ink_picture(&ink, LOGO, 128.0f, 64.0f, 0.0f, 0.0f, 128.0f, 64.0f, -64.0f + 32.0f * (float)away, 63.0f);
+        n2o_ink_logo(&ink, 32.0f * (float)away);
     }
     if (m->save_problem == N2O_SAVE_DAMAGED)
         n2o_ink_box(&ink, "Saved data was damaged and has been replaced", 0.0f, 28.0f, 0x80C0FF);
-    n2o_ink_box(&ink, n2o_text(101), 0.0f, 206.0f, 0x0000F0);
+    const char *words = n2o_update_words(m);
+    n2o_ink_box(&ink, words ? words : n2o_text(101), 0.0f, 206.0f, 0x0000F0);
+    n2o_update_build(m, &ink);
 }
 
 void n2o_menu_build(const n2o_menu *m, n2o_scene *out)

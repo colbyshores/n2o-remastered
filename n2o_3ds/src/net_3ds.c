@@ -30,6 +30,7 @@ bool plat_net_start(void)
 {
     if (soc_memory)
         return true;
+    plat_update_do(N2O_UPDATE_DROP);    /* it has the socket service, of which there is one */
     u32 wifi = 0;
     acInit();                           /* 0: no access point, so the answer is known without waiting for one */
     const bool connected = R_SUCCEEDED(ACU_GetWifiStatus(&wifi)) && wifi;

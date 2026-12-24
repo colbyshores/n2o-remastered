@@ -91,17 +91,17 @@ def halve(pixels):
 
 
 def encode_linux(rgba):
-    side, alpha = rgba.shape[0], bool((rgba[..., 3] < 255).any())
+    (height, width), alpha = rgba.shape[:2], bool((rgba[..., 3] < 255).any())
     levels = [rgba]
-    while levels[-1].shape[0] > 8:
+    while len(levels) < pack.mips_of(width, height):
         levels.append(halve(levels[-1]))
-    return pack.IMAGE.pack(side, side, len(levels), alpha) + b"".join(level.tobytes() for level in levels)
+    return pack.IMAGE.pack(width, height, len(levels), alpha) + b"".join(level.tobytes() for level in levels)
 
 
-def encode_3ds(rgba, cache, quality="high"):
-    """tex3ds output, kept by content: high-quality ETC1 is slow."""
+def encode_3ds(rgba, cache, quality="high", exact=False):
+    """tex3ds output, kept by content: high-quality ETC1 is slow. exact: every pixel as it is, and no mipmaps."""
     fmt = "etc1a4" if (rgba[..., 3] < 255).any() else "etc1"
-    flags = ["-f", fmt, "-q", quality, *TEX3DS_FLAGS]
+    flags = ["-f", "rgba8", "-z", "none"] if exact else ["-f", fmt, "-q", quality, *TEX3DS_FLAGS]
     key = hashlib.sha256(" ".join([*flags, str(rgba.shape)]).encode() + rgba.tobytes()).hexdigest()
     done = Path(cache) / f"{key}.t3x"
     if not done.exists():
@@ -177,6 +177,7 @@ class Textures:
     pixels: list = field(default_factory=list)      # RGBA, size x size
     old: list = field(default_factory=list)         # the same from the original pixels, or None if there are none
     known: dict = field(default_factory=dict)
+    exact: set = field(default_factory=set)         # numbers of textures that keep their shape and pixels
 
     def add(self, rgb, alpha, wrap=False):
         """An image with a texture of its own; the same image twice is stored once."""
@@ -194,6 +195,13 @@ class Textures:
         self.pixels.append(rgba)
         self.old.append(None)
         return Placed(len(self.pixels) - 1, bool((rgba[..., 3] < 255).any()), (0.0, 0.0, 1.0, 1.0), *rgba.shape[1::-1])
+
+    def add_exact(self, rgba, corner):
+        """The same, shown pixel by pixel, of any shape; corner: (u, v) where the picture in it ends."""
+        self.exact.add(len(self.pixels))
+        placed = self.add_new(rgba)
+        placed.rect = (0.0, 0.0, *corner)
+        return placed
 
     def add_atlas(self, images):
         """{key: Placed} for {key: (rgb, alpha)} small images on shared pages."""
@@ -228,9 +236,10 @@ class Textures:
 
     def encode(self, target, cache, quality):
         """{tex/NNN: blob} and, wherever there are original pixels, {old/NNN: blob}"""
-        def one(rgba):
-            return encode_linux(rgba) if target == "linux" else encode_3ds(rgba, cache, quality)
+        def one(numbered):
+            i, rgba = numbered
+            return encode_linux(rgba) if target == "linux" else encode_3ds(rgba, cache, quality, i in self.exact)
         with ThreadPoolExecutor(JOBS) as pool:
-            made = {f"tex/{i:03d}": blob for i, blob in enumerate(pool.map(one, self.pixels))}
+            made = {f"tex/{i:03d}": blob for i, blob in enumerate(pool.map(one, enumerate(self.pixels)))}
         return made | {f"old/{i:03d}": encode_old(rgba, target, self.size)
                        for i, rgba in enumerate(self.old) if rgba is not None}

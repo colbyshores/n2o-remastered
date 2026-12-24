@@ -23,6 +23,7 @@ typedef struct {
     bool headless;
 } options;
 
+static int shown_update;                    /* --update */
 static const char k_usage[] =
     "usage: n2o [options]\n"
     "  --data DIR        converted assets (default: ../build-assets/linux beside the program)\n"
@@ -42,6 +43,7 @@ static const char k_usage[] =
     "  --net-port N      UDP port instead of 27100\n"
     "  --net-local       use the network only inside this machine: 127.0.0.1, no announcements to others\n"
     "  --net-pilot N     in a network game: 1 the computer plays, 2 and the host leaves a while after the first level\n"
+    "  --update N        show the 3DS's line about a newer version: 1 offered, 2 loading, 3 installing, 4 ready, 5 failed\n"
     "N2O_VALIDATION=1 in the environment turns on the Vulkan validation layer.\n";
 
 static bool parse_int(const char* text, int lowest, int* out)
@@ -121,6 +123,8 @@ static bool parse_options(int argc, char** argv, options* o)
             o->game.script_path = script;
         } else if (!strcmp(name, "--dt"))
             ok = ok && parse_float(value, &o->game.fixed_dt);
+        else if (!strcmp(name, "--update"))
+            ok = ok && parse_int(value, 1, &shown_update) && shown_update <= N2O_UPDATE_FAILED;
         else if (!strcmp(name, "--size"))
             ok = ok && parse_size(value, &o->width, &o->height);
         else
@@ -189,6 +193,12 @@ void plat_rumble(int who, int strength)
     current[who] = strength;                    /* renewed every step, so it stops by itself if we stall */
     SDL_RumbleGamepad(gamepads[who], strength == 2 ? 0xC000 : 0, strength ? 0x6000 : 0, 100);
 }
+
+bool plat_has_rumble(void) { return true; }     /* a gamepad may be plugged in later */
+
+/* Only the 3DS updates itself. --update shows what it says there, as one of n2o_update_state. */
+n2o_update plat_update(void) { return (n2o_update){ (n2o_update_state)shown_update, 40 }; }
+void plat_update_do(n2o_update_wish wish) { (void)wish; }
 
 /* The keyboard has the PS1's, like the original's texts. */
 n2o_signs plat_signs(void)

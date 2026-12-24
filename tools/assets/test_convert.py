@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import n2o_convert                  # noqa: E402
 import n2o_detail as detail         # noqa: E402
 import n2o_hd                       # noqa: E402
+import n2o_logo                     # noqa: E402
 import n2o_model as model           # noqa: E402
 import n2o_pack as pack             # noqa: E402
 import n2o_sound as sound           # noqa: E402
@@ -401,6 +402,7 @@ class PackTest(unittest.TestCase):
             (Path(tmp) / "models/003.bin").write_bytes(make_detail([make_mesh(7, pack.HD_TEXTURE)]))
             Image.fromarray(np.full((512, 512, 4), 255, np.uint8)).save(Path(tmp) / "textures/003.png")
             entries = detail.entries(tmp, target, t, images, pack.MODELS)
+            images.append(t.add_exact(*n2o_logo.sheet(target)))
             entries |= t.encode("linux", tmp, "low")
         if target != "linux":                                               # tex3ds may not be installed
             raw = sum((size >> i) ** 2 // 2 for i in range(6))
@@ -408,6 +410,9 @@ class PackTest(unittest.TestCase):
                 clear = art is not None and bool((art[..., 3] == 0).any())
                 fmt = pack.T3X_ETC1A4 if clear else pack.T3X_ETC1
                 entries[f"tex/{i:03d}"] = pack.t3x_header(size, size, fmt, 5, raw << clear) + bytes(raw << clear)
+                if i in t.exact:
+                    h, w = t.pixels[i].shape[:2]
+                    entries[f"tex/{i:03d}"] = pack.t3x_header(w, h, pack.T3X_RGBA8, 0, 4 * w * h) + bytes(4 * w * h)
                 if art is not None:
                     entries[f"old/{i:03d}"] = texture.encode_old(art, target, size)
         level = struct.pack("<3I", 0, 0, 12) + struct.pack("<I", 192) + bytes(0x1608 + 136 * 192)
@@ -416,7 +421,8 @@ class PackTest(unittest.TestCase):
         entries |= {f"walls/{i:02d}": wall.ref() * 256 for i in range(pack.LEVELS)}
         entries |= {f"model/{i:03d}": pack.MODEL_HEADER.pack(0, 0, 0, 0.0) for i in range(pack.MODELS)}
         entries |= {f"sfx/{i:02d}": silence for i in range(pack.SOUNDS)}
-        return entries | {"images": b"".join(i.ref() for i in images), "backdrops": bytes(32), "buttons": struct.pack("<H", 0), "text/english": text.build(TextTest.LINES)}
+        return entries | {"images": b"".join(i.ref() for i in images), "backdrops": bytes(32), "buttons": struct.pack("<H", 0),
+                          "logo": struct.pack("<H", len(images) - 1), "text/english": text.build(TextTest.LINES)}
 
     @classmethod
     def setUpClass(cls):
@@ -435,6 +441,7 @@ class PackTest(unittest.TestCase):
                 path.write_bytes(pack.build({n: b for n, b in (entries | change).items() if b is not None}))
                 return pack.check(path, target, size, {})
             self.assertEqual(problems({}), [])
+            logo = "tex/%03d" % (len([n for n in entries if n.startswith("tex/")]) - 1)
             wall, small, sprite = (entries[f"old/{i:03d}"] for i in (1, 0, 2))
             for name, change in {
                     "no original": {"old/001": None}, "an original too many": {"old/009": wall},
@@ -444,6 +451,8 @@ class PackTest(unittest.TestCase):
                     "clear texels with a colour": {"old/002": sprite[:-1200] + b"\x08" * 1200},
                     "no detailed model": {"hd/003": None}, "no picture": {"hdtex/003": None},
                     "a backdrop that is not there": {"backdrops": struct.pack("<16H", *range(90, 106))},
+                    "no logo": {"logo": None}, "another picture with a shape of its own": {"logo": struct.pack("<H", 0)},
+                    "a logo cut off": {logo: entries[logo][:-4]},
                     "no buttons": {"buttons": None}, "buttons that are not there": {"buttons": struct.pack("<H", 99)},
                     "a picture that is not there": {"hdtex/003": struct.pack("<H", 99)},
                     "a broken detailed model": {"hd/003": entries["hd/003"][:-4]},

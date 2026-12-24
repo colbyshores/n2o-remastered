@@ -527,8 +527,9 @@ static void option_pages(void)
     press(N2O_PAD_RIGHT);
     CHECK(menu.flat_3d);
     press(N2O_PAD_DOWN);
-    press(N2O_PAD_RIGHT);
-    CHECK(menu.depth == 8);
+    CHECK(menu.depth == 10 && menu.music_volume == 31);
+    press(N2O_PAD_LEFT);
+    CHECK(menu.depth == 9);
     press(N2O_PAD_DOWN);
     press(N2O_PAD_RIGHT);
     CHECK(!menu.rumble);
@@ -671,6 +672,55 @@ static void controller(void)
     CHECK(in[0].held == (N2O_ACT_LASER | N2O_ACT_RIGHT) && in[0].steer == 63 && !in[1].held);
 }
 
+/* The title says so when there is a newer version, and locks itself while that is on its way. */
+static void update_note(void)
+{
+    fresh();
+    idle(20);
+    press(N2O_PAD_SQUARE);                  /* nothing there: nothing happens */
+    ON(N2O_PAGE_TITLE);
+    CHECK(n2o_test_wish != N2O_UPDATE_INSTALL);
+    n2o_test_update.state = N2O_UPDATE_OFFERED;
+    for (int i = 0; i < 40; i++) {
+        idle(17);
+        sent_count = sent_first = 0;
+        n2o_scene_clear(&scene);
+        n2o_menu_build(&menu, &scene);
+        CHECK(menu.page == N2O_PAGE_TITLE && scene.flat_count > 0 && scene.flat_count < N2O_SCENE_FLAT);
+    }
+    press(N2O_PAD_SQUARE);
+    CHECK(n2o_test_wish == N2O_UPDATE_INSTALL);
+    for (int state = N2O_UPDATE_LOADING; state <= N2O_UPDATE_INSTALLING; state++) {
+        n2o_test_update = (n2o_update){ (n2o_update_state)state, 40 };
+        n2o_test_wish = -1;
+        press(N2O_PAD_START);
+        look("title, update");
+        press(N2O_PAD_CROSS);
+        ON(N2O_PAGE_TITLE);                 /* locked; cross breaks the download off, but never the installation */
+        CHECK(n2o_test_wish == (state == N2O_UPDATE_LOADING ? N2O_UPDATE_CANCEL : -1));
+    }
+    n2o_test_update = (n2o_update){ N2O_UPDATE_FAILED, 0 };
+    idle(5);
+    look("title, update failed");
+    CHECK(menu.update_told > 1);
+    idle(700);
+    CHECK(menu.update_told == 1);
+    n2o_test_update = (n2o_update){ N2O_UPDATE_READY, 100 };
+    idle(2);
+    look("title, update ready");
+    CHECK(n2o_menu_running(&menu));
+    press(N2O_PAD_CROSS);
+    CHECK(n2o_test_wish == N2O_UPDATE_RESTART && !n2o_menu_running(&menu));
+    n2o_test_update = (n2o_update){ N2O_UPDATE_NONE, 0 };
+    to_main();
+    n2o_test_update = (n2o_update){ N2O_UPDATE_OFFERED, 0 };    /* who does not want it goes on, and a level takes its memory */
+    wheel_to(0, 8, 0);
+    for (int i = 0; i < 3; i++)
+        press(N2O_PAD_CROSS);
+    CHECK(n2o_test_wish == N2O_UPDATE_DROP);
+    n2o_test_update = (n2o_update){ N2O_UPDATE_NONE, 0 };
+}
+
 static void credits(void)
 {
     to_main();
@@ -742,6 +792,66 @@ static void wait_for(n2o_page page, int most)
     ON(page);
 }
 
+/* The port's own menu over a stopped game. The game stands still, and what is chosen is kept. */
+static void paused_options(void)
+{
+    static n2o_menu back;
+    const int32_t clock = game.clock;
+    const uint8_t signs = menu.signs, depth = menu.depth;
+    press(N2O_PAD_START);
+    CHECK(menu.pause_menu == N2O_PAUSE_MENU_LIST && menu.row == 0);
+    press(N2O_PAD_DOWN);
+    look("paused, options");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_PAUSED);
+    CHECK(menu.pause_menu == N2O_PAUSE_MENU_PORT && menu.row == 0 && (game.pause_flags & N2O_PAUSE_OPTIONS));
+    for (int motor = 1; motor >= 0; motor--) {          /* with and without the row for rumble; the end of the program is no choice here */
+        n2o_test_rumble = motor != 0;
+        for (int i = 0; i < 6 + motor; i++) {
+            look("port options in play");
+            press(N2O_PAD_DOWN);
+        }
+        CHECK(menu.row == 0);
+    }
+    for (int i = 0; i < 3; i++)
+        press(N2O_PAD_DOWN);
+    press(N2O_PAD_LEFT);
+    CHECK(menu.depth == depth - 1);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.signs == signs + 1 && menu.rumble);      /* the row after the depth is that of the buttons */
+    press(N2O_PAD_LEFT);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    CHECK(menu.pause_menu == N2O_PAUSE_MENU_LOOK && menu.row == 0);
+    look("look in play");
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.old_textures && menu.old_motion);
+    press(N2O_PAD_RIGHT);
+    press(N2O_PAD_TRIANGLE);
+    CHECK(menu.pause_menu == N2O_PAUSE_MENU_PORT && menu.row == 5);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_PAUSED);
+    CHECK(menu.pause_menu == N2O_PAUSE_MENU_LIST && menu.row == 1 && game.clock - clock < 5 && !(game.pause_flags & N2O_PAUSE_OPTIONS));
+    n2o_menu_init(&back, &pack);
+    CHECK(back.depth == depth - 1);
+    menu.depth = depth;
+    n2o_test_rumble = true;
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    CHECK(menu.pause_mode == N2O_PAUSE_QUIT_SURE);
+    press(N2O_PAD_CROSS);                   /* no */
+    ON(N2O_PAGE_NONE);
+    press(N2O_PAD_START);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_START);                   /* straight back into the game */
+    ON(N2O_PAGE_NONE);
+    press(N2O_PAD_START);
+    press(N2O_PAD_CROSS);                   /* continue */
+    ON(N2O_PAGE_NONE);
+}
+
 static void pauses(void)
 {
     const int32_t clock = game.clock;
@@ -770,6 +880,7 @@ static void pauses(void)
     look("quit?");
     press(N2O_PAD_CROSS);                   /* continue */
     ON(N2O_PAGE_NONE);
+    paused_options();
 }
 
 /* From the page of the next level: the game's own save, one in a slot, over it, and back from the main menu. Ends on that page. */
@@ -1253,6 +1364,14 @@ static void saving(void)
     menu.page_timer = 60;                   /* the logo has slid in */
     look("title, damaged save");
 
+    /* From before the number of the version: what nobody had changed follows the new first values. */
+    put_file("settings.json", "{\"sound\": {\"music\": 22, \"effects\": 9}, \"stereo_3d\": {\"depth\": 7}}");
+    n2o_menu_init(&back, &pack);
+    CHECK(back.music_volume == 31 && back.effect_volume == 9 && back.depth == 10);
+    put_file("settings.json", "{\"version\": 2, \"sound\": {\"music\": 22}, \"stereo_3d\": {\"depth\": 7}}");
+    n2o_menu_init(&back, &pack);
+    CHECK(back.music_volume == 22 && back.effect_volume == first.effect_volume && back.depth == 7);
+
     /* Changed by hand: any order, unknown names, nonsense. What makes sense counts. */
     put_file("settings.json", "\t{ \"look\": { \"motion\": \"original\", \"textures\": \"blue\" }, \"new\": [1, {\"a\": -2.5e3}, null, \"\\u00e9\\\"\"],\r\n"
              "\"sound\": { \"effects\": 5, \"music\": 900, \"output\": 1 }, \"stereo_3d\": { \"depth\": -1, \"style\": \"deep\" }, \"network\": { \"address\": \"300.1.1.1\" } }");
@@ -1432,6 +1551,7 @@ int main(void)
     saving();
     option_pages();
     cheat_game();
+    update_note();
     network_page();
     controller();
     credits();

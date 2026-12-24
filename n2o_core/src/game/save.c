@@ -16,7 +16,8 @@
 
 #define SETTINGS "settings.json"
 #define SAVES "saves.json"
-enum { NAME_LETTERS = 3, FIELDS_MOST = 400, FILE_MOST = 32 * 1024 };
+/* 1: before 2026-12-24, without the number. 2: louder and deeper at first. */
+enum { SETTINGS_VERSION = 2, NAME_LETTERS = 3, FIELDS_MOST = 400, FILE_MOST = 32 * 1024 };
 
 /* ---------------------------------------------------------------- the table */
 
@@ -42,7 +43,7 @@ static void add(table *t, kind of, void *at, size_t bytes, int32_t least, int32_
 #define ADD_TEXT(what, ...) add(t, TEXT, what, sizeof(what), 0, 0, NULL, __VA_ARGS__)
 
 /* What the menus keep in another form than a file should have. */
-typedef struct { char address[16]; uint8_t painted[2], pattern[2], fifth_ship, level[MENU_SCORES]; } other;
+typedef struct { uint8_t version; char address[16]; uint8_t painted[2], pattern[2], fifth_ship, level[MENU_SCORES]; } other;
 
 static const char *const k_ship[] = { "mantis", "angel", "trident", "cobra", "speedcore" };
 static const char *const k_difficulty[] = { "normal", "hard", "easy" };
@@ -57,6 +58,7 @@ static void settings(table *t, n2o_menu *m, other *o)
     static const char *const k_eggs[] = { "preset", "random" }, *const k_weapons[] = { "fixed", "selectable" };
     static const char *const k_button[12] = { "l2", "l1", "up", "left", "right", "down", "r2", "r1", "triangle", "square", "circle", "cross" };
     static const char *const k_action[12] = { "nothing", "brake", "zoom out", "swap weapon", "left", "right", "jump", "zoom in", "shield", "firewall", "special weapon", "laser" };
+    ADD_NUMBER(o->version, 1, 255, "version");
     ADD_NUMBER(m->music_volume, 0, MENU_VOLUME_MAX, "sound.music");
     ADD_NUMBER(m->effect_volume, 0, MENU_VOLUME_MAX, "sound.effects");
     ADD_NUMBER(m->ambient_volume, 0, MENU_VOLUME_MAX, "sound.engine");
@@ -249,6 +251,7 @@ static void to_other(const n2o_menu *m, other *o)
 {
     const uint8_t *a = m->net.address;
     memset(o, 0, sizeof *o);
+    o->version = SETTINGS_VERSION;
     snprintf(o->address, sizeof o->address, "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
     o->fifth_ship = m->fifth_found;
     for (int i = 0; i < MENU_SCORES; i++)
@@ -341,13 +344,25 @@ static n2o_save_state read_file(int which, n2o_menu *m, other *o)
     return state;
 }
 
+/* What nobody had changed follows the new first values. */
+static void new_defaults(n2o_menu *m)
+{
+    enum { OLD_VOLUME = 22, OLD_DEPTH = 7 };
+    m->music_volume = m->music_volume == OLD_VOLUME ? MENU_MUSIC : m->music_volume;
+    m->effect_volume = m->effect_volume == OLD_VOLUME ? MENU_EFFECTS : m->effect_volume;
+    m->depth = m->depth == OLD_DEPTH ? MENU_DEPTH_MAX : m->depth;
+}
+
 /* False: nothing was there, and the defaults stay. */
 bool n2o_save_read(n2o_menu *m, n2o_game *g)
 {
     other o;
     (void)g;
     to_other(m, &o);
+    o.version = 1;                          /* a file without it is older */
     const n2o_save_state one = read_file(0, m, &o), two = read_file(1, m, &o);
+    if (one == N2O_SAVE_GOOD && o.version < 2)
+        new_defaults(m);
     from_other(m, &o);
     const bool old = one == N2O_SAVE_NONE && two == N2O_SAVE_NONE && n2o_save_read_old(m);
     m->save_problem = one == N2O_SAVE_DAMAGED || two == N2O_SAVE_DAMAGED ? N2O_SAVE_DAMAGED : one == N2O_SAVE_NONE && two == N2O_SAVE_NONE && !old ? N2O_SAVE_NONE : N2O_SAVE_GOOD;

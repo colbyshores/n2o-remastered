@@ -16,9 +16,15 @@ export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITARM)/bin:$(PATH)
 HERE    := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 OUT     ?= $(HERE)/../build-3ds
 ASSETS  ?= $(HERE)/../build-assets
+PYTHON  ?= python3
+ART     := $(HERE)/../art
+ARTTOOL := $(HERE)/../tools/assets/n2o_logo.py
 # Which texture sets go in: 256 is for the Old 3DS, 512 for the New.
 TIERS   ?= 256 512
 TRACKS  := 10
+VERSION := $(HERE)/tools/version.py
+UPDATER := $(HERE)/../third_party/3ds-updater
+PORTLIBS := $(DEVKITPRO)/portlibs/3ds
 CIATOOLS ?= $(HERE)/../../forsaken/tools
 MAKEROM    ?= $(CIATOOLS)/makerom
 BANNERTOOL ?= $(CIATOOLS)/bannertool
@@ -74,13 +80,21 @@ else                                    # silent: the core's mixer has nothing t
 PORT_SRC += $(HERE)/src/audio_null.c
 CORE_SRC := $(filter-out $(CORE_DIR)src/audio/%,$(CORE_SRC))
 endif
+LINK     := $(CC)
 ifneq ($(PROBE),1)
 PORT_SRC += $(HERE)/src/net_3ds.c
+# Updates (src/update_3ds.cpp). The library is not ours and keeps its own warnings to itself.
+LIBS     := -L$(PORTLIBS)/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto $(LIBS) -lz
+LINK     := arm-none-eabi-g++
+UPD_OBJ  := $(OUT)/update/update_3ds.o $(OUT)/update/updater_3ds.o
+CXXFLAGS := $(ARCH) -O2 -g -ffunction-sections -fdata-sections -mword-relocations -D__3DS__ -DTHREEDS_UPDATER -std=gnu++17 -fno-exceptions -fno-rtti \
+            -fno-math-errno -ffp-contract=off -I$(CORE_DIR)include -I$(HERE)/src -I$(OUT)/update -isystem $(UPDATER)/include \
+            -isystem $(DEVKITPRO)/libctru/include -isystem $(PORTLIBS)/include
 endif
 ENET_OBJ := $(patsubst $(ENET_DIR)%.c,$(OUT)/enet/%.o,$(ENET_SRC))
 CORE_OBJ := $(patsubst $(CORE_DIR)src/%.c,$(OUT)/core/%.o,$(CORE_SRC))
 PORT_OBJ := $(patsubst %.c,$(OUT)/port/%.o,$(notdir $(PORT_SRC)))
-OBJ      := $(CORE_OBJ) $(ENET_OBJ) $(PORT_OBJ) $(OUT)/shaders/n2o_shbin.o
+OBJ      := $(CORE_OBJ) $(ENET_OBJ) $(PORT_OBJ) $(UPD_OBJ) $(OUT)/shaders/n2o_shbin.o
 
 vpath %.c $(HERE)/src $(HERE)/tools
 
@@ -95,6 +109,17 @@ $(OUT)/enet/%.o: $(ENET_DIR)%.c $(OUT)/flags
 $(OUT)/port/%.o: %.c $(OUT)/flags $(OUT)/shaders/n2o_shbin.o
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OUT)/update/n2o_version.h: $(HERE)/VERSION $(VERSION)
+	@mkdir -p $(@D)
+	$(PYTHON) $(VERSION) --header $@
+
+$(OUT)/update/update_3ds.o: $(HERE)/src/update_3ds.cpp $(OUT)/update/n2o_version.h $(OUT)/flags $(HERE)/Makefile
+	arm-none-eabi-g++ $(CXXFLAGS) -Wall -Wextra -Werror -Wdouble-promotion -MMD -MP -c $< -o $@
+
+$(OUT)/update/updater_3ds.o: $(UPDATER)/src/updater_3ds.cpp $(OUT)/flags $(HERE)/Makefile
+	@mkdir -p $(@D)
+	arm-none-eabi-g++ $(CXXFLAGS) -w -MMD -MP -c $< -o $@
 
 $(OUT)/shaders/n2o_shbin.o: $(HERE)/shaders/n2o.v.pica
 	@mkdir -p $(@D)
@@ -112,7 +137,7 @@ $(OUT)/objects: FORCE
 	@echo '$(OBJ)' | cmp -s - $@ || echo '$(OBJ)' > $@
 
 $(OUT)/n2o.elf: $(OBJ) $(OUT)/objects
-	$(CC) $(LDFLAGS) $(OBJ) $(LIBS) -o $@
+	$(LINK) $(LDFLAGS) $(OBJ) $(LIBS) -o $@
 
 # Copies what is new. Nothing is removed: after taking a tier or a track away, `make clean` first.
 # The converter also links the music into each tier's directory; one copy is enough here.
@@ -128,8 +153,11 @@ romfs: FORCE
 	@[ -n "$$(ls $(OUT)/romfs)" ] || { echo "romfs: no packs in $(ASSETS); the program will say so on screen"; \
 	  echo "no packs were staged" > $(OUT)/romfs/empty.txt; }
 
-$(OUT)/n2o.smdh: $(HERE)/assets/icon.png
+$(OUT)/icon.png: $(ART)/icon.png $(ARTTOOL)
 	@mkdir -p $(@D)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) $(ARTTOOL) 48 $@
+
+$(OUT)/n2o.smdh: $(OUT)/icon.png
 	smdhtool --create "N2O" "Nitrous Oxide, native port" "n2o_remix" $< $@
 
 $(OUT)/n2o.3dsx: $(OUT)/n2o.elf $(OUT)/n2o.smdh romfs
@@ -142,13 +170,22 @@ probe:
 
 cia: $(OUT)/n2o.cia
 
-$(OUT)/n2o.bnr: $(HERE)/assets/banner.png $(HERE)/assets/banner.wav
-	@mkdir -p $(@D)
-	$(BANNERTOOL) makebanner -i $(HERE)/assets/banner.png -a $(HERE)/assets/banner.wav -o $@
+# The banner is a model with a moving beetle from the disc: `tools/build_port.sh banner` makes it (tools/banner/build.py).
+$(ASSETS)/banner/banner.cgfx:
+	@echo "$@ is missing: run tools/build_port.sh banner"; exit 1
 
-$(OUT)/n2o.cia: $(OUT)/n2o.elf $(OUT)/n2o.smdh $(OUT)/n2o.bnr $(HERE)/assets/n2o.rsf romfs
+$(OUT)/n2o.bnr: $(ASSETS)/banner/banner.cgfx $(HERE)/assets/banner.wav
+	@mkdir -p $(@D)
+	$(BANNERTOOL) makebanner -ci $(ASSETS)/banner/banner.cgfx -a $(HERE)/assets/banner.wav -o $@
+
+# The HOME Menu shows such a banner only if the flag "extended banner" is set, which smdhtool does not know.
+$(OUT)/n2o_cia.smdh: $(OUT)/n2o.smdh
+	$(PYTHON) -c "import sys; d = bytearray(open(sys.argv[1], 'rb').read()); d[0x2028] |= 0x20; open(sys.argv[2], 'wb').write(d)" $< $@
+
+$(OUT)/n2o.cia: $(HERE)/VERSION $(OUT)/n2o.elf $(OUT)/n2o_cia.smdh $(OUT)/n2o.bnr $(HERE)/assets/n2o.rsf romfs
 	$(MAKEROM) -f cia -o $@ -rsf $(HERE)/assets/n2o.rsf -target t -exefslogo -elf $(OUT)/n2o.elf \
-	  -icon $(OUT)/n2o.smdh -banner $(OUT)/n2o.bnr -DAPP_ROMFS=$(OUT)/romfs
+	  -icon $(OUT)/n2o_cia.smdh -banner $(OUT)/n2o.bnr -DAPP_ROMFS=$(OUT)/romfs -ver $(shell $(PYTHON) $(VERSION) --packed)
+	$(PYTHON) $(VERSION) --check $@
 
 clean:
 	rm -rf $(OUT)

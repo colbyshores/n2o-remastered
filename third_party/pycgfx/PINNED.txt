@@ -1,0 +1,3 @@
+https://github.com/skyfloogle/pycgfx at 6c2e0cd53a5f4c3265b9aa9a1f30806f8291116e (MIT, LICENSE).
+Never edited. Left out: the demo pictures, the ImHex pattern and the Pipfiles. tools/banner/requirements.txt has the
+Python packages it needs. This commit's output was accepted by the HOME Menu of a New 3DS (the sibling port ../forsaken).

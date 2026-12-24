@@ -143,6 +143,7 @@ bool plat_read_range(const char* path, uint32_t offset, void* data, uint32_t siz
 }
 
 void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* no motor */
+bool plat_has_rumble(void) { return false; }
 
 n2o_signs plat_signs(void) { return N2O_SIGNS_3DS; }
 
@@ -282,6 +283,7 @@ static n2o_pad read_pad(bool extra_buttons)
  * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, tour, bench, cpu_walls
  * and net, net_address, net_port, net_local, net_pilot as in n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
 static bool test_hold;
+static bool test_update;
 
 static void read_test_config(n2o_config* config)
 {
@@ -311,6 +313,7 @@ static void read_test_config(n2o_config* config)
         else if (!strcmp(line, "net_local")) config->net_local = atoi(value);
         else if (!strcmp(line, "net_pilot")) config->net_pilot = atoi(value);
         else if (!strcmp(line, "tour")) config->tour = atoi(value);
+        else if (!strcmp(line, "update")) test_update = atoi(value) != 0;
         else if (!strcmp(line, "bench")) config->bench = atoi(value);
         else if (!strcmp(line, "cpu_walls")) config->cpu_walls = atoi(value);
         else if (*value) plat_log("test: unknown setting %s", line);
@@ -544,7 +547,12 @@ int main(void)
     const bool started = n2o_app_init(&config);
     if (started) {
         plat_log("ready: linear %lu KB free", (unsigned long)linearSpaceFree() / 1024);
+#ifndef N2O_HW_SECONDS
+        if (!log_live || test_update)           /* in a test only when it asks for that */
+            update_begin();
+#endif
         run(extra_buttons, config.bench != 0);
+        plat_update_do(N2O_UPDATE_DROP);        /* its thread and the sockets end before the services */
         if (config.bench)
             complete = bench_result(new_model);
     } else {

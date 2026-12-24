@@ -447,7 +447,8 @@ static void follow_look(void)
         app.look_since = app.steps;
     }
     if (!memcmp(&now, &app.look, sizeof now) ||
-        (app.has_menu && app.menu.page == N2O_PAGE_LOOK && app.steps - app.look_since < LOOK_WAIT))
+        (app.has_menu && (app.menu.page == N2O_PAGE_LOOK || (app.menu.page == N2O_PAGE_PAUSED && app.menu.pause_menu == N2O_PAUSE_MENU_LOOK)) &&
+         app.steps - app.look_since < LOOK_WAIT))
         return;
     const uint64_t begin = plat_time_ns();
     app.look = now;

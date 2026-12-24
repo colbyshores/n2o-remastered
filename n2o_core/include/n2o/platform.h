@@ -24,6 +24,7 @@ void plat_log(const char* format, ...) __attribute__((format(printf, 1, 2)));
 uint64_t plat_time_ns(void);    /* monotonic */
 /* Vibration of player `who` (0 or 1): 0 none, 1 light, 2 strong. Call every step; the 3DS has none. */
 void plat_rumble(int who, int strength);
+bool plat_has_rumble(void);     /* false: the option for it is not shown */
 /* Any thread. Whole file into malloc'd memory, relative to the data directory; NULL if missing or short. */
 void* plat_read_file(const char* path, size_t* size);
 /* Any thread. `size` bytes at `offset` of such a file; false if they are not all there. */
@@ -34,6 +35,16 @@ uint32_t plat_file_size(const char* path);
 bool plat_save_write(const char* name, const void* data, size_t size);
 bool plat_save_read(const char* name, void* data, size_t size);
 void* plat_save_load(const char* name, size_t* size);     /* whatever its size, into malloc'd memory; NULL if there is none */
+
+/* A newer version of the program itself, on the 3DS's installed title only (n2o_3ds/src/update_3ds.cpp); elsewhere there never is
+ * one. Neither call waits for the network. Ask in every step of the title page. */
+typedef enum { N2O_UPDATE_NONE, N2O_UPDATE_OFFERED, N2O_UPDATE_LOADING, N2O_UPDATE_INSTALLING, N2O_UPDATE_READY, N2O_UPDATE_FAILED } n2o_update_state;
+typedef struct { n2o_update_state state; int percent; } n2o_update;
+n2o_update plat_update(void);
+/* INSTALL what is offered; CANCEL the download; RESTART into it once the program ends; DROP: give its memory back, which is needed
+ * before a level is loaded for play. That may take a second. Without an updater nothing happens. */
+typedef enum { N2O_UPDATE_INSTALL, N2O_UPDATE_CANCEL, N2O_UPDATE_RESTART, N2O_UPDATE_DROP } n2o_update_wish;
+void plat_update_do(n2o_update_wish wish);
 
 /* Sockets, for as long as something is open on the network page or a network game goes on (n2o/net.h). ENet uses them.
  * False: there is no network. The 3DS lends its socket service a megabyte between the two calls. */

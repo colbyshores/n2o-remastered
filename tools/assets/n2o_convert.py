@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tools" / "trm"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import n2o_detail                   # noqa: E402
 import n2o_hd                       # noqa: E402
+import n2o_logo                     # noqa: E402
 import n2o_model                    # noqa: E402
 import n2o_pack as pack             # noqa: E402
 import n2o_signs                    # noqa: E402
@@ -171,7 +172,10 @@ def convert(disc, target, size, quality="high", plain=False, detail=DETAIL, top=
     entries.update(sounds)
     entries.update(n2o_detail.entries(detail, target, textures, images, len(objects), top))
     entries["buttons"] = struct.pack("<H", len(images))
-    images.append(textures.add_new(n2o_signs.sheet(size)))
+    signs = n2o_signs.sheet(size if target == "linux" else n2o_signs.SIDE_3DS)
+    images.append(textures.add_new(signs) if target == "linux" else textures.add_exact(signs, (1.0, 1.0)))
+    entries["logo"] = struct.pack("<H", len(images))
+    images.append(textures.add_exact(*n2o_logo.sheet(target)))
     entries["images"] = b"".join(i.ref() for i in images)
     entries.update(textures.encode(target, CACHE, quality))
     return entries

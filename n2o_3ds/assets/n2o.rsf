@@ -24,7 +24,27 @@ RomFs:
 
 AccessControlInfo:
   FileSystemAccess:
+    # For updates (src/update_3ds.cpp): what the sibling ports have whose updates were installed on consoles.
+    - CategorySystemApplication
+    - CategoryHardwareCheck
+    - CategoryFileSystemTool
+    - Debug
+    - Boss
     - DirectSdmc
+    - DirectSdmcWrite
+    - Core
+    - CtrNandRo
+    - CtrNandRw
+    - CtrNandRoWrite
+    - CategorySystemSettings
+    - CardBoard
+    - ExportImportIvs
+    - SwitchCleanup
+    - SaveDataMove
+    - Shop
+    - Shell
+    - CategoryHomeMenu
+    - SeedDB
 
   IdealProcessor                : 0
   AffinityMask                  : 1
@@ -123,6 +143,7 @@ AccessControlInfo:
   ServiceAccessControl:
     - APT:U
     - ac:u
+    - am:net
     - cfg:u
     - dsp::DSP
     - fs:USER

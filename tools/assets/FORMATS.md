@@ -94,6 +94,11 @@ Blended ranges weight the source by the texture's alpha, so clear texels add not
   texture of each; number 0 is image 133 as it is.
 - `buttons`, u16: the image with the signs of the other controllers' buttons, drawn by `n2o_signs.py`, not from the
   disc: 4 x 4 cells, what each column and row is stands there. It has no `old/` texture.
+  On the 3DS 64 x 64 RGBA8 without mipmaps, a texel for a pixel, as the logo.
+- `logo`, u16: the title's logo from `art/logo.png`, made by `n2o_logo.py`, not from the disc. The only texture with a
+  shape of its own: on Linux the art as it is, with mipmaps, on the 3DS RGBA8 at the size it is drawn, 160 x 90 in the
+  corner of 256 x 128, without. ETC1A4 has two colours for 4 x 4 pixels and smeared its small letters. With the original
+  textures the title shows image 119 instead.
 - Image 23 is 16 palettes for image 22, one a step: a ring that runs outward on the dial (`0x8002B884`).
   The port draws rings instead. Image 203 looks alike; its use was not traced.
 

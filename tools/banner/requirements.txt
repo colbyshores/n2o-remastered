@@ -1,0 +1,10 @@
+# For tools/banner/build.py. All pinned: another version may give other bytes.
+dataclasses-json==0.6.7
+gltflib==1.0.13
+marshmallow==3.26.2
+mypy_extensions==1.1.0
+numpy==2.5.3
+packaging==26.3
+pillow==12.3.0
+typing-inspect==0.9.0
+typing_extensions==4.16.0

@@ -8,6 +8,9 @@
 /* "romfs:/256/" or "romfs:/512/", chosen once at boot. Music is not tiered: "romfs:/music/". */
 const char* p3ds_data_dir(void);
 
+/* update_3ds.cpp: asks once for a newer version. Only the installed title does. */
+void update_begin(void);
+
 /* Totals since the last call to rd_c3d_stats, over both eyes. */
 typedef struct {
     uint32_t draws, vertices, dropped;

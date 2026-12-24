@@ -51,12 +51,40 @@ static void row_step(n2o_menu *m, uint16_t pressed, int rows)
     n2o_sound_menu(SOUND_MOVE);
 }
 
+/* The rows of the port's own page, those that make sense here: no rumble without a motor, no end of the program out of a game. */
+typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_STYLE, PORT_DEPTH, PORT_RUMBLE, PORT_SIGNS, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;
+
+static int port_rows(const n2o_menu *m, port_row out[PORT_ROWS])
+{
+    int n = 0;
+    for (int row = 0; row < PORT_ROWS; row++)
+        if ((row != PORT_RUMBLE || plat_has_rumble()) && (row != PORT_QUIT || m->page != N2O_PAGE_PAUSED))
+            out[n++] = (port_row)row;
+    return n;
+}
+
+static int port_place(const n2o_menu *m, port_row wanted)
+{
+    port_row rows[PORT_ROWS];
+    const int n = port_rows(m, rows);
+    for (int i = 0; i < n; i++)
+        if (rows[i] == wanted)
+            return i;
+    return 0;
+}
+
 /* What the players set is kept as soon as they leave the page. */
 static bool leave(n2o_menu *m, uint16_t pressed)
 {
     if (!(pressed & KEY_BACK))
         return false;
     n2o_save_write(m, NULL);
+    if (m->page == N2O_PAGE_PAUSED) {       /* over the game nothing fades */
+        m->row = (int16_t)(m->pause_menu == N2O_PAUSE_MENU_LOOK ? port_place(m, PORT_LOOK) : 1);
+        m->pause_menu--;
+        n2o_sound_menu(SOUND_BACK);
+        return true;
+    }
     n2o_menu_go(m, m->page == N2O_PAGE_LOOK ? N2O_PAGE_PORT : N2O_PAGE_OPTIONS, SOUND_BACK);
     return true;
 }
@@ -162,30 +190,34 @@ static void features_build(const n2o_menu *m, const menu_ink *ink)
 
 /* ---------------------------------------------------------------- the port's own page: words made for it */
 
-typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_STYLE, PORT_DEPTH, PORT_RUMBLE, PORT_SIGNS, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;
-
 n2o_signs n2o_signs_shown(const n2o_menu *m) { return m->signs > N2O_SIGNS_AUTO && m->signs < N2O_SIGNS_COUNT ? (n2o_signs)m->signs : plat_signs(); }
 
 static void port_step(n2o_menu *m, const menu_keys *k)
 {
-    row_step(m, keys_any(k), PORT_ROWS);
-    const int by = turned(m, k, m->row < PORT_RUMBLE && m->row != PORT_STYLE);
-    if (m->row == PORT_MUSIC || m->row == PORT_EFFECTS)
-        sound_value(m, m->row == PORT_MUSIC ? ROW_MUSIC : ROW_EFFECTS, by);
-    else if (m->row == PORT_DEPTH && volume(&m->depth, by, MENU_DEPTH_MAX))
+    port_row rows[PORT_ROWS];
+    row_step(m, keys_any(k), port_rows(m, rows));
+    const port_row row = rows[m->row];
+    const int by = turned(m, k, row == PORT_MUSIC || row == PORT_EFFECTS || row == PORT_DEPTH);
+    if (row == PORT_MUSIC || row == PORT_EFFECTS)
+        sound_value(m, row == PORT_MUSIC ? ROW_MUSIC : ROW_EFFECTS, by);
+    else if (row == PORT_DEPTH && volume(&m->depth, by, MENU_DEPTH_MAX))
         n2o_sound_menu(SOUND_MOVE);
-    else if (m->row == PORT_STYLE && by) {
+    else if (row == PORT_STYLE && by) {
         m->flat_3d ^= 1;
         n2o_sound_menu(SOUND_CHANGE);
-    } else if (m->row == PORT_RUMBLE && by) {
+    } else if (row == PORT_RUMBLE && by) {
         m->rumble ^= 1;
         heard(m, SOUND_CHANGE);
-    } else if (m->row == PORT_SIGNS && by) {
+    } else if (row == PORT_SIGNS && by) {
         cycle(&m->signs, by, N2O_SIGNS_COUNT);
         n2o_sound_menu(SOUND_CHANGE);
-    } else if (m->row == PORT_LOOK && (keys_any(k) & KEY_YES))
+    } else if (row == PORT_LOOK && (keys_any(k) & KEY_YES) && m->page == N2O_PAGE_PAUSED) {
+        m->pause_menu = N2O_PAUSE_MENU_LOOK;
+        m->row = 0;
+        n2o_sound_menu(SOUND_YES);
+    } else if (row == PORT_LOOK && (keys_any(k) & KEY_YES))
         n2o_menu_go(m, N2O_PAGE_LOOK, SOUND_YES);
-    else if (m->row == PORT_QUIT && (keys_any(k) & KEY_YES)) {
+    else if (row == PORT_QUIT && (keys_any(k) & KEY_YES)) {
         n2o_save_write(m, NULL);
         m->ended = 1;
     }
@@ -195,10 +227,13 @@ static void port_build(const n2o_menu *m, const menu_ink *ink)
 {
     static const char *const k_name[PORT_ROWS] = { "Music", "Effects", "3D style", "3D depth", "Rumble", "Buttons", "Look", "Close N2O" };
     static const char *const k_signs[N2O_SIGNS_COUNT] = { "automatic  ^#@%", "PlayStation  ^#@%", "3DS  ^#@%", "Xbox  ^#@%" };
+    port_row rows[PORT_ROWS];
+    const int count = port_rows(m, rows);
     n2o_ink_heading(ink, "Port options");
-    for (int row = 0; row < PORT_ROWS; row++) {
-        const float y = 56.0f + 17.5f * (float)row;
-        const bool chosen = row == m->row;
+    for (int i = 0; i < count; i++) {
+        const port_row row = rows[i];
+        const float y = 56.0f + 17.5f * (float)i;
+        const bool chosen = i == m->row;
         n2o_ink_right(ink, k_name[row], -36.0f, y, name_color(chosen));
         if (row == PORT_MUSIC || row == PORT_EFFECTS)
             n2o_ink_bar(ink, -24.0f, y + 3.0f, row == PORT_MUSIC ? m->music_volume : m->effect_volume, MENU_VOLUME_MAX, chosen);
@@ -207,7 +242,7 @@ static void port_build(const n2o_menu *m, const menu_ink *ink)
         else
             n2o_ink_left(ink, row == PORT_RUMBLE ? (m->rumble ? "on" : "off") : row == PORT_STYLE ? (m->flat_3d ? "classic" : "deep") : row == PORT_SIGNS ? k_signs[m->signs % N2O_SIGNS_COUNT] : "press %", -24.0f, y, 0x4040C0);
     }
-    n2o_ink_footer(ink, n2o_text(900), m->row >= PORT_LOOK ? n2o_text(902) : NULL);
+    n2o_ink_footer(ink, n2o_text(900), m->row >= port_place(m, PORT_LOOK) ? n2o_text(902) : NULL);
 }
 
 /* ---------------------------------------------------------------- cheats: what the original's codes did (8006761C, page 0xF), as switches */
@@ -578,15 +613,52 @@ static void panel_step(n2o_menu *m, n2o_game *g, const menu_keys *k, uint16_t pr
     }
 }
 
+/* The port's own: "continue", its options, "quit". The options lie over the game, so that the depth and the look can be seen at once. */
+enum { PAUSED_CONTINUE, PAUSED_PORT, PAUSED_QUIT, PAUSED_ROWS };
+
+static void paused_step(n2o_menu *m, n2o_game *g, const menu_keys *k, uint16_t pressed)
+{
+    const menu_keys own = { { k->held[m->pause_owner & 1], 0 }, { pressed, 0 } };
+    if (m->pause_menu != N2O_PAUSE_MENU_LIST) {
+        if (leave(m, pressed))
+            return;
+        if (m->pause_menu == N2O_PAUSE_MENU_LOOK)
+            look_step(m, &own);
+        else
+            port_step(m, &own);
+        return;
+    }
+    row_step(m, pressed, PAUSED_ROWS);
+    if (!(pressed & KEY_YES))
+        return;
+    if (m->row == PAUSED_CONTINUE)
+        resume(m, g);
+    else if (m->row == PAUSED_PORT) {
+        m->pause_menu = N2O_PAUSE_MENU_PORT;
+        m->row = 0;
+        n2o_sound_menu(SOUND_YES);
+    } else {
+        m->pause_mode = N2O_PAUSE_QUIT_SURE;
+        m->pause_yes = 0;
+        n2o_sound_menu(SOUND_CHANGE);
+    }
+}
+
 /* Only the player who stopped the game may go on. */
 void n2o_pause_step(n2o_menu *m, n2o_game *g, const menu_keys *k)
 {
     const uint16_t pressed = k->pressed[m->pause_owner & 1];
     if (m->pause_mode == N2O_PAUSE_PANEL)
         panel_step(m, g, k, pressed);
-    else if (pressed & KEY_START)
+    else if (pressed & KEY_START) {
+        if (m->pause_menu > N2O_PAUSE_MENU_LIST)
+            n2o_save_write(m, g);
         resume(m, g);
-    else if (m->pause_mode != N2O_PAUSE_PLAIN)
+    } else if (m->pause_mode == N2O_PAUSE_PLAIN && m->pause_menu && !(m->pause_menu == N2O_PAUSE_MENU_LIST && (pressed & KEY_SELECT))) {
+        paused_step(m, g, k, pressed);
+        if (m->page == N2O_PAGE_PAUSED)     /* no "Paused" of the display under the options */
+            n2o_pause_set(g, N2O_PAUSE_OPTIONS, m->pause_menu > N2O_PAUSE_MENU_LIST);
+    } else if (m->pause_mode != N2O_PAUSE_PLAIN)
         quit_step(m, g, pressed);
     else if (pressed & KEY_SELECT) {        /* 8003BF18 */
         m->pause_mode = N2O_PAUSE_QUIT_ASK;
@@ -623,10 +695,21 @@ void n2o_pause_build(const n2o_menu *m, n2o_scene *out)
         panel_build(m, &ink);
         return;
     }
+    if (m->pause_mode == N2O_PAUSE_PLAIN && m->pause_menu > N2O_PAUSE_MENU_LIST) {
+        n2o_ink_fill(&ink, -156.0f, 10.0f, 312.0f, 218.0f, 0x000000, 0.6f);
+        if (m->pause_menu == N2O_PAUSE_MENU_LOOK)
+            look_build(m, &ink);
+        else
+            port_build(m, &ink);
+        return;
+    }
     if (m->clock & 0x30)
         n2o_ink_box(&ink, n2o_text(102), 0.0f, 48.0f, 0x8010F0);
-    if (m->pause_mode == N2O_PAUSE_PLAIN)
+    if (m->pause_mode == N2O_PAUSE_PLAIN) {
+        for (int row = 0; m->pause_menu && row < PAUSED_ROWS; row++)
+            n2o_ink_box(&ink, row == PAUSED_PORT ? "Port options" : n2o_text(row ? 495 : 494), 0.0f, 84.0f + 18.0f * (float)row, row == m->row ? 0xF0F0F0 : 0x00F000);
         return;
+    }
     const bool sure = m->pause_mode == N2O_PAUSE_QUIT_SURE;
     if (sure)
         n2o_ink_box(&ink, n2o_text(498), 0.0f, 84.0f, 0x00F000);

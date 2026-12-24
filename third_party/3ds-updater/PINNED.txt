@@ -1,0 +1,2 @@
+https://github.com/colbyshores/3ds-updater at 9a69d9c6a50a2eac702bc431afc56ba6b23de034 (MIT, LICENSE).
+Never edited; what is N2O's own is in n2o_3ds/src/update_3ds.cpp. The sibling ports t2k, mdk-3ds, forsaken-3ds and turok use the same library.

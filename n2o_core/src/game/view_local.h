@@ -51,6 +51,7 @@ struct n2o_art {
     const uint32_t *signs, *digits;         /* 80083CE0, 80090324: pieces of pictures 94 and 102 (menu_level.c) */
     const uint8_t *sign_names;              /* 800901FC; all three are there, or NULL */
     int buttons;                            /* image of the signs that n2o_signs.py drew; -1 in packs without them */
+    int logo;                               /* image of the title's logo from art/logo.png; -1 in packs without it */
     const uint16_t *backdrops;              /* [16]: image of the backdrop in the palette of page n & 15; NULL: only its own */
     const uint32_t *ship_colors;            /* 80083F20 [64]; NULL in packs without them: ships keep the marks' colours */
     const n2o_image_ref *wall;              /* of the level, [256] */
