@@ -52,8 +52,7 @@ build_doctor() {
 	need "linux, test" "Vulkan 1.3 headers" pkg-config --exists 'vulkan >= 1.3'
 	need "linux, test" "glslangValidator" glslangValidator --version
 	need "test" "Vulkan validation layer" sh -c 'ls /usr/share/vulkan/explicit_layer.d/*validation*.json /etc/vulkan/explicit_layer.d/*validation*.json 2>/dev/null | grep -q .'
-	need "cia" "makerom" test -x "${MAKEROM:-../forsaken/tools/makerom}"
-	need "cia" "bannertool" test -x "${BANNERTOOL:-../forsaken/tools/bannertool}"
+	need "cia (downloaded by it)" "curl, unzip" sh -c 'command -v curl && command -v unzip'
 	need "emulator" "Mandarine" test -x "${MANDARINE:-../mandarine.AppImage}"
 	need "emulator" "Xvfb, xdpyinfo" sh -c 'command -v Xvfb && command -v xdpyinfo'
 	need "assets, test-game" "disc/n2o.cue" test -f disc/n2o.cue
@@ -77,6 +76,7 @@ assets_key() {
 # A pack is replaced only by a finished one that passed its check, so other builds can go on using it.
 build_assets() (
 	[ -f disc/n2o.cue ] || build_disc
+	[ "$ART" = plain ] || build_models
 	art=()
 	case $ART in hd) ;; plain) art+=(--plain) ;; *) echo "N2O_ART is hd or plain"; return 2 ;; esac
 	case $HD_TOP in 0) ;; 1) art+=(--hd-top) ;; *) echo "N2O_HD_TOP is 0 or 1"; return 2 ;; esac
@@ -96,12 +96,17 @@ build_assets() (
 	done
 )
 # One process for each insect: about a minute and a half each. The same input gives the same files to the byte.
+# Without names: all, and only when the scripts or the disc changed since the last time (build-assets/hd/made-from).
 build_models() {
 	[ -f disc/n2o.cue ] || build_disc
-	local insects=("$@")
-	[ $# -gt 0 ] || mapfile -t insects < <("$PY" tools/hd_models/build.py --list)
+	local insects=("$@") key
+	key=$({ find tools/hd_models -name '*.py' -o -name '*.sh' | sort | xargs cat; cat disc/n2o.cue; stat -c '%s' disc/*.bin; } | sha256sum | cut -d' ' -f1)
+	if [ $# -eq 0 ] && [ "$(cat build-assets/hd/made-from 2>/dev/null)" = "$key" ]; then echo "build-assets/hd is up to date"; return 0; fi
+	[ $# -gt 0 ] || { rm -f build-assets/hd/made-from; mapfile -t insects < <("$PY" tools/hd_models/build.py --list); }
+	step "detailed models: ${#insects[@]}"
 	printf '%s\n' "${insects[@]}" | low xargs -P "$N2O_JOBS" -I{} "$PY" tools/hd_models/build.py {}
 	printf '%s\n' "${insects[@]}" | low xargs -P "$N2O_JOBS" -I{} "$PY" tools/hd_models/check.py {} --quiet
+	[ $# -gt 0 ] || { mkdir -p build-assets/hd && echo "$key" >build-assets/hd/made-from; }
 }
 
 test_core() {
@@ -133,7 +138,23 @@ build_linux() { low make -C n2o_linux -j"$N2O_JOBS"; }
 build_3ds() { low make -C n2o_3ds -j"$N2O_JOBS"; }
 # For a person with an Old 3DS: without the New 3DS's textures, which triple the file.
 build_play() { low make -C n2o_3ds -j"$N2O_JOBS" TIERS=256 OUT="$PWD/build-3ds-play"; }
-build_cia() { build_banner && low make -C n2o_3ds -j"$N2O_JOBS" cia; }
+# makerom and bannertool, the versions the CIAs here were made with, from their releases, checked by their hashes.
+CIA_TOOLS=build-assets/tools/cia
+fetch() {	# NAME URL HASH OF THE ZIP, HASH OF THE PROGRAM
+	local zip=$CIA_TOOLS/$1.zip
+	[ -x "$CIA_TOOLS/$1" ] && [ "$(sha256sum <"$CIA_TOOLS/$1" | cut -d' ' -f1)" = "$4" ] && return 0
+	mkdir -p "$CIA_TOOLS" && curl -fsSL --retry 3 -o "$zip" "$2" || { echo "could not download $1"; return 1; }
+	[ "$(sha256sum <"$zip" | cut -d' ' -f1)" = "$3" ] || { echo "$1: the download is not the expected file"; rm -f "$zip"; return 1; }
+	unzip -oqj "$zip" "*$1" -d "$CIA_TOOLS" && rm -f "$zip" && chmod +x "$CIA_TOOLS/$1"
+	[ "$(sha256sum <"$CIA_TOOLS/$1" | cut -d' ' -f1)" = "$4" ] || { echo "$1: not the expected program"; return 1; }
+}
+cia_tools() {
+	[ -n "${MAKEROM:-}" ] || { fetch makerom https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip \
+		dd596854718c195c6e3229286be485b122921715555af8ae5cf8e9a465d9f970 38051b5d31f6fcec10fc073f2d610c1e95922e4ebb84850601ac3ea4dc591fa2 && export MAKEROM=$PWD/$CIA_TOOLS/makerom; } || return 1
+	[ -n "${BANNERTOOL:-}" ] || { fetch bannertool https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.2/bannertool-1.2.2-linux.zip \
+		206418c9e779b7e3b9055c2082ff07b2f31145b8bac8d707b3db2bfab92d93a1 279dffcc03be9644c19c0a5882dc057cf9340acdabd13882c7425801cd83f65d && export BANNERTOOL=$PWD/$CIA_TOOLS/bannertool; }
+}
+build_cia() { cia_tools && build_banner && low make -C n2o_3ds -j"$N2O_JOBS" cia; }
 # The HOME Menu's banner. Python packages of fixed versions, in a folder of their own: others may give other bytes.
 build_banner() (
 	venv=build-assets/tools/banner-venv
@@ -159,7 +180,7 @@ build_banner() (
 build_hw() { low make -C n2o_3ds -j"$N2O_JOBS" HW=1 OUT="$PWD/build-3ds-hw"; }
 build_emulator() { low n2o_3ds/tools/emurun.sh "$@"; }
 build_checks() { tools/perf/check.sh --quick; }
-build_all() { for s in checks disc assets test linux 3ds; do step "$s"; "build_$s"; done; step done; }
+build_all() { for s in checks disc assets test linux 3ds banner cia; do step "$s"; "build_$s"; done; step done; }
 
 command=${1:-help}; shift || true
 case $command in

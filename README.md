@@ -54,8 +54,8 @@ the original.
 ## Build
 
 ```bash
-git clone https://github.com/dcmpbass/n2o_remix.git
-cd n2o_remix
+git clone https://github.com/colbyshores/n2o-remastered.git
+cd n2o-remastered
 N2O_DISC=/path/to/your/n2o.cue tools/build.sh
 ```
 
@@ -123,26 +123,27 @@ installed and which step needs it:
 ```bash
 tools/build_port.sh doctor
 N2O_DISC=/path/to/your/n2o.cue tools/build_port.sh disc   # once: checks your disc, makes disc/n2o.cue
-tools/build_port.sh assets                                # converts it into build-assets/ (slow the first time)
+tools/build_port.sh assets                                # the detailed models, then build-assets/ (slow the first time)
 tools/build_port.sh linux
 build-linux/n2o
+tools/build_port.sh cia                                   # build-3ds/n2o.cia with everything in it, for FBI
 ```
 
 | Step | Makes | Needs |
 |---|---|---|
 | `disc` | `disc/n2o.cue` | your USA disc |
-| `assets` | `build-assets/`: textures, models, sound, music | Python with numpy, Pillow and capstone; ffmpeg; devkitPro for the 3DS files; a Vulkan GPU, or `N2O_ART=plain` |
-| `models` | `build-assets/hd/`: detailed enemies for the next `assets`, from your disc and the scripts in `tools/hd_models`. All enemies, mushrooms and the last boss; takes about ten minutes | Python with numpy, scipy and Pillow |
+| `assets` | `build-assets/`: textures, models, sound, music | Python with numpy, Pillow, capstone and scipy; ffmpeg; devkitPro for the 3DS files; a Vulkan GPU, or `N2O_ART=plain` |
+| `models` | `build-assets/hd/`: the detailed enemies, from your disc and the scripts in `tools/hd_models`. All enemies, mushrooms and the last boss; about ten minutes. `assets` runs it by itself when the scripts or the disc changed | Python with numpy, scipy and Pillow |
 | `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
 | `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru, citro3d, 3ds-curl and 3ds-mbedtls; Python with numpy and Pillow |
 | `play` | `build-3ds-play/n2o.3dsx`, for an Old 3DS: only its textures, so half the size to send | the same as `3ds` |
 | `banner` | `build-assets/banner/banner.cgfx`, the moving picture in the HOME Menu, and `preview.gif` of it | the red beetle of `models`, which it makes if missing; downloads Python packages of fixed versions once |
-| `cia` | `build-3ds/n2o.cia`, to install, with icon and banner | the same as `3ds` and `banner`, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |
+| `cia` | `build-3ds/n2o.cia`, to install, with icon and banner | the same as `3ds` and `banner`, and curl and unzip: it downloads `makerom` 0.18.4 and `bannertool` 1.2.2 once, checked by their hashes (or set `MAKEROM` and `BANNERTOOL`) |
 | `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself; `HW_NET=2 HW_NET_ADDRESS=...` joins a network game there, `HW_NET=1` hosts one | the same as `3ds` |
 | `test` | nothing: runs the tests; those of the network stay on 127.0.0.1 | SDL3, Vulkan and its validation layer |
 | `test-game` | nothing: compares the game rules with the original code | your disc; slow the first time |
 | `emulator` | nothing: runs the 3DS build off screen | Mandarine (set `MANDARINE`), Xvfb |
-| `all` | checks, disc, assets, tests, Linux and 3DS builds | all of the above except `models`, the CIA tools and the emulator |
+| `all` | checks, disc, the detailed models, assets, tests, Linux and 3DS builds, banner and CIA | all of the above except the emulator |
 
 `assets` only redoes what is out of date: when the disc, the converter, a detailed enemy model or
 a setting changes. A pack is replaced only once the new one is finished and checked. `N2O_JOBS`

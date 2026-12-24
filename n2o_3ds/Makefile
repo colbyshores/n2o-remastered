@@ -25,9 +25,9 @@ TRACKS  := 10
 VERSION := $(HERE)/tools/version.py
 UPDATER := $(HERE)/../third_party/3ds-updater
 PORTLIBS := $(DEVKITPRO)/portlibs/3ds
-CIATOOLS ?= $(HERE)/../../forsaken/tools
-MAKEROM    ?= $(CIATOOLS)/makerom
-BANNERTOOL ?= $(CIATOOLS)/bannertool
+# tools/build_port.sh cia downloads both into build-assets/tools/cia and sets these.
+MAKEROM    ?= $(ASSETS)/tools/cia/makerom
+BANNERTOOL ?= $(ASSETS)/tools/cia/bannertool
 
 all: $(OUT)/n2o.3dsx
 .PHONY: all cia probe clean romfs FORCE
