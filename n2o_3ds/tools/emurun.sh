@@ -7,7 +7,7 @@
 #     --dt S        fixed seconds per frame (default 0.0166667; 0 = the real clock)
 #     --script F    scripted input, a path on the emulated SD card
 #     --exit        let the program quit instead of holding its last frame (tests the shutdown)
-#     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench; may be repeated
+#     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench, tour, cpu_walls; may be repeated
 #     --out DIR     results (default: a new temporary directory)     --timeout S  (default 300)
 #
 # Results: n2o.log, bench.txt after bench, window.png (the emulator's window), left.png and right.png (the console's own

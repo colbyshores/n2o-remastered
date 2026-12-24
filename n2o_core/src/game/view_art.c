@@ -10,6 +10,7 @@
 
 n2o_art n2o_the_art;
 int n2o_wall_detail;
+int n2o_walls_by_cpu;
 
 /* No wrapping: a tile must not show its other edge at a seam. */
 static n2o_texture load_texture_of(const n2o_pack *pack, const char *set, int number, bool plain)
@@ -365,26 +366,26 @@ void n2o_art_free(void)
     memset(a, 0, sizeof *a);
 }
 
-/* The segments whose panels move while the level is flown: both rings of a panel count. */
-static int find_moving(const n2o_game *g, uint8_t moving[N2O_SEGMENTS_MAX])
+/* What moves while the level is flown. A panel touches two rings and moves with either. */
+static bool find_motion(const n2o_game *g, n2o_tube_motion *m)
 {
     const n2o_segment *s = g->data->level.segment;
-    int count = 0;
-    for (int k = 0; k < g->segments; k++) {
-        const int here = s[k].shapes & 15, next = s[k].shapes >> 4;
-        const bool breathes = here == 14 || next == 14, morphs = here == 0 || next == 0;
-        bool m = false;
-        switch (g->tube_mode) {
-        case N2O_TUBE_MORPH: m = morphs; break;
-        case N2O_TUBE_BREATHE: m = breathes; break;
-        case N2O_TUBE_WATER: case N2O_TUBE_LIQUID_FLOOR: m = true; break;
-        case N2O_TUBE_SWING: m = breathes || (k >= 114 && k < 147); break;
-        default: break;
-        }
-        moving[k] = m;
-        count += m;
+    const bool water = g->tube_mode == N2O_TUBE_WATER || g->tube_mode == N2O_TUBE_LIQUID_FLOOR;
+    bool any = false;
+    memset(m, 0, sizeof *m);
+    m->skip = n2o_walls_by_cpu != 0;
+    m->shape = g->tube_mode == N2O_TUBE_MORPH ? 0 : g->tube_mode == N2O_TUBE_BREATHE || g->tube_mode == N2O_TUBE_SWING ? 14 : -1;
+    if (g->tube_mode == N2O_TUBE_SWING) {
+        m->bend_first = 114;                /* the way to the first ring that turns */
+        m->bend_end = 147;
     }
-    return count;
+    if (water && !m->skip)                  /* 800407E8: with a liquid floor only points 1 to 5 */
+        m->wave = g->tube_mode == N2O_TUBE_WATER ? 0xFFFF : 0x003E;
+    for (int k = 0; k < g->segments; k++) {
+        m->moves[k] = water || (s[k].shapes & 15) == m->shape || s[k].shapes >> 4 == m->shape || (k >= m->bend_first && k < m->bend_end);
+        any |= m->moves[k];
+    }
+    return any;
 }
 
 bool n2o_art_level(const n2o_game *g)
@@ -406,11 +407,12 @@ bool n2o_art_level(const n2o_game *g)
     rd_size(&width, &height);
     if (!detail)
         detail = height > 240 ? 4 : 2;
-    if (find_moving(g, a->moving) && detail > (g->split ? 1 : 2))
-        detail = g->split ? 1 : 2;          /* moving panels are made each frame, and both kinds must meet */
+    static n2o_tube_motion motion;
+    if (find_motion(g, &motion) && detail > (g->split ? 1 : 2))
+        detail = g->split ? 1 : 2;          /* the shader knows 32 places of an outline (render.h); split: as it always was */
     if (a->look.walls)
         detail = 1;
-    a->level_ready = n2o_tube_build_detail(&a->tube, l, a->wall, a->texture, detail, a->moving);
+    a->level_ready = n2o_tube_build_detail(&a->tube, l, a->wall, a->texture, detail, &motion);
     n2o_lod_forget();
     if (!a->level_ready)
         plat_log("level %d did not build", l->number);

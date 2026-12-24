@@ -11,11 +11,17 @@
 .fvec lightcol[3]
 .fvec ambient
 .fvec farcol
-.fvec fade           ; a, b, nearest eye z the fade may see
+.fvec fade           ; a, b, nearest eye z the fade may see, render.h's tube_first
 .fvec tubefade       ; render.h's tube_fade
 .fvec ring           ; (1, 128, 1/127, draw.path): ring number from a raw s8 "normal"
-.fvec handles[21]    ; how far each handle has moved, in model space; [20] stays zero, for vertices without one
-.bool moving
+.fvec wave           ; render.h's
+.fvec handles[33]    ; how far each handle has moved, in model space; [32] stays zero, for vertices without one
+.fvec rows[27]       ; nine places of rings, three registers each
+.bool moving         ; a mesh with handles
+.bool walls          ; a wall that moves by itself
+.bool bent           ; and stands on rows
+.bool waving
+.bool glowing
 .bool lit
 .bool faded
 .bool intube
@@ -24,12 +30,22 @@
 .alias zero  k.xxxx
 .alias one   k.yyyy
 .alias inv255 k.zzzz
+.constf sine(8.0, -16.0, 0.775, 0.225)
+.constf some(0.00006103515625, 128.0, 0.5, 0.00787401575)
+.constf more(0.0078125, 0.0000612745098, 0.0, 0.0)
+.alias axis   some.xxxx
+.alias near   some.yyyy
+.alias half   some.zzzz
+.alias inv127 some.wwww
 
 .in inpos v0
 .in inuv  v1
 .in incol v2         ; 0..255: PICA does not normalise integers
 .in innrm v3
-.in inhand v4        ; handles 0..20 in xy, weights 0..255 in zw; only fed and read when `moving`
+.in inhand v4        ; handles 0..19 or 32 in xy, weights 0..255 in zw; only fed and read when `moving`
+.in inright v5       ; the ring's axes, 16384 = 1; w: entry in handles. These two only when `walls`
+.in indown v6        ; w: entry in rows
+.in inlight v7       ; light on it, 16320 = 1; only fed for walls, only read when `glowing`
 .out outpos position
 .out outclr color
 .out outuv  texcoord0
@@ -43,10 +59,53 @@
 		mad r0.xyz, r9.xxx, handles[a0.x].xyz, r0.xyz
 		mad r0.xyz, r9.yyy, handles[a0.y].xyz, r0.xyz
 	.end
+	ifu walls
+		mov r9.x, inright.w
+		mov r9.y, indown.w
+		mova a0.xy, r9.xy
+		mov r9.xy, handles[a0.x].xy
+		mul r9.xy, axis, r9.xy
+		mad r0.xyz, r9.xxx, inright.xyz, r0.xyz
+		mad r0.xyz, r9.yyy, indown.xyz, r0.xyz
+		mov r8.xyz, r0.xyz
+		ifu bent                 ; `origin` is zero then
+			dp4 r8.x, rows[a0.y+0], r0
+			dp4 r8.y, rows[a0.y+1], r0
+			dp4 r8.z, rows[a0.y+2], r0
+		.end
+		mov r0.xyz, r8.xyz       ; here, so that the two blocks do not end at one instruction
+	.end
 	dp4 r1.x, mv[0], r0
 	dp4 r1.y, mv[1], r0
 	dp4 r1.z, mv[2], r0
 	mov r1.w, one
+	ifu waving
+		; The picture of a point swings by up to eight pixels: sideways by its height, up by its place across. Angles in
+		; turns, and sin(2 pi x) as view_shape.c has it.
+		max r4.x, near, r1.z
+		rcp r4.x, r4.x
+		mul r5.xy, r1.yx, r4.xx
+		mul r5.xy, wave.xx, r5.xy
+		add r5.xy, wave.yz, r5.xy
+		add r6.xy, half, r5.xy
+		flr r6.xy, r6.xy
+		add r5.xy, r5.xy, -r6.xy
+		max r6.xy, r5.xy, -r5.xy
+		mul r6.xy, r5.xy, r6.xy
+		mul r5.xy, sine.xx, r5.xy
+		mad r5.xy, r6.xy, sine.yy, r5.xy
+		max r6.xy, r5.xy, -r5.xy
+		mul r6.xy, r5.xy, r6.xy
+		mul r5.xy, sine.zz, r5.xy
+		mad r5.xy, r6.xy, sine.ww, r5.xy
+		mul r6.x, wave.w, r1.z
+		mul r6.x, inv127, r6.x
+		mul r6.x, innrm.w, r6.x
+		sge r6.y, r1.z, near     ; nothing nearer moves
+		mul r6.x, r6.x, r6.y
+		mul r5.xy, r6.xx, r5.xy
+		add r1.xy, r1.xy, -r5.xy
+	.end
 	dp4 outpos.x, proj[0], r1
 	dp4 outpos.y, proj[1], r1
 	dp4 outpos.z, proj[2], r1
@@ -85,14 +144,24 @@
 		mov r3.xyz, innrm.xyz
 		mov r3.w, one
 		dp4 r3.x, ring, r3
+		max r3.x, fade.w, r3.x   ; what lies behind the camera is as dark as its own ring
 		mul r3.xy, tubefade.yw, r3.xx
 		add r3.xy, tubefade.xz, r3.xy
 		max r7.x, r3.x, r3.y
 	.end
 	max r7.x, k.x, r7.x
 	min r7.x, k.y, r7.x
+	ifu intube
+		mul r3.x, more.xxxx, incol.wwww
+		min r3.x, one, r3.x
+		mul r7.x, r3.x, r7.x
+	.end
 	add r8.xyz, farcol, -r2
 	mad r2.xyz, r7.xxx, r8.xyz, r2.xyz
+	ifu glowing
+		mul r8.xyz, more.yyy, inlight.xyz
+		add r2.xyz, r8.xyz, r2.xyz
+	.end
 	max r2, zero, r2
 	min outclr, one, r2
 	mov r9, zero                     ; every lane of an output, in one write: a console may hang otherwise

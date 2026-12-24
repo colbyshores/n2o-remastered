@@ -60,7 +60,7 @@ static struct {
     shape shapes[VIEW_SHAPES];
     shape_key key[VIEW_KEYS];
     uint32_t vertices, shape_count, key_count, shape_indices, most_vertices;
-    uint32_t kept_vertices, kept_draws;     /* of the budget: for the walls, which come last and must not be missing */
+    uint32_t kept_vertices, kept_draws;     /* of the budget: for the walls, which come last and must not be missing; vertices only when the CPU makes them */
 } made;
 
 static uint32_t sent;                       /* vertices of this frame, both views */
@@ -77,7 +77,7 @@ void n2o_shapes_begin(const view_ctx *c)
     const int cut = n2o_the_art.tube.detail > 2 ? 2 : n2o_the_art.tube.detail;
     int moving = 0;
     for (int r = 0; r < N2O_TUBE_VIEW + c->behind; r++)
-        moving += n2o_the_art.moving[(c->segment - c->behind + r) % c->now->segments];
+        moving += n2o_the_art.tube.motion.skip && n2o_the_art.tube.motion.moves[(c->segment - c->behind + r) % c->now->segments];
     made.kept_vertices = (uint32_t)(moving * N2O_TUBE_SIDES * (cut + 1) * (cut + 1));
     made.kept_draws = N2O_SCENE_DRAWS / 8;
 }

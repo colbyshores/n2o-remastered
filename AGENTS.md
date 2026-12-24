@@ -432,7 +432,7 @@ clock, stereo setting and scene with every number.
 - Build with `-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -O2
   -fno-math-errno`. The flags banned by B1 are banned here too.
 - Transform and lighting run in the vertex shader. No per-vertex CPU work except
-  the dynamic effects buffer.
+  the dynamic effects buffer and the light on lit panels of moving walls.
 - Size the command buffer for both eyes. Overflow is a silent panic.
 - The CPU builds a frame while the GPU draws the last one. Anything the GPU reads
   and the CPU rewrites every frame needs two copies; wait for the GPU only before

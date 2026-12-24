@@ -273,10 +273,17 @@ recording itself (about 1.5 to 3 ms per eye) cannot overlap.
 
 **All 30 stages, measured 2026-12-23** on the Old 3DS appliance (268 MHz, stereo,
 default settings, music and effects on, `HW_TOUR=360`: the computer flies, five
-seconds of each stage from about its 17th second): 22 stages never missed a vblank. Six
-missed one to four (8, 13, 17, 21, 27, 28: 59 to 60 fps). Stages 26 and 30 averaged
-54 fps, with up to 16.8 ms of CPU. GPU time was at most 10.9 ms. Not covered: whole
-stages, bosses, bonus stages, special weapons, a person playing.
+seconds of each stage from about its 17th second), after the moving tunnels went to
+the vertex shader (§5.6): 24 stages never missed a vblank, five missed one or two (4,
+10, 13, 17, 28: 59 to 60 fps). Stage 30 averaged 54 fps, with up to 16.9 ms of CPU.
+GPU time was at most 11.1 ms.
+
+**Fifteen seconds of stages 4 to 30** (`HW_LEVEL=3 HW_TOUR=900`, same day) show what
+five seconds miss: for a second or more the CPU needs 13 to 18 ms, when many effects
+and draws come together. Stages 12, 13, 14, 15, 16, 17, 21 and 30 then fell to between
+33 and 55 fps in their worst second. Seven others missed one to three vblanks. Effects
+are the next thing to make cheaper. Not covered: whole stages, bosses, bonus stages,
+special weapons, a person playing.
 
 ### 5.6 Smooth tunnels (settled 2026-12-23)
 
@@ -312,9 +319,8 @@ choice is made on a console, never from the emulator.
 - A tunnel no longer fits one 16-bit index range at 4x4, so Linux splits it into
   several meshes.
 - **Five tunnels move** while you fly: two wobble like liquid (3, 9), and others
-  breathe, morph their outline or swing (6, 10, 11). Their static mesh is not
-  enough. Do the movement in the vertex shader where it is a simple wave;
-  otherwise rebuild only the rings in view through the dynamic buffer.
+  breathe, morph their outline or swing (6, 10, 11). They are one static mesh too,
+  moved in the vertex shader; see below.
 - **The PICA200's geometry shader: measured, not used.** `n2o_3ds/tests/tess_probe`
   on the Old 3DS appliance, 2026-12-23 (268 MHz, 256 textures, walls only, stereo,
   both eyes; GPU / CPU ms, error under 0.01 on the GPU):
@@ -325,12 +331,45 @@ choice is made on a console, never from the emulator.
   | 2x2 by the geometry shader | 4.32 / 0.51 | 4.19 / 0.66 |
   | 4x4 mesh | 6.10 / 0.51 | does not move |
   | 4x4 by the geometry shader | 5.50 / 0.52 | not made |
-  | 2x2 rebuilt by the CPU (the game today) | | 4.09 / **6.43** |
+  | 2x2 rebuilt by the CPU (the game until then) | | 4.09 / **6.43** |
   | 2x2 moved in the vertex shader | | 4.32 / **0.66** |
 
   It works and is faster, but by 0.17 ms at 2x2, too little for its restriction
   (AGENTS.md G2). **Still tunnels keep the mesh. Moving tunnels move in the vertex
   shader**, which gives the CPU 5.8 ms back.
+
+**How the moving tunnels move** (`n2o_core/include/n2o/render.h` has the formulas):
+
+- *Wobble:* the picture of a vertex swings by up to eight pixels, worked out from its
+  place on the screen. Each vertex carries how much it takes part, so that a liquid
+  floor moves and its walls do not.
+- *Breathe and morph:* only one cross-section changes at a time, by at most 32 places
+  round the ring. The mesh holds the outline as loaded; each vertex carries its place
+  and its ring's axes, times the ring's scale and its share where two outlines meet.
+  Uniforms say how far each place has moved. The rounding is worked out by the CPU as
+  before, at exactly those places, so nothing is approximated.
+- *Swing:* the vertices of the 33 segments that bend are kept in the axes of their own
+  row. Uniforms place nine rows, so one draw covers four segments.
+- *Light* is not a layer over these walls: the mesh has a second vertex buffer with
+  what light adds or takes, and only lit panels are written each frame. The sum is
+  the original's, to the rounding. Still tunnels keep the layer, a little off the wall.
+- *Fading* is by point where a tunnel moves, as in the original. Still tunnels do it by
+  whole panels, which differs beside bright signs.
+
+They are cut 2x2 on every target (1x1 in split screen). `n2o_walls_by_cpu` brings the
+old way back for tests; `n2o_linux/tests/shoot_walls.c` compares the two. Old 3DS,
+stereo, five seconds of each stage without the first (`HW_TOUR=360`), ms per frame:
+
+| Stage | Tunnel | CPU before | CPU now | GPU before | GPU now | fps |
+|---|---|---|---|---|---|---|
+| 4 / 19 | wobbles | 14.4 / 13.7 | 7.9 / 7.2 | 5.6 / 5.6 | 5.8 / 5.8 | 60 |
+| 7 / 22 | breathes | 12.3 / 11.3 | 7.8 / 6.9 | 5.6 / 5.4 | 5.8 / 5.7 | 60 |
+| 10 / 25 | liquid floor | 13.0 / 12.7 | 7.0 / 6.7 | 5.5 / 5.9 | 5.8 / 6.3 | 60 |
+| 11 / 26 | morphs | 13.5 / 15.0 | 9.2 / 10.9 | 5.1 / 5.6 | 5.4 / 5.9 | 60, 26 was 54 |
+| 12 / 27 | swings | 13.4 / 13.7 | 8.7 / 9.2 | 6.4 / 6.1 | 6.4 / 6.4 | 60 |
+
+Moved like this but with light as a layer, as on still walls, stage 26 stayed at 54 fps:
+the layer cost more than the walls.
 
 Tests: the curve passes through every ring; edges match between panels; hard
 corners survive; the 1x1 setting reproduces the original mesh exactly.
@@ -616,9 +655,13 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
 
 ### 9.1 Known gaps, 2026-12-23
 
-- On a console, five seconds of every stage have run (§5.5). Stages 26 and 30
-  still drop to 54 fps in stereo. A screen with every object slot
+- On a console, five seconds of every stage have run, and fifteen of stages 4 to 30
+  (§5.5). Stage 30, and others during a burst of effects, drop below 60 fps in
+  stereo. A screen with every object slot
   taken, an artificial worst case, took about 52 ms in stereo.
+- With the original walls, lit panels that stand still can lack part of their light.
+  Seen in tunnel 11 before its light moved into the mesh; still tunnels draw it the
+  same way. Probably the layer, cut along the other diagonal, lies partly behind the wall.
 - Moving tunnels, starfield, split screen and bonus stages were not compared side
   by side with the original.
 - Flying messages use the small font, not the original's dot letters. Player 2's

@@ -35,7 +35,7 @@ typedef struct { float v[4]; } reg;
 typedef struct {
     uint32_t code[4096], desc[128];
     int words;
-    struct { int entry; reg constant[96]; bool is_constant[96]; char name[24][24]; int at[24], names; int outputs; } stage[2];
+    struct { int entry; reg constant[96]; bool is_constant[96]; char name[48][24]; int at[48], names; int outputs; } stage[2];
     int stages;
 } shader;
 
@@ -101,7 +101,7 @@ static bool load(shader* s, const char* dir, int vertex, int geometry)
             for (int n = 0; n < 4; n++)
                 s->stage[g].constant[id].v[n] = from24(word(c + 4 + 4 * n));
         }
-        for (uint32_t i = 0; i < word(e + 52) && s->stage[g].names < 24; i++) {
+        for (uint32_t i = 0; i < word(e + 52) && s->stage[g].names < 48; i++) {
             const uint8_t* u = e + word(e + 48) + 8 * i;
             const int n = s->stage[g].names++;
             snprintf(s->stage[g].name[n], 24, "%s", (const char*)(e + word(e + 56) + word(u)));
@@ -235,7 +235,7 @@ static void prepare(const shader* s, unit* v, unit* g, const tess_uniforms* t)
 {
     memset(v, 0, sizeof *v);
     memset(g, 0, sizeof *g);
-    const float black[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    const float black[4] = { 0.0f, 0.0f, 0.0f, 0.0f }, all_rings[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
     give(s, v, "mv", t->mv, 3);
     give(s, v, "proj", t->proj, 4);
     give(s, v, "origin", &t->origin, 1);
@@ -243,6 +243,7 @@ static void prepare(const shader* s, unit* v, unit* g, const tess_uniforms* t)
     give(s, v, "tubefade", &t->tubefade, 1);
     give(s, v, "ring", &t->ring, 1);
     give(s, v, "farcol", &black, 1);
+    give(s, v, "fade", &all_rings, 1);
     give(s, v, "bulge", &t->bulge, 1);
     give(s, v, "wavemul", &t->wavemul, 1);
     give(s, v, "waveadd", &t->waveadd, 1);

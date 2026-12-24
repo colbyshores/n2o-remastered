@@ -232,6 +232,10 @@ static void test_tube_fade(void)
         draw.path = path[i] - 200.0f;
         frame_3d((rgb){ 0.0f, 0.0f, 0.0f }, &view, &draw, 1);
         expect(160, 120, (rgb){ 1.0f - f[i], 1.0f - f[i], 1.0f - f[i] }, "by ring");
+        view.tube_first = 12.0f;
+        frame_3d((rgb){ 0.0f, 0.0f, 0.0f }, &view, &draw, 1);
+        expect(160, 120, i < 3 ? (rgb){ 0.5f, 0.5f, 0.5f } : (rgb){ 0.0f, 0.0f, 0.0f }, "as the first ring that counts");
+        view.tube_first = 0.0f;
         rd_mesh_destroy(mesh);
     }
 }
@@ -522,6 +526,98 @@ static void test_moving(void)
     rd_mesh_destroy(still);
 }
 
+static void test_walls(void)
+{
+    test_name = "walls that move";
+    const rgb none = { 0.0f, 0.0f, 0.0f }, white = { 1.0f, 1.0f, 1.0f };
+    n2o_view view = plain_view();
+    n2o_wall_vertex w[4];
+    n2o_vertex v[4];
+    quad(v, -10.0f, 10.0f, 10.0f, -10.0f, 100.0f, k_white);
+    for (int i = 0; i < 4; i++)             /* left side: place 0, right side: place 31 and half of the movement; axes turned */
+        w[i] = (n2o_wall_vertex){ v[i], { 0, i == 1 || i == 2 ? 8192 : 16384, 0, i == 1 || i == 2 ? 31 : 0 },
+                                  { i == 1 || i == 2 ? 8192 : 16384, 0, 0, i < 2 ? 0 : 24 } };
+    const n2o_mesh mesh = rd_mesh_create_walls(w, 4, k_quad, 6);
+    n2o_draw draw = draw_of(mesh, 0, N2O_BLEND_OPAQUE, 0);
+    frame_3d(none, &view, &draw, 1);
+    expect(160, 120, white, "at rest");
+    n2o_vec3 by[N2O_WALL_PLACES] = { { 10.0f, 30.0f, 0.0f } };
+    by[31] = n2o_v3(20.0f, 80.0f, 0.0f);
+    draw.handles = by;
+    draw.handle_count = N2O_WALL_PLACES;
+    frame_3d(none, &view, &draw, 1);        /* 10 up; the left edge to -10 + 30, the right one to 10 + 40 */
+    expect(160 + 22 * 8 / 5, 120 - 10 * 8 / 5, white, "along the axes of the ring");
+    expect(160 + 48 * 8 / 5, 120 - 18 * 8 / 5, white, "by its share");
+    expect(160, 120, none, "nothing is left behind");
+
+    n2o_mat34 rows[2 * N2O_WALL_ROWS];      /* the upper edge stands on the first row, the lower one on the last */
+    for (int i = 0; i < 2 * N2O_WALL_ROWS; i++) {
+        rows[i] = n2o_mat_identity();
+        rows[i].m[1][3] = i == 0 ? 20.0f : i == N2O_WALL_ROWS - 1 ? -30.0f : 500.0f;
+    }
+    n2o_draw both[2] = { draw, draw };
+    both[0].handles = NULL;
+    both[0].rows = rows;
+    both[1].rows = rows + N2O_WALL_ROWS;    /* another block: far away */
+    frame_3d(none, &view, both, 2);
+    expect(160, 120 - 28 * 8 / 5, white, "the first row");
+    expect(160, 120 + 38 * 8 / 5, white, "the last row");
+    expect(160, 120 - 35 * 8 / 5, none, "no higher");
+    rd_mesh_destroy(mesh);
+
+    /* Light: only where it was put, only in the set that is asked for, only in its own frame. */
+    for (int i = 0; i < 4; i++)
+        w[i].v.color[0] = w[i].v.color[1] = w[i].v.color[2] = 128;
+    const n2o_mesh lit = rd_mesh_create_walls(w, 4, k_quad, 6);
+    const float half = 128.0f / 255.0f;
+    draw = draw_of(lit, 0, N2O_BLEND_OPAQUE, N2O_DRAW_FADE_TUBE);
+    const float clear[3] = { 0.0f, 0.0f, 0.0f };
+    for (int frame = 0; frame < 6; frame++) {
+        rd_frame_begin(clear);
+        int16_t (*to)[4] = frame % 3 == 0 ? rd_mesh_light(lit, frame / 3, 0, 4) : NULL;
+        for (int i = 0; to && i < 4; i++) {
+            to[i][0] = (int16_t)(N2O_LIGHT_ONE * 0.25f);
+            to[i][1] = (int16_t)(N2O_LIGHT_ONE * -0.25f);
+            to[i][2] = 32767;
+            to[i][3] = 0;
+        }
+        rd_draw_3d(&view, &draw, 1);
+        rd_frame_end();
+        grab();
+        expect(160, 120, frame == 0 ? (rgb){ half + 0.25f, half - 0.25f, 1.0f } : (rgb){ half, half, half }, frame ? "without light" : "with light");
+    }
+    rd_frame_begin(clear);
+    expect_true(!rd_mesh_light(lit, 0, 2, 3) && !rd_mesh_light(lit, N2O_LIGHT_SETS, 0, 1) && !rd_mesh_light(0, 0, 0, 1), "light past the mesh");
+    rd_frame_end();
+    rd_mesh_destroy(lit);
+}
+
+/* A quarter of a turn: eight pixels of 240 at h = 160, which is 5 units at 100. */
+static void test_wave(void)
+{
+    test_name = "wobble";
+    const rgb none = { 0.0f, 0.0f, 0.0f }, white = { 1.0f, 1.0f, 1.0f };
+    n2o_view view = plain_view();
+    n2o_vertex v[4];
+    quad(v, -40.0f, 40.0f, 0.0f, -40.0f, 200.0f, k_white);
+    v[0].normal[3] = v[1].normal[3] = v[2].normal[3] = v[3].normal[3] = 127;
+    const n2o_mesh mesh = rd_mesh_create(v, 4, k_quad, 6);
+    n2o_draw draw = draw_of(mesh, 0, N2O_BLEND_OPAQUE, N2O_DRAW_WAVE);
+    view.wave[1] = -0.25f;
+    view.wave[3] = 0.05f;                   /* 200 * 0.05 = 10 units to the right, 8 pixels here */
+    frame_3d(none, &view, &draw, 1);
+    expect(160 + 6, 120, white, "to the right");
+    expect(160 + 11, 120, none, "by eight pixels");
+    draw.flags = 0;
+    frame_3d(none, &view, &draw, 1);
+    expect(160 + 6, 120, none, "only when asked");
+    draw.flags = N2O_DRAW_WAVE;
+    draw.model.m[2][3] = -100.0f;
+    frame_3d(none, &view, &draw, 1);
+    expect(160 + 6, 120, none, "nothing that is near");
+    rd_mesh_destroy(mesh);
+}
+
 static void test_plain_texture(void)
 {
     test_name = "plain texture";
@@ -586,6 +682,8 @@ int main(int argc, char** argv)
     test_dynamic();
     test_sampling();
     test_moving();
+    test_walls();
+    test_wave();
     test_plain_texture();
     test_bad_draws();
     free(picture);

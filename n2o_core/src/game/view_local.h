@@ -46,8 +46,7 @@ struct n2o_art {
     n2o_look look;                          /* what is loaded */
     uint8_t missing;                        /* N2O_LOOK_NO_* */
     const n2o_image_ref *wall;              /* of the level, [256] */
-    n2o_tube tube;
-    uint8_t moving[N2O_SEGMENTS_MAX];       /* 1: this segment's panels are made anew each frame (walls.c) */
+    n2o_tube tube;                          /* tube.motion: which segments move, and who moves them */
     bool level_ready;
 };
 extern n2o_art n2o_the_art;
@@ -55,6 +54,10 @@ enum { ART_FOR_IMAGES = 1, ART_FOR_LEVEL = 2, ART_FOR_MODELS = 4 };
 
 /* 0: by the size of the screen. 1, 2 or 4: how finely walls are cut (SPEC.md 5.6). For app.c and tests. */
 extern int n2o_wall_detail;
+/* Tests: walls that move are made anew by the CPU each frame, light included, as the port did before the vertex shader
+ * moved them. The picture to compare with; from the next n2o_art_level on. 1: just as it was. 2: with the wobble worked out
+ * at every vertex, as the shader does, instead of at the original's points and shared between them. */
+extern int n2o_walls_by_cpu;
 
 /* ---------------------------------------------------------------- moving parts of models: view_anim.c */
 

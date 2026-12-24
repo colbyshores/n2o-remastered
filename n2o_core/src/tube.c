@@ -67,7 +67,8 @@ void n2o_tile_textures(n2o_texture out[4], const n2o_image_ref* walls, int tile,
 typedef struct {
     n2o_tube* tube;
     const n2o_image_ref* walls;
-    n2o_vertex* vertices;
+    n2o_vertex* vertices;           /* or, for a tube that moves: */
+    n2o_wall_vertex* moving;
     uint16_t* indices;
     uint32_t nv, ni, max_vertices;
     int meshes;
@@ -79,7 +80,7 @@ static bool close_mesh(builder* b)
         return true;
     if (b->meshes == N2O_TUBE_MAX_MESHES)
         return false;
-    const n2o_mesh mesh = rd_mesh_create(b->vertices, b->nv, b->indices, b->ni);
+    const n2o_mesh mesh = b->moving ? rd_mesh_create_walls(b->moving, b->nv, b->indices, b->ni) : rd_mesh_create(b->vertices, b->nv, b->indices, b->ni);
     b->tube->mesh[b->meshes++] = mesh;
     b->nv = b->ni = 0;
     return mesh != 0;
@@ -94,8 +95,36 @@ static n2o_frame row_frame(const n2o_level* l, int k, int step, int detail)
 
 static float mix(float a, float b, float t) { return t <= 0.0f ? a : t >= 1.0f ? b : a + (b - a) * t; }
 
+/* The original darkens the points of a panel, each by its own flag. Still tubes are drawn by whole panels instead. */
+static bool bright_panel(const n2o_tube* t, int k, int i) { return t->level->panel[k][i].flags & N2O_PANEL_BRIGHT && !t->motion.moves[k]; }
+static float darkens(const n2o_tube* t, int k, int moved, int i)
+{
+    return t->motion.moves[moved] && t->level->panel[k][i].flags & N2O_PANEL_BRIGHT ? 0.0f : 128.0f;
+}
+
+static bool bends(const n2o_tube* t, int k) { return k >= t->motion.bend_first && k < t->motion.bend_end; }
+
+/* What a vertex needs to move: its place on the outline, the ring's axes, how much of them. `share`: 0 this ring's
+ * outline, 1 the next one's. */
+static void set_motion(const n2o_tube* t, n2o_wall_vertex* out, int k, int row, int place, const n2o_frame* f, float share, float scale)
+{
+    const n2o_segment* s = t->level->segment;
+    const int here = s[k].shapes & 15, there = s[(k + 1) % t->level->segments].shapes & 15;
+    const float by = N2O_AXIS_ONE * scale * ((here == t->motion.shape ? 1.0f - share : 0.0f) + (there == t->motion.shape ? share : 0.0f));
+    const float right[3] = { f->right.x, f->right.y, f->right.z }, up[3] = { f->up.x, f->up.y, f->up.z };
+    for (int n = 0; n < 3; n++) {
+        out->right[n] = (int16_t)floorf(right[n] * by + 0.5f);
+        out->down[n] = (int16_t)floorf(up[n] * -by + 0.5f);
+    }
+    out->right[3] = (int16_t)place;
+    out->down[3] = (int16_t)(bends(t, k) ? 3 * ((k - t->motion.bend_first) % N2O_TUBE_BLOCK * t->detail + row) : 0);
+}
+
 static void add_panel(builder* b, int k, int i, n2o_vec3 origin, const n2o_frame* frames)
 {
+    static const n2o_frame k_own = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    const n2o_tube_motion* motion = &b->tube->motion;
+    const bool bent = bends(b->tube, k);        /* its vertices stay in their row's own axes */
     const n2o_level* l = b->tube->level;
     const int detail = b->tube->detail, j = (i + 1) % N2O_TUBE_SIDES, next = (k + 1) % l->segments;
     const n2o_panel* panel = &l->panel[k][i];
@@ -106,9 +135,11 @@ static void add_panel(builder* b, int k, int i, n2o_vec3 origin, const n2o_frame
     const float scale[2] = { n2o_ring_scale(&l->segment[k]), n2o_ring_scale(&l->segment[next]) };
     const int flip = panel->flip & 3;                /* mirrors: bit 0 left-right, bit 1 near-far */
     const uint32_t base = b->nv;
+    if (b->moving)
+        b->tube->vertex[k][i] = (uint16_t)base;
     for (int r = 0; r <= detail; r++) {
         const float v = (float)r / (float)detail, s = mix(scale[0], scale[1], v);
-        const n2o_frame* f = &frames[r];
+        const n2o_frame* f = bent ? &k_own : &frames[r];
         for (int c = 0; c <= detail; c++) {
             const float u = (float)c / (float)detail;
             /* The last column is the next edge's first, to the bit. */
@@ -118,34 +149,40 @@ static void add_panel(builder* b, int k, int i, n2o_vec3 origin, const n2o_frame
             n2o_outline_at(here, edge, along, p);
             n2o_outline_at(there, edge, along, q);
             const float x = mix(p[0], q[0], v) * s, y = mix(p[1], q[1], v) * s;
-            n2o_vertex* out = &b->vertices[b->nv++];
-            const n2o_vec3 at = n2o_sub(n2o_add(f->pos, n2o_sub(n2o_scale(f->right, x), n2o_scale(f->up, y))), origin);
+            n2o_vertex* out = b->moving ? &b->moving[b->nv].v : &b->vertices[b->nv];
+            if (b->moving)
+                set_motion(b->tube, &b->moving[b->nv], k, r, edge * 2 + (along > 0.0f), f, v, s);
+            b->nv++;
+            const n2o_vec3 at = n2o_sub(n2o_add(f->pos, n2o_sub(n2o_scale(f->right, x), n2o_scale(f->up, y))), bent ? k_own.pos : origin);
             out->pos[0] = at.x; out->pos[1] = at.y; out->pos[2] = at.z;
             out->uv[0] = mix(ref->u0, ref->u1, flip & 1 ? 1.0f - u : u);
             out->uv[1] = mix(ref->v0, ref->v1, flip & 2 ? 1.0f - v : v);
             for (int n = 0; n < 3; n++)
                 out->color[n] = (uint8_t)(mix(mix((float)color[0][n], (float)color[1][n], u),
                                               mix((float)color[2][n], (float)color[3][n], u), v) + 0.5f);
-            out->color[3] = 128;
+            out->color[3] = (uint8_t)mix(mix(darkens(b->tube, k, k, i), darkens(b->tube, k, k, j), u),
+                                         mix(darkens(b->tube, next, k, i), darkens(b->tube, next, k, j), u), v);
             const int ring = r == detail ? k + 1 : k;
             out->normal[0] = (int8_t)(ring & 127);
             out->normal[1] = (int8_t)(ring >> 7);
             out->normal[2] = (int8_t)(r == detail ? 0 : (r * 127) / detail);
-            out->normal[3] = 0;
+            out->normal[3] = (int8_t)(127.0f * mix((float)(motion->wave >> i & 1), (float)(motion->wave >> j & 1), u) + 0.5f);
         }
     }
     const uint32_t row = (uint32_t)detail + 1;
     for (uint32_t r = 0; r < (uint32_t)detail; r++)
         for (uint32_t c = 0; c < (uint32_t)detail; c++) {
             const uint32_t a = base + r * row + c;
-            const uint32_t quad[6] = { a, a + 1, a + row + 1, a, a + row + 1, a + row };
+            /* A whole panel that moves has always been cut along the other diagonal. */
+            const bool other = detail == 1 && motion->moves[k];
+            const uint32_t quad[6] = { a, a + 1, other ? a + row : a + row + 1, other ? a + 1 : a, a + row + 1, a + row };
             for (int n = 0; n < 6; n++)
                 b->indices[b->ni++] = (uint16_t)quad[n];
         }
 }
 
 /* All panels of one tile within a chunk, in the order of their rings. */
-static bool add_range(builder* b, int chunk, int count, int tile, bool bright, const uint8_t* skip, const n2o_texture* handles,
+static bool add_range(builder* b, int chunk, int count, int tile, bool bright, const n2o_texture* handles,
                       const n2o_frame (*frames)[N2O_TUBE_MAX_DETAIL + 1])
 {
     n2o_tube* t = b->tube;
@@ -158,11 +195,11 @@ static bool add_range(builder* b, int chunk, int count, int tile, bool bright, c
         if (r >= count)
             continue;
         const int k = chunk * N2O_TUBE_CHUNK + r;
-        if (skip && skip[k])
+        if (t->motion.skip && t->motion.moves[k])
             continue;
         for (int i = 0; i < N2O_TUBE_SIDES; i++) {
             const n2o_panel* p = &t->level->panel[k][i];
-            if (p->tile == tile && !(p->flags & N2O_PANEL_OPEN) && ((p->flags & N2O_PANEL_BRIGHT) != 0) == bright)
+            if (p->tile == tile && !(p->flags & N2O_PANEL_OPEN) && bright_panel(t, k, i) == bright)
                 add_panel(b, k, i, t->origin[chunk], frames[r]);
         }
     }
@@ -177,7 +214,7 @@ static bool add_range(builder* b, int chunk, int count, int tile, bool bright, c
     return true;
 }
 
-static bool add_chunk(builder* b, int chunk, const uint8_t* skip, const n2o_texture* handles)
+static bool add_chunk(builder* b, int chunk, const n2o_texture* handles)
 {
     n2o_tube* t = b->tube;
     const n2o_level* l = t->level;
@@ -190,22 +227,27 @@ static bool add_chunk(builder* b, int chunk, const uint8_t* skip, const n2o_text
     bool done[2][N2O_TUBE_TILES] = { { false } };    /* fading, bright */
     for (int p = 0; p < count * N2O_TUBE_SIDES; p++) {
         const n2o_panel* panel = &l->panel[first + p / N2O_TUBE_SIDES][p % N2O_TUBE_SIDES];
-        const bool bright = (panel->flags & N2O_PANEL_BRIGHT) != 0;
+        const bool bright = bright_panel(t, first + p / N2O_TUBE_SIDES, p % N2O_TUBE_SIDES);
         if (done[bright][panel->tile])
             continue;
         done[bright][panel->tile] = true;
-        if (!add_range(b, chunk, count, panel->tile, bright, skip, handles, (const n2o_frame(*)[N2O_TUBE_MAX_DETAIL + 1])frames))
+        if (!add_range(b, chunk, count, panel->tile, bright, handles, (const n2o_frame(*)[N2O_TUBE_MAX_DETAIL + 1])frames))
             return false;
     }
     return true;
 }
 
 bool n2o_tube_build_detail(n2o_tube* tube, const n2o_level* level, const n2o_image_ref walls[N2O_TUBE_TILES],
-                           const n2o_texture* handles, int detail, const uint8_t* skip)
+                           const n2o_texture* handles, int detail, const n2o_tube_motion* motion)
 {
     memset(tube, 0, sizeof *tube);
     tube->level = level;
-    tube->detail = detail < 1 ? 1 : detail > N2O_TUBE_MAX_DETAIL ? N2O_TUBE_MAX_DETAIL : detail;
+    tube->motion.shape = -1;
+    if (motion)
+        tube->motion = *motion;
+    const bool moving = !tube->motion.skip && (tube->motion.shape >= 0 || tube->motion.wave || tube->motion.bend_first < tube->motion.bend_end);
+    const int most_detail = moving ? 2 : N2O_TUBE_MAX_DETAIL;
+    tube->detail = detail < 1 ? 1 : detail > most_detail ? most_detail : detail;
     for (int s = 0; s < 16; s++) {
         float shape[16][2];
         for (int i = 0; i < 16; i++)
@@ -218,18 +260,23 @@ bool n2o_tube_build_detail(n2o_tube* tube, const n2o_level* level, const n2o_ima
     /* As many whole chunks to a mesh as 16-bit indices reach. */
     const uint32_t reach = 65536u / (chunk * corners) * chunk, most = panels < reach ? panels : reach;
     builder b = { .tube = tube, .walls = walls, .max_vertices = most * corners };
-    b.vertices = malloc(b.max_vertices * sizeof *b.vertices);
+    if (moving)
+        b.moving = malloc(b.max_vertices * sizeof *b.moving);
+    else
+        b.vertices = malloc(b.max_vertices * sizeof *b.vertices);
     b.indices = malloc(most * d * d * 6 * sizeof *b.indices);
-    bool ok = b.vertices && b.indices;
+    memset(tube->vertex, 0xFF, sizeof tube->vertex);
+    bool ok = (b.vertices || b.moving) && b.indices;
     for (int c = 0; ok && c * N2O_TUBE_CHUNK < level->segments; c++) {
         const int left = level->segments - c * N2O_TUBE_CHUNK;
         const uint32_t need = (uint32_t)(left < N2O_TUBE_CHUNK ? left : N2O_TUBE_CHUNK) * N2O_TUBE_SIDES * corners;
         if (b.nv + need > b.max_vertices)
             ok = close_mesh(&b);
-        ok = ok && add_chunk(&b, c, skip, handles);
+        ok = ok && add_chunk(&b, c, handles);
     }
     ok = ok && close_mesh(&b);
     free(b.vertices);
+    free(b.moving);
     free(b.indices);
     return ok;
 }
@@ -261,6 +308,22 @@ static n2o_mat34 placed(const n2o_mat34* m, n2o_vec3 first, n2o_vec3 origin)
     return out;
 }
 
+/* From segment k on: what the next draw may cover, for a tube that bends in the middle of a lap. */
+typedef struct { int end; bool bent; const n2o_mat34* rows; } piece;
+static piece piece_at(const n2o_tube* t, const n2o_tube_place* place, int k, int pass)
+{
+    const n2o_tube_motion* m = &t->motion;
+    if (!place->bent || pass)
+        return (piece){ N2O_SEGMENTS_MAX, pass != 0, NULL };
+    if (place->rows && bends(t, k)) {
+        const int block = (k - m->bend_first) / N2O_TUBE_BLOCK, end = m->bend_first + (block + 1) * N2O_TUBE_BLOCK;
+        return (piece){ end < m->bend_end ? end : m->bend_end, false, place->rows + block * N2O_TUBE_BLOCK * t->detail };
+    }
+    if (k >= place->bent_from)
+        return (piece){ N2O_SEGMENTS_MAX, true, NULL };
+    return (piece){ place->rows && k < m->bend_first ? m->bend_first : place->bent_from, false, NULL };
+}
+
 uint32_t n2o_tube_draws_at(const n2o_tube* tube, const n2o_tube_place* place, int segment, float fraction, int ahead,
                            int tile_phase, n2o_draw* out, uint32_t max)
 {
@@ -277,21 +340,25 @@ uint32_t n2o_tube_draws_at(const n2o_tube* tube, const n2o_tube_place* place, in
             if (start + N2O_TUBE_CHUNK <= from || start >= to)
                 continue;
             const int first = from > start ? from - start : 0, end = to < start + N2O_TUBE_CHUNK ? to - start : N2O_TUBE_CHUNK;
-            /* A chunk may be bent only from some ring on; then it takes two draws. */
-            int cut = !place->bent ? end : pass ? first : place->bent_from - start;
-            cut = cut < first ? first : cut > end ? end : cut;
-            const int part[3] = { first, cut, end };
-            for (int side = 0; side < 2 && n < max; side++) {
-                const uint32_t count = range->row[part[side + 1]] - range->row[part[side]];
+            for (int at = first, stop; at < end && n < max; at = stop) {
+                const piece p = piece_at(tube, place, start + at, pass);
+                stop = p.end - start < end ? p.end - start : end;
+                const uint32_t count = range->row[stop] - range->row[at];
                 if (!count)
                     continue;
-                out[n++] = (n2o_draw){
+                out[n] = (n2o_draw){
                     .mesh = tube->mesh[range->mesh], .texture = range->texture[tile_phase & 3],
-                    .first_index = range->row[part[side]], .index_count = count, .blend = N2O_BLEND_OPAQUE,
-                    .flags = range->bright ? N2O_DRAW_TWO_SIDED : N2O_DRAW_FADE_TUBE | N2O_DRAW_TWO_SIDED,
+                    .first_index = range->row[at], .index_count = count, .blend = N2O_BLEND_OPAQUE,
+                    .flags = (uint8_t)((range->bright ? 0 : N2O_DRAW_FADE_TUBE) | N2O_DRAW_TWO_SIDED | (tube->motion.wave ? N2O_DRAW_WAVE : 0)),
                     .color = { 1.0f, 1.0f, 1.0f, 1.0f }, .path = -((float)from + fraction),
-                    .model = placed(side ? &bent : &lap[pass], tube->origin[range->chunk], place->origin),
+                    .handles = place->outline, .handle_count = place->outline ? N2O_WALL_PLACES : 0, .rows = p.rows,
+                    .light = (uint8_t)place->view,
                 };
+                if (p.rows)
+                    out[n].model = n2o_mat_identity();
+                else
+                    out[n].model = placed(p.bent ? &bent : &lap[pass], tube->origin[range->chunk], place->origin);
+                n++;
             }
         }
     }
@@ -301,6 +368,6 @@ uint32_t n2o_tube_draws_at(const n2o_tube* tube, const n2o_tube_place* place, in
 uint32_t n2o_tube_draws(const n2o_tube* tube, int segment, float fraction, int ahead, int tile_phase, n2o_draw* out,
                         uint32_t max)
 {
-    const n2o_tube_place still = { { 0.0f, 0.0f, 0.0f }, 0, NULL };
+    const n2o_tube_place still = { .bent = NULL };
     return n2o_tube_draws_at(tube, &still, segment, fraction, ahead, tile_phase, out, max);
 }

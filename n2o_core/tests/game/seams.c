@@ -17,6 +17,8 @@ WEAK void rd_shutdown(void) {}
 WEAK void rd_size(int* width, int* height) { *width = 400; *height = 240; }
 WEAK n2o_mesh rd_mesh_create(const n2o_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 1; }
 WEAK n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 1; }
+WEAK n2o_mesh rd_mesh_create_walls(const n2o_wall_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 1; }
+WEAK int16_t (*rd_mesh_light(n2o_mesh m, int set, uint32_t first, uint32_t count))[4] { static int16_t any[25][4]; (void)m; (void)set; (void)first; return count <= 25 ? any : NULL; }
 WEAK void rd_mesh_destroy(n2o_mesh mesh) { (void)mesh; }
 WEAK n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat) { (void)blob; (void)size; (void)repeat; return 1; }
 WEAK n2o_texture rd_texture_create_plain(const void* blob, uint32_t size, bool repeat) { (void)blob; (void)size; (void)repeat; return 1; }

@@ -113,8 +113,9 @@ A native version for Linux (Vulkan) and Nintendo 3DS (Citro3D), described in
 [SPEC.md](SPEC.md). It does not use the recompiler. **It is early:** the whole
 game is there, with menus, all 30 tunnels, bonus stages, enemies, scoring, sound
 and saves, but it has mostly been played by automated tests, and drawing faults
-are still being fixed. The 3DS version has only been run in an emulator, never on
-a console. There is no network play yet, and the original's movies are left out.
+are still being fixed. On an Old 3DS it has flown by itself for some seconds through
+every stage, at close to 60 frames a second in stereo; nobody has played it there,
+and it has not run on a New 3DS. There is no network play yet, and the original's movies are left out.
 
 Everything is built by one script. Start with `doctor`, which lists what is
 installed and which step needs it:

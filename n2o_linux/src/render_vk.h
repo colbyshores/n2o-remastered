@@ -22,7 +22,7 @@ uint32_t rdvk_validation_errors(void);  /* counted when N2O_VALIDATION=1 is in t
 #define MAX_TEXTURES 1024u              /* slot 0 is white, for untextured draws */
 #define MAX_DYNAMIC_MESHES 1024u
 #define DYNAMIC_MESH 0x8000u            /* handle bit */
-#define MAX_HANDLES 16384u              /* of all draws of a frame */
+#define MAX_HANDLES 16384u              /* of all draws of a frame; a row of a bent wall takes three */
 #define MAX_VIEWS 64u                   /* rd_draw_* calls per frame */
 #define MAX_SWAP_IMAGES 8u
 #define TARGET_FORMAT VK_FORMAT_R8G8B8A8_UNORM   /* colours stay in the PS1's own gamma space */
@@ -30,7 +30,13 @@ uint32_t rdvk_validation_errors(void);  /* counted when N2O_VALIDATION=1 is in t
 
 typedef struct { VkBuffer buffer; VkDeviceMemory memory; void* map; VkDeviceSize size; } vk_buffer;
 typedef struct { VkImage image; VkImageView view; VkDeviceMemory memory; } vk_image;
-typedef struct { vk_buffer buffer; VkDeviceSize index_offset; uint32_t index_count; bool moving; } vk_mesh;
+/* What a mesh's vertices are: n2o_vertex, n2o_hd_vertex, n2o_wall_vertex. */
+enum { MESH_PLAIN, MESH_HANDLES, MESH_WALLS, MESH_KINDS };
+/* Light beside the vertices of walls: for each frame in flight and view, and what of each is not zero. */
+#define MAX_LIT 512u
+typedef struct { vk_buffer buffer; struct { uint32_t first, count; } lit[MAX_LIT]; uint32_t lit_count; uint64_t frame; } vk_light;
+typedef struct { vk_light set[FRAMES_IN_FLIGHT][N2O_LIGHT_SETS]; } vk_wall_light;
+typedef struct { vk_buffer buffer; VkDeviceSize index_offset; uint32_t vertex_count, index_count; int kind; vk_wall_light* light; } vk_mesh;
 typedef struct { uint32_t first_vertex, first_index, index_count; } vk_dynamic_mesh;
 
 typedef struct {
@@ -78,13 +84,14 @@ typedef struct {
     VkDescriptorPool descriptors;
     VkDescriptorSet texture_sets[MAX_TEXTURES];
     VkPipelineLayout layout;
-    VkPipeline pipelines[2][N2O_BLEND_COUNT];           /* [1]: moving meshes */
+    VkPipeline pipelines[MESH_KINDS][N2O_BLEND_COUNT];
 
     vk_mesh meshes[MAX_MESHES];
     vk_image textures[MAX_TEXTURES];
 
     vk_frame frames[FRAMES_IN_FLIGHT];
     uint32_t frame;                     /* index into frames */
+    uint64_t frame_number;              /* from 1 */
     bool recording;
     uint32_t view_stride, view_count, dynamic_vertices, dynamic_indices, dynamic_count, handle_count;
     vk_dynamic_mesh dynamic[MAX_DYNAMIC_MESHES];
@@ -101,6 +108,7 @@ bool vk_swapchain_build(void);          /* false: nothing to present to at the m
 void vk_swapchain_destroy(void);
 
 /* vk_resources.c */
+void vk_mesh_destroy(vk_mesh* mesh);     /* the device must be idle */
 bool vk_buffer_create(vk_buffer* out, VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible);
 void vk_buffer_destroy(vk_buffer* buffer);
 bool vk_image_create(vk_image* out, VkFormat format, uint32_t width, uint32_t height, uint32_t mips,

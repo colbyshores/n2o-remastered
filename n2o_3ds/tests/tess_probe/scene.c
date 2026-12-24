@@ -38,6 +38,13 @@ n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count, const
     return (n2o_mesh)slot;
 }
 
+/* Only tubes that stand still are measured with a mesh. */
+n2o_mesh rd_mesh_create_walls(const n2o_wall_vertex* vertices, uint32_t vertex_count, const uint16_t* indices, uint32_t index_count)
+{
+    (void)vertices; (void)vertex_count; (void)indices; (void)index_count;
+    return 0;
+}
+
 void rd_mesh_destroy(n2o_mesh mesh)
 {
     if (!mesh || mesh >= MAX_MESHES)
@@ -197,7 +204,7 @@ void tess_draws(const tess_scene* s, tess_arm arm, const tess_camera* c, tess_li
     out->count = out->vertices = out->indices = 0;
     if (arm == ARM_NONE)
         return;
-    const n2o_tube_place place = { c->origin, 0, NULL };
+    const n2o_tube_place place = { .origin = c->origin };
     const int d = detail_of(arm), n = 1 << d, corners = (n + 1) * (n + 1);
     out->count = n2o_tube_draws_at(&s->tube[d], &place, c->segment, c->fraction, N2O_TUBE_VIEW, 0, out->draw, TESS_MAX_DRAWS);
     const bool cut_on_gpu = arm == ARM_D || arm == ARM_E || arm == ARM_H;

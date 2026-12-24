@@ -23,7 +23,7 @@
 #define DYNAMIC_FLAG 0x8000u
 
 /* Both eyes share this buffer and overflowing it is a silent svcBreak. A draw that changes every
- * piece of state, handles included, needs under 320 words; draws are dropped and counted once less than
+ * piece of state, handles and rows included, needs under 500 words; draws are dropped and counted once less than
  * COMMAND_RESERVE words are left. */
 #define COMMAND_BYTES (1024u * 1024u)
 #define COMMAND_RESERVE 1024u
@@ -37,9 +37,19 @@
 
 #define TRANSFER_FLAGS (GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8))
 
-/* vertices: n2o_vertex, or n2o_hd_vertex when moving, with NO_HANDLE for 255. */
-typedef struct { void* vertices; uint16_t* indices; uint32_t index_count; bool moving; } gpu_mesh;
-#define NO_HANDLE N2O_MAX_HANDLES       /* the shader's entry that is always zero */
+/* What a mesh's vertices are; attributes[] and vertex_size[] by this. HANDLES has NO_HANDLE for 255. */
+enum { PLAIN, HANDLES, WALLS, KINDS };      /* n2o_vertex, n2o_hd_vertex, n2o_wall_vertex */
+/* Light beside the vertices of walls: two copies, as of everything rewritten each frame, and what of each is not zero. */
+#define MAX_LIT 512u
+typedef struct {
+    int16_t (*at[2])[4];
+    struct { uint16_t first, count; } lit[2][MAX_LIT];
+    uint32_t lit_count[2], frame, low, high;    /* frame: the last with light; low, high: vertices to flush */
+} wall_light;
+typedef struct { void* vertices; uint16_t* indices; uint32_t vertex_count, index_count; int kind; wall_light* light; } gpu_mesh;
+#define MAX_HANDLES 32                  /* the shader's array */
+#define NO_HANDLE MAX_HANDLES           /* its last entry, always zero */
+_Static_assert(N2O_WALL_PLACES <= MAX_HANDLES && N2O_MAX_HANDLES <= MAX_HANDLES, "handles of the shader");
 typedef struct { bool flat; n2o_view view; const n2o_draw* draws; uint32_t count; } draw_pass;
 
 static struct {
@@ -47,9 +57,10 @@ static struct {
     DVLB_s* dvlb;
     shaderProgram_s program;
     C3D_RenderTarget* target[2];
-    C3D_AttrInfo attributes[2];             /* [1]: moving meshes */
+    C3D_AttrInfo attributes[KINDS];
     struct {
-        int mv, proj, origin, tint, light_dir, light_color, ambient, far_color, fade, tube_fade, ring, lit, faded, in_tube, handles, moving;
+        int mv, proj, origin, tint, light_dir, light_color, ambient, far_color, fade, tube_fade, ring, lit, faded, in_tube, handles, moving,
+            wave, waving, rows, walls, bent, glowing;
     } u;
     gpu_mesh meshes[MAX_MESHES];            /* [0] unused */
     C3D_Tex textures[MAX_TEXTURES];         /* [0] unused; free when data is NULL */
@@ -57,6 +68,8 @@ static struct {
     n2o_vertex* dynamic_vertices[2];
     uint16_t* dynamic_indices[2];
     int filling;
+    uint32_t frame;                         /* number of the one being filled, from 1 */
+    gpu_mesh* lit_mesh;                     /* the one with light in this frame: there is one tube */
     uint32_t dynamic_vertex_count, dynamic_index_count, dynamic_count;
     gpu_mesh dynamic[MAX_DYNAMIC];
     draw_pass passes[MAX_PASSES];
@@ -71,7 +84,8 @@ static struct {
     const gpu_mesh* mesh;
     const n2o_vec3* handles;                /* whose movement is loaded */
     int handle_count, handles_loaded;       /* loaded: entries that may not be zero */
-    int texture, blend, cull, lit, faded, in_tube, moving;
+    const n2o_mat34* rows;
+    int texture, blend, cull, lit, faded, in_tube, waving, bent, glowing, moving, walls, kind;
     float tint[4], path;
 } bound;
 
@@ -104,7 +118,8 @@ bool rd_init(void)
         { "lightdir", &rd.u.light_dir }, { "lightcol", &rd.u.light_color }, { "ambient", &rd.u.ambient },
         { "farcol", &rd.u.far_color }, { "fade", &rd.u.fade }, { "lit", &rd.u.lit }, { "faded", &rd.u.faded },
         { "tubefade", &rd.u.tube_fade }, { "ring", &rd.u.ring }, { "intube", &rd.u.in_tube },
-        { "handles", &rd.u.handles }, { "moving", &rd.u.moving },
+        { "handles", &rd.u.handles }, { "moving", &rd.u.moving }, { "wave", &rd.u.wave }, { "waving", &rd.u.waving },
+        { "rows", &rd.u.rows }, { "walls", &rd.u.walls }, { "bent", &rd.u.bent }, { "glowing", &rd.u.glowing },
     };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         *names[i].at = shaderInstanceGetUniformLocation(rd.program.vertexShader, names[i].name);
@@ -113,15 +128,20 @@ bool rd_init(void)
             return false;
         }
     }
-    for (int moving = 0; moving < 2; moving++) {
-        C3D_AttrInfo* a = &rd.attributes[moving];
+    for (int kind = 0; kind < KINDS; kind++) {
+        C3D_AttrInfo* a = &rd.attributes[kind];
         AttrInfo_Init(a);
         AttrInfo_AddLoader(a, 0, GPU_FLOAT, 3);
         AttrInfo_AddLoader(a, 1, GPU_FLOAT, 2);
         AttrInfo_AddLoader(a, 2, GPU_UNSIGNED_BYTE, 4);
         AttrInfo_AddLoader(a, 3, GPU_BYTE, 4);
-        if (moving)
+        if (kind == HANDLES)
             AttrInfo_AddLoader(a, 4, GPU_UNSIGNED_BYTE, 4);
+        if (kind == WALLS) {
+            AttrInfo_AddLoader(a, 5, GPU_SHORT, 4);
+            AttrInfo_AddLoader(a, 6, GPU_SHORT, 4);
+            AttrInfo_AddLoader(a, 7, GPU_SHORT, 4);     /* from the second buffer */
+        }
     }
 
     for (int i = 0; i < 2; i++) {
@@ -195,10 +215,66 @@ static bool linear_room(uint32_t bytes, const char* what)
     return false;
 }
 
-static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, uint32_t vertex_size, bool moving,
-                            const uint16_t* indices, uint32_t index_count)
+static const uint8_t vertex_size[KINDS] = { sizeof(n2o_vertex), sizeof(n2o_hd_vertex), sizeof(n2o_wall_vertex) };
+
+static bool make_light(gpu_mesh* m)
 {
-    const uint32_t vertex_bytes = vertex_count * vertex_size, index_bytes = index_count * sizeof *indices;
+    const uint32_t bytes = m->vertex_count * 4 * sizeof(int16_t);
+    m->light = linear_room(2 * bytes, "wall's light") ? calloc(1, sizeof *m->light) : NULL;
+    for (int i = 0; m->light && i < 2; i++) {
+        m->light->at[i] = linearAlloc(bytes);
+        if (!m->light->at[i])
+            return false;
+        memset(m->light->at[i], 0, bytes);
+        GSPGPU_FlushDataCache(m->light->at[i], bytes);
+    }
+    return m->light != NULL;
+}
+
+static void free_mesh(gpu_mesh* m)
+{
+    if (m->light) {
+        linearFree(m->light->at[0]);
+        linearFree(m->light->at[1]);
+        free(m->light);
+    }
+    linearFree(m->vertices);
+    linearFree(m->indices);
+    *m = (gpu_mesh){ 0 };
+}
+
+int16_t (*rd_mesh_light(n2o_mesh mesh, int set, uint32_t first, uint32_t count))[4]
+{
+    gpu_mesh* m = mesh < MAX_MESHES ? &rd.meshes[mesh] : NULL;
+    if (!rd.in_frame || set || !m || !m->light || (rd.lit_mesh && rd.lit_mesh != m) || first > m->vertex_count || count > m->vertex_count - first)
+        return NULL;
+    wall_light* l = m->light;
+    const int f = rd.filling;
+    if (l->frame != rd.frame) {                 /* put out what was lit when this copy was last used */
+        l->frame = rd.frame;
+        rd.lit_mesh = m;
+        l->low = m->vertex_count;
+        l->high = 0;
+        for (uint32_t i = 0; i < l->lit_count[f]; i++) {
+            const uint32_t from = l->lit[f][i].first, n = l->lit[f][i].count;
+            memset(l->at[f][from], 0, n * sizeof *l->at[f]);
+            l->low = from < l->low ? from : l->low;
+            l->high = from + n > l->high ? from + n : l->high;
+        }
+        l->lit_count[f] = 0;
+    }
+    if (l->lit_count[f] == MAX_LIT)
+        return NULL;
+    l->lit[f][l->lit_count[f]].first = (uint16_t)first;
+    l->lit[f][l->lit_count[f]++].count = (uint16_t)count;
+    l->low = first < l->low ? first : l->low;
+    l->high = first + count > l->high ? first + count : l->high;
+    return l->at[f] + first;
+}
+
+static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, int kind, const uint16_t* indices, uint32_t index_count)
+{
+    const uint32_t vertex_bytes = vertex_count * vertex_size[kind], index_bytes = index_count * sizeof *indices;
     uint32_t slot = 1;
     while (slot < MAX_MESHES && rd.meshes[slot].vertices)
         slot++;
@@ -207,19 +283,18 @@ static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, uint32_
     gpu_mesh* m = &rd.meshes[slot];
     m->vertices = linearAlloc(vertex_bytes);
     m->indices = linearAlloc(index_bytes);
-    if (!m->vertices || !m->indices) {
-        linearFree(m->vertices);
-        linearFree(m->indices);
-        *m = (gpu_mesh){ 0 };
+    m->vertex_count = vertex_count;
+    if (!m->vertices || !m->indices || (kind == WALLS && !make_light(m))) {
+        free_mesh(m);
         return 0;
     }
     memcpy(m->vertices, vertices, vertex_bytes);
     memcpy(m->indices, indices, index_bytes);
-    m->moving = moving;
+    m->kind = kind;
     n2o_hd_vertex* v = m->vertices;
-    for (uint32_t i = 0; moving && i < vertex_count; i++)
+    for (uint32_t i = 0; kind == HANDLES && i < vertex_count; i++)
         for (int h = 0; h < 2; h++)
-            if (v[i].handle[h] >= NO_HANDLE)
+            if (v[i].handle[h] >= N2O_MAX_HANDLES)
                 v[i].handle[h] = NO_HANDLE;
     GSPGPU_FlushDataCache(m->vertices, vertex_bytes);
     GSPGPU_FlushDataCache(m->indices, index_bytes);
@@ -230,13 +305,19 @@ static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, uint32_
 n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
                         const uint16_t* indices, uint32_t index_count)
 {
-    return create_mesh(vertices, vertex_count, sizeof *vertices, false, indices, index_count);
+    return create_mesh(vertices, vertex_count, PLAIN, indices, index_count);
 }
 
 n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex* vertices, uint32_t vertex_count,
                                const uint16_t* indices, uint32_t index_count)
 {
-    return create_mesh(vertices, vertex_count, sizeof *vertices, true, indices, index_count);
+    return create_mesh(vertices, vertex_count, HANDLES, indices, index_count);
+}
+
+n2o_mesh rd_mesh_create_walls(const n2o_wall_vertex* vertices, uint32_t vertex_count,
+                              const uint16_t* indices, uint32_t index_count)
+{
+    return create_mesh(vertices, vertex_count, WALLS, indices, index_count);
 }
 
 void rd_mesh_destroy(n2o_mesh mesh)
@@ -244,9 +325,7 @@ void rd_mesh_destroy(n2o_mesh mesh)
     if (!mesh || mesh >= MAX_MESHES || !rd.meshes[mesh].vertices)
         return;
     wait_for_gpu();
-    linearFree(rd.meshes[mesh].vertices);
-    linearFree(rd.meshes[mesh].indices);
-    rd.meshes[mesh] = (gpu_mesh){ 0 };
+    free_mesh(&rd.meshes[mesh]);
 }
 
 /* The console misreads the mip levels of a non-square ETC1 texture below a short side of 16 (the
@@ -309,7 +388,7 @@ n2o_mesh rd_mesh_dynamic(const n2o_vertex* vertices, uint32_t vertex_count,
     m->vertices = rd.dynamic_vertices[rd.filling] + rd.dynamic_vertex_count;
     m->indices = rd.dynamic_indices[rd.filling] + rd.dynamic_index_count;
     m->index_count = index_count;
-    m->moving = false;
+    m->kind = PLAIN;
     memcpy(m->vertices, vertices, vertex_count * sizeof *vertices);
     memcpy(m->indices, indices, index_count * sizeof *indices);
     rd.dynamic_vertex_count += vertex_count;
@@ -361,8 +440,9 @@ static void set_view(const n2o_view* v, float disparity)
     }
     set_uniform(rd.u.ambient, v->ambient[0], v->ambient[1], v->ambient[2], 0.0f);
     set_uniform(rd.u.far_color, v->far_color[0], v->far_color[1], v->far_color[2], 0.0f);
-    set_uniform(rd.u.fade, v->fade_a, v->fade_b, n, 0.0f);
+    set_uniform(rd.u.fade, v->fade_a, v->fade_b, n, v->tube_first);
     set_uniform(rd.u.tube_fade, v->tube_fade[0], v->tube_fade[1], v->tube_fade[2], v->tube_fade[3]);
+    set_uniform(rd.u.wave, v->wave[0], v->wave[1], v->wave[2], v->wave[3]);
     C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 }
 
@@ -385,7 +465,7 @@ static float snap16(float v)                    /* to a multiple of 16, exact in
 
 static void set_model(const draw_pass* pass, const n2o_draw* draw)
 {
-    if (bound.model_of && !memcmp(&bound.model_of->model, &draw->model, sizeof draw->model))
+    if (bound.model_of && !bound.model_of->rows == !draw->rows && !memcmp(&bound.model_of->model, &draw->model, sizeof draw->model))
         return;
     bound.model_of = draw;
     n2o_mat34 mv = draw->model;
@@ -394,7 +474,8 @@ static void set_model(const draw_pass* pass, const n2o_draw* draw)
         mv = n2o_mat_mul(&pass->view.view, &draw->model);
         const float (*m)[4] = mv.m;
         const float scale2 = m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[0][2] * m[0][2];
-        if (scale2 > 0.0f) {                    /* the eye in model space; any origin is correct */
+        /* The eye in model space; any origin is correct. On rows the vertices are small numbers already, and turned first. */
+        if (scale2 > 0.0f && !draw->rows) {
             const float k = -1.0f / scale2;
             origin = n2o_v3(snap16((m[0][0] * m[0][3] + m[1][0] * m[1][3] + m[2][0] * m[2][3]) * k),
                             snap16((m[0][1] * m[0][3] + m[1][1] * m[1][3] + m[2][1] * m[2][3]) * k),
@@ -468,9 +549,9 @@ static void set_flag(int at, int* now, bool on)
     }
 }
 
-static void set_handles(const n2o_draw* d)
+static void set_handles(const n2o_draw* d, int most)
 {
-    const n2o_vec3* handles = d->handle_count <= N2O_MAX_HANDLES && d->handle_count ? d->handles : NULL;
+    const n2o_vec3* handles = d->handle_count <= most && d->handle_count ? d->handles : NULL;
     const int count = handles ? d->handle_count : 0;
     if (handles == bound.handles && count == bound.handle_count)
         return;                                 /* the next material of the same model */
@@ -481,6 +562,18 @@ static void set_handles(const n2o_draw* d)
     for (int i = 0; i < write; i++)             /* what the last model used beyond this one's goes back to zero */
         to[i] = i < count ? FVec4_New(handles[i].x, handles[i].y, handles[i].z, 0.0f) : FVec4_New(0.0f, 0.0f, 0.0f, 0.0f);
     bound.handles_loaded = count;
+}
+
+static void set_rows(const n2o_mat34* rows)
+{
+    if (rows == bound.rows)
+        return;                                 /* the next picture on the same walls */
+    bound.rows = rows;
+    C3D_FVec* to = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, rd.u.rows, 3 * N2O_WALL_ROWS);
+    for (int i = 0; i < 3 * N2O_WALL_ROWS; i++) {
+        const float* m = rows[i / 3].m[i % 3];
+        to[i] = FVec4_New(m[0], m[1], m[2], m[3]);
+    }
 }
 
 static const gpu_mesh* find_mesh(n2o_mesh mesh)
@@ -505,6 +598,7 @@ static void record_draw(const draw_pass* pass, const n2o_draw* d)
     set_flag(rd.u.lit, &bound.lit, flags & N2O_DRAW_LIT);
     set_flag(rd.u.faded, &bound.faded, flags & N2O_DRAW_FADE);
     set_flag(rd.u.in_tube, &bound.in_tube, flags & N2O_DRAW_FADE_TUBE);
+    set_flag(rd.u.waving, &bound.waving, !pass->flat && d->flags & N2O_DRAW_WAVE);
     if (flags & N2O_DRAW_FADE_TUBE && !(d->path == bound.path)) {       /* true for the initial NaN too */
         bound.path = d->path;
         set_uniform(rd.u.ring, 1.0f, 128.0f, 1.0f / 127.0f, d->path);
@@ -524,17 +618,24 @@ static void record_draw(const draw_pass* pass, const n2o_draw* d)
         bound.mesh = mesh;
         C3D_BufInfo* buffers = C3D_GetBufInfo();    /* every time: the getter is what marks it dirty */
         BufInfo_Init(buffers);
-        if (mesh->moving)
-            BufInfo_Add(buffers, mesh->vertices, sizeof(n2o_hd_vertex), 5, 0x43210);
-        else
-            BufInfo_Add(buffers, mesh->vertices, sizeof(n2o_vertex), 4, 0x3210);
+        BufInfo_Add(buffers, mesh->vertices, vertex_size[mesh->kind], 4 + mesh->kind, 0x543210ull & ((1ull << (16 + 4 * mesh->kind)) - 1));
+        if (mesh->kind == WALLS)
+            BufInfo_Add(buffers, mesh->light->at[rd.filling], sizeof *mesh->light->at[0], 1, 0x6);
     }
-    if (bound.moving != (int)mesh->moving) {
-        set_flag(rd.u.moving, &bound.moving, mesh->moving);
-        C3D_SetAttrInfo(&rd.attributes[mesh->moving]);
+    if (bound.kind != mesh->kind) {
+        bound.kind = mesh->kind;
+        set_flag(rd.u.moving, &bound.moving, mesh->kind == HANDLES);
+        set_flag(rd.u.walls, &bound.walls, mesh->kind == WALLS);
+        C3D_SetAttrInfo(&rd.attributes[mesh->kind]);
     }
-    if (mesh->moving)
-        set_handles(d);
+    if (mesh->kind != PLAIN)
+        set_handles(d, mesh->kind == WALLS ? N2O_WALL_PLACES : N2O_MAX_HANDLES);
+    set_flag(rd.u.glowing, &bound.glowing, mesh == rd.lit_mesh && !d->light);
+    if (mesh->kind == WALLS) {
+        set_flag(rd.u.bent, &bound.bent, d->rows != NULL);
+        if (d->rows)
+            set_rows(d->rows);
+    }
     C3D_DrawElements(GPU_TRIANGLES, (int)d->index_count, C3D_UNSIGNED_SHORT, mesh->indices + d->first_index);
     rd.totals.draws++;
     rd.totals.vertices += d->index_count;
@@ -577,6 +678,8 @@ static u32 color_byte(float v) { return (u32)(n2o_clamp(v, 0.0f, 1.0f) * 255.0f 
 void rd_frame_begin(const float clear_color[3])
 {
     rd.in_frame = true;
+    rd.frame++;
+    rd.lit_mesh = NULL;
     rd.clear_color = color_byte(clear_color[0]) << 24 | color_byte(clear_color[1]) << 16 |
                      color_byte(clear_color[2]) << 8 | 0xFFu;
     rd.pass_count = rd.dynamic_count = rd.dynamic_vertex_count = rd.dynamic_index_count = 0;
@@ -648,6 +751,10 @@ void rd_frame_end(void)
         GSPGPU_FlushDataCache(rd.dynamic_vertices[rd.filling], rd.dynamic_vertex_count * sizeof(n2o_vertex));
         GSPGPU_FlushDataCache(rd.dynamic_indices[rd.filling], rd.dynamic_index_count * sizeof(uint16_t));
     }
+    if (rd.lit_mesh) {
+        const wall_light* l = rd.lit_mesh->light;
+        GSPGPU_FlushDataCache(l->at[rd.filling] + l->low, (l->high - l->low) * sizeof *l->at[0]);
+    }
     if (rd.dynamic_vertex_count > rd.totals.dynamic_vertices_peak)
         rd.totals.dynamic_vertices_peak = rd.dynamic_vertex_count;
 
@@ -655,7 +762,8 @@ void rd_frame_end(void)
     bound.model_of = NULL;
     bound.mesh = NULL;
     bound.handles = NULL;                       /* handle_count is -1 */
-    bound.handles_loaded = N2O_MAX_HANDLES;
+    bound.handles_loaded = MAX_HANDLES;
+    bound.rows = NULL;
     C3D_BindProgram(&rd.program);
     set_uniform(rd.u.handles + (int)NO_HANDLE, 0.0f, 0.0f, 0.0f, 0.0f);
 

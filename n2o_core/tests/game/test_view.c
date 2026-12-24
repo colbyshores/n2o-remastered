@@ -15,7 +15,7 @@
 #define MESHES 1024
 #define PACK_PATH "build-assets/linux/n2o.pak"
 #define LOOK_PATH "build-test/look/linux/n2o.pak"   /* the same with made-up detailed models and old textures: make_look.c */
-static struct { uint32_t vertices, indices; bool used, moving; n2o_vertex *v; uint16_t *i; } mesh[MESHES];
+static struct { uint32_t vertices, indices; bool used, moving, walls; n2o_vertex *v; uint16_t *i; n2o_wall_vertex *w; } mesh[MESHES];
 static n2o_vertex made[N2O_MAX_DYNAMIC_VERTICES];
 static uint16_t made_index[N2O_MAX_DYNAMIC_INDICES];
 static uint32_t made_vertices, made_indices, meshes_made, textures_made;
@@ -39,7 +39,8 @@ n2o_mesh rd_mesh_create(const n2o_vertex *v, uint32_t nv, const uint16_t *i, uin
     for (n2o_mesh m = 1; m < MESHES; m++)
         if (!mesh[m].used) {
             mesh[m].used = true;
-            mesh[m].moving = false;
+            mesh[m].moving = mesh[m].walls = false;
+            mesh[m].w = NULL;
             mesh[m].vertices = nv;
             mesh[m].indices = ni;
             mesh[m].v = malloc(nv * sizeof *v);
@@ -66,7 +67,23 @@ n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex *v, uint32_t nv, const uint16
         mesh[m].moving = true;
     return m;
 }
-void rd_mesh_destroy(n2o_mesh m) { CHECK(!in_frame && m && mesh[m].used); mesh[m].used = false; free(mesh[m].v); free(mesh[m].i); meshes_made--; }
+n2o_mesh rd_mesh_create_walls(const n2o_wall_vertex *v, uint32_t nv, const uint16_t *i, uint32_t ni)
+{
+    n2o_vertex *plain = malloc(nv * sizeof *plain);
+    for (uint32_t k = 0; k < nv; k++) {
+        plain[k] = v[k].v;
+        handles_past += v[k].right[3] < 0 || v[k].right[3] >= N2O_WALL_PLACES || v[k].down[3] < 0 || v[k].down[3] > 3 * (N2O_WALL_ROWS - 1);
+    }
+    const n2o_mesh m = rd_mesh_create(plain, nv, i, ni);
+    free(plain);
+    if (m) {
+        mesh[m].walls = true;
+        mesh[m].w = malloc(nv * sizeof *v);
+        memcpy(mesh[m].w, v, nv * sizeof *v);
+    }
+    return m;
+}
+void rd_mesh_destroy(n2o_mesh m) { CHECK(!in_frame && m && mesh[m].used); mesh[m].used = false; free(mesh[m].v); free(mesh[m].i); free(mesh[m].w); meshes_made--; }
 enum { TEXTURES = 2048 };
 static uint8_t texture_kind[TEXTURES];      /* 0 free, 1 filtered, 2 plain */
 static n2o_texture make_texture(uint8_t kind)
@@ -117,7 +134,9 @@ static void check_draws(const n2o_draw *d, uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++, draws_seen++) {
         const uint32_t m = d[i].mesh, have = m & 0x8000u ? ((m & 0x7FFFu) < dynamics ? dynamic[m & 0x7FFFu].indices : 0) : m < MESHES && mesh[m].used ? mesh[m].indices : 0;
-        const bool handles = !d[i].handles || (!(m & 0x8000u) && mesh[m].moving && d[i].handle_count && d[i].handle_count <= N2O_MAX_HANDLES);
+        const bool handles = !d[i].handles || (!(m & 0x8000u) && d[i].handle_count && ((mesh[m].moving && d[i].handle_count <= N2O_MAX_HANDLES) ||
+                                                              (mesh[m].walls && d[i].handle_count == N2O_WALL_PLACES)));
+        CHECK(!d[i].rows || (!(m & 0x8000u) && mesh[m].walls));
         if (d[i].first_index + d[i].index_count > have || d[i].blend >= N2O_BLEND_COUNT || !finite_matrix(&d[i].model) || !handles ||
             (d[i].texture && !texture_kind[d[i].texture])) {
             CHECK(!"a draw outside its mesh");
@@ -536,6 +555,74 @@ static bool is_wall(const n2o_draw *d)
     return d->mesh & 0x8000u && d->blend == N2O_BLEND_OPAQUE && d->texture;
 }
 
+/* Where the vertex that index `n` of a draw names is drawn, before the camera's matrix: what render.h says of it. */
+static n2o_vec3 drawn_at(const n2o_draw *d, uint32_t n, float *weight)
+{
+    const uint32_t m = d->mesh & 0x7FFFu;
+    const bool own = !(d->mesh & 0x8000u);
+    const uint32_t i = own ? mesh[m].i[n] : made_index[dynamic[m].index + n];
+    const n2o_vertex *v = own ? &mesh[m].v[i] : &made[dynamic[m].vertex + i];
+    n2o_vec3 p = { v->pos[0], v->pos[1], v->pos[2] };
+    *weight = (float)v->normal[3] / 127.0f;
+    if (own && mesh[m].walls) {
+        const n2o_wall_vertex *w = &mesh[m].w[i];
+        const n2o_vec3 by = d->handles ? d->handles[w->right[3]] : n2o_v3(0.0f, 0.0f, 0.0f);
+        p = n2o_add(p, n2o_scale(n2o_v3(w->right[0], w->right[1], w->right[2]), by.x / N2O_AXIS_ONE));
+        p = n2o_add(p, n2o_scale(n2o_v3(w->down[0], w->down[1], w->down[2]), by.y / N2O_AXIS_ONE));
+        if (d->rows)
+            p = n2o_mat_point(&d->rows[w->down[3] / 3], p);
+    }
+    return n2o_mat_point(&d->model, p);
+}
+
+/* The points of a wall that moves are where the rules have the wall at that moment, so that what stands on it does. */
+static void test_walls_follow(int stage, int flat)
+{
+    const n2o_look look = { .walls = flat != 0 };
+    n2o_art_look(&look);
+    begin(stage, N2O_ONE_PLAYER);
+    float worst = 0.0f, moved = 0.0f;
+    uint32_t looked = 0, bent = 0;
+    for (int step = 0; step < 1500; step++) {
+        const n2o_input in[2] = { { 0 } };
+        now.tally[0].lives = 5;
+        n2o_step(&now, in);
+        n2o_view_events(&now);
+        if (step % 61 || now.camera[0].z < 8 * N2O_SEGMENT)
+            continue;
+        before = now;
+        build(1.0f);
+        const n2o_vec3 origin = n2o_path_at(&now, (float)now.camera[0].z).pos;
+        for (uint32_t n = 0; n < scene.world_count[0]; n++) {
+            const n2o_draw *d = &scene.world[n];
+            if (d->mesh & 0x8000u || !mesh[d->mesh].walls)
+                continue;
+            bent += d->rows != NULL;
+            for (uint32_t i = d->first_index; i < d->first_index + d->index_count; i++) {
+                const n2o_wall_vertex *w = &mesh[d->mesh].w[mesh[d->mesh].i[i]];
+                if (w->v.normal[2] || w->right[3] & 1)
+                    continue;                                                     /* between the original's points */
+                const int ring = w->v.normal[0] + 128 * w->v.normal[1];
+                const float z = floorf(((float)now.camera[0].z / 512.0f) + (float)ring + d->path + 0.5f) * 512.0f;     /* on into the next lap */
+                float weight;
+                const n2o_vec3 p = drawn_at(d, i, &weight);
+                const n2o_segment *s = &data.level.segment[ring % now.segments];
+                const int16_t *q = now.shape[s->shapes & 15][w->right[3] / 2];
+                const n2o_frame f = n2o_path_at(&now, z);
+                const float scale = n2o_ring_scale(s);
+                const n2o_vec3 want = n2o_sub(n2o_add(f.pos, n2o_sub(n2o_scale(f.right, (float)q[0] * scale), n2o_scale(f.up, (float)q[1] * scale))), origin);
+                worst = fmaxf(worst, between(p, want));
+                moved = fmaxf(moved, d->handles ? fabsf(d->handles[w->right[3]].x) + fabsf(d->handles[w->right[3]].y) : 0.0f);
+                looked++;
+            }
+        }
+    }
+    if (worst >= 1.0f || looked < 1000 || moved < 10.0f)
+        printf("    stage %d: %u points, at most %d hundredths from the wall, the outline moves by %d\n", stage, (unsigned)looked, (int)(worst * 100.0f), (int)moved);
+    CHECK(worst < 1.0f && looked > 1000 && moved > 10.0f && (bent > 0) == (stage % 15 == 11));
+    n2o_art_look(&(n2o_look){ 0 });
+}
+
 /* Does the line of sight (x, y, 1) meet the triangle? In the eye's own space. */
 static bool meets(float x, float y, const n2o_vec3 p[3])
 {
@@ -585,16 +672,16 @@ static int holes(int view)
         const n2o_draw *d = &scene.world[n];
         if (!is_wall(d))
             continue;
-        const bool own = !(d->mesh & 0x8000u);
-        const uint32_t m = d->mesh & 0x7FFFu;
-        const n2o_vertex *vertices = own ? mesh[m].v : &made[dynamic[m].vertex];
-        const uint16_t *indices = own ? mesh[m].i : &made_index[dynamic[m].index];
-        const n2o_mat34 all = n2o_mat_mul(&v->view, &d->model);
         for (uint32_t t = d->first_index; t < d->first_index + d->index_count; t += 3) {
             n2o_vec3 p[3];
             for (int k = 0; k < 3; k++) {
-                const float *q = vertices[indices[t + (uint32_t)k]].pos;
-                p[k] = n2o_mat_point(&all, n2o_v3(q[0], q[1], q[2]));
+                float weight;
+                p[k] = n2o_mat_point(&v->view, drawn_at(d, t + (uint32_t)k, &weight));
+                if (d->flags & N2O_DRAW_WAVE && p[k].z >= 128.0f) {
+                    const float by = weight * v->wave[3] * p[k].z, sx = v->wave[0] * p[k].y / p[k].z + v->wave[1], sy = v->wave[0] * p[k].x / p[k].z + v->wave[2];
+                    p[k].x -= by * n2o_fast_sin(4096.0f * sx);
+                    p[k].y -= by * n2o_fast_sin(4096.0f * sy);
+                }
             }
             if ((p[0].z < 0.0f && p[1].z < 0.0f && p[2].z < 0.0f) || (p[0].z > 12000.0f && p[1].z > 12000.0f))
                 continue;
@@ -1071,6 +1158,14 @@ int main(void)
         test_closed(3, FLY_CHASE, 700);
         test_closed(11, FLY_TITLE, 1500);
         test_closed(4, FLY_IN, 80);
+        test_closed(6, FLY_CHASE, 700);
+        test_closed(9, FLY_CHASE, 700);
+        for (int stage = 0; stage < 30; stage += 15)
+            for (int flat = 0; flat < 2; flat++) {
+                test_walls_follow(stage + 6, flat);
+                test_walls_follow(stage + 10, flat);
+                test_walls_follow(stage + 11, flat);
+            }
         test_budget(0, N2O_ONE_PLAYER);
         test_budget(3, N2O_ONE_PLAYER);
         test_budget(10, N2O_TWO_SPLIT);

@@ -40,6 +40,7 @@ typedef struct {
     const char* look;           /* NULL: what the player chose; else four digits, 0 new and 1 original: textures, models, walls, motion */
     int tour;                   /* 0, or steps to show of each stage from start_level on, flown by the computer, then quit (tests) */
     int bench;                  /* 0, or bench.h instead of the game: 1, or that many pictures of each scene */
+    int cpu_walls;              /* 1 or 2: walls that move are made by the CPU, the picture to compare with (tests) */
 } n2o_config;
 
 bool n2o_app_init(const n2o_config* config);

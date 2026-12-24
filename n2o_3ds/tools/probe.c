@@ -79,7 +79,7 @@ bool n2o_app_frame(const n2o_pad pads[2])
         .tan_half_fov_y = 0.375f, .z_near = 32.0f, .z_far = 40000.0f,
         .light_dir = { { 0.0f, 0.0f, -1.0f } }, .light_color = { { 0.5f, 0.5f, 0.5f } }, .ambient = { 0.25f, 0.25f, 0.25f },
         .far_color = { 1.0f, 0.0f, 1.0f }, .fade_a = 1.1f, .fade_b = -2800.0f,
-        .tube_fade = { 2140.0f / 4096.0f, -670.0f / 4096.0f, -530.0f / 4096.0f, 220.0f / 4096.0f }, .convergence = 1536.0f,
+        .tube_fade = { 2140.0f / 4096.0f, -670.0f / 4096.0f, -530.0f / 4096.0f, 220.0f / 4096.0f }, .tube_first = -1.0f, .convergence = 1536.0f,
     };
 #define AT(X, Y, Z) n2o_add(eye, n2o_v3(X, Y, Z))
     /* Left column at the convergence distance: no parallax. Top: the texture as described, clear

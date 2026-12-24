@@ -2,6 +2,7 @@
 #include "render_vk.h"
 #include "n2o/platform.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static bool allocate(VkMemoryRequirements need, VkMemoryPropertyFlags wanted, VkDeviceMemory* out)
@@ -124,7 +125,52 @@ void* vk_staging(VkDeviceSize size)
 
 /* ---- meshes ---- */
 
-static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, size_t vertex_size, bool moving,
+static bool make_light(vk_mesh* mesh)
+{
+    const VkDeviceSize bytes = (VkDeviceSize)mesh->vertex_count * 4 * sizeof(int16_t);
+    mesh->light = calloc(1, sizeof *mesh->light);
+    for (int f = 0; mesh->light && f < FRAMES_IN_FLIGHT; f++)
+        for (int set = 0; set < N2O_LIGHT_SETS; set++) {
+            vk_light* l = &mesh->light->set[f][set];
+            if (!vk_buffer_create(&l->buffer, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, true))
+                return false;
+            memset(l->buffer.map, 0, (size_t)bytes);
+        }
+    return mesh->light != NULL;
+}
+
+void vk_mesh_destroy(vk_mesh* mesh)
+{
+    for (int f = 0; mesh->light && f < FRAMES_IN_FLIGHT; f++)
+        for (int set = 0; set < N2O_LIGHT_SETS; set++)
+            vk_buffer_destroy(&mesh->light->set[f][set].buffer);
+    free(mesh->light);
+    mesh->light = NULL;
+    vk_buffer_destroy(&mesh->buffer);
+}
+
+int16_t (*rd_mesh_light(n2o_mesh handle, int set, uint32_t first, uint32_t count))[4]
+{
+    const vk_mesh* mesh = handle < MAX_MESHES ? &vk.meshes[handle] : NULL;
+    if (!vk.recording || !mesh || !mesh->light || set < 0 || set >= N2O_LIGHT_SETS || first > mesh->vertex_count ||
+        count > mesh->vertex_count - first)
+        return NULL;
+    vk_light* l = &mesh->light->set[vk.frame][set];
+    int16_t (*at)[4] = l->buffer.map;
+    if (l->frame != vk.frame_number) {          /* put out what was lit when this one was last used */
+        l->frame = vk.frame_number;
+        for (uint32_t i = 0; i < l->lit_count; i++)
+            memset(at[l->lit[i].first], 0, l->lit[i].count * sizeof *at);
+        l->lit_count = 0;
+    }
+    if (l->lit_count == MAX_LIT)
+        return NULL;
+    l->lit[l->lit_count].first = first;
+    l->lit[l->lit_count++].count = count;
+    return at + first;
+}
+
+static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, size_t vertex_size, int kind,
                             const uint16_t* indices, uint32_t index_count)
 {
     if (!vk.ready || !vertices || !indices || !vertex_count || !index_count)
@@ -147,7 +193,12 @@ static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, size_t 
     memcpy(staging + vertex_bytes, indices, index_bytes);
     mesh->index_offset = vertex_bytes;
     mesh->index_count = index_count;
-    mesh->moving = moving;
+    mesh->kind = kind;
+    mesh->vertex_count = vertex_count;
+    if (kind == MESH_WALLS && !make_light(mesh)) {
+        vk_mesh_destroy(mesh);
+        return 0;
+    }
 
     const VkCommandBuffer cmd = vk_transfer_begin();
     if (cmd) {
@@ -163,20 +214,26 @@ static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, size_t 
         if (vk_transfer_end())
             return (n2o_mesh)slot;
     }
-    vk_buffer_destroy(&mesh->buffer);
+    vk_mesh_destroy(mesh);
     return 0;
 }
 
 n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
                         const uint16_t* indices, uint32_t index_count)
 {
-    return create_mesh(vertices, vertex_count, sizeof *vertices, false, indices, index_count);
+    return create_mesh(vertices, vertex_count, sizeof *vertices, MESH_PLAIN, indices, index_count);
 }
 
 n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex* vertices, uint32_t vertex_count,
                                const uint16_t* indices, uint32_t index_count)
 {
-    return create_mesh(vertices, vertex_count, sizeof *vertices, true, indices, index_count);
+    return create_mesh(vertices, vertex_count, sizeof *vertices, MESH_HANDLES, indices, index_count);
+}
+
+n2o_mesh rd_mesh_create_walls(const n2o_wall_vertex* vertices, uint32_t vertex_count,
+                              const uint16_t* indices, uint32_t index_count)
+{
+    return create_mesh(vertices, vertex_count, sizeof *vertices, MESH_WALLS, indices, index_count);
 }
 
 void rd_mesh_destroy(n2o_mesh mesh)
@@ -184,7 +241,7 @@ void rd_mesh_destroy(n2o_mesh mesh)
     if (!vk.ready || !mesh || mesh >= MAX_MESHES)
         return;
     vk_wait_idle();
-    vk_buffer_destroy(&vk.meshes[mesh].buffer);
+    vk_mesh_destroy(&vk.meshes[mesh]);
 }
 
 /* ---- textures ---- */

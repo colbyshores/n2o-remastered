@@ -8,6 +8,7 @@
 #include "mesh_frag.h"
 #include "mesh_vert.h"
 #include "moving_vert.h"
+#include "walls_vert.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -18,14 +19,14 @@ vk_state vk;
 
 /* std140 mirror of mesh.vert's View. */
 typedef struct {
-    float view[3][4], proj[4], light_dir[3][4], light_color[3][4], ambient[4], far_color[4], fade[4], tube_fade[4];
+    float view[3][4], proj[4], light_dir[3][4], light_color[3][4], ambient[4], far_color[4], fade[4], tube_fade[4], wave[4];
 } view_uniforms;
-_Static_assert(sizeof(view_uniforms) == 14 * 16, "view uniform layout");
+_Static_assert(sizeof(view_uniforms) == 15 * 16, "view uniform layout");
 
 /* Push constants, shared by both stages. */
-typedef struct { n2o_mat34 model; float color[4]; uint32_t flags; float path; uint32_t first_handle, handle_count; } draw_constants;
-_Static_assert(sizeof(draw_constants) == 80, "push constant layout");
-enum { SHADER_FLAT_2D = 256, SHADER_TEXTURED = 512 };   /* beside n2o_draw_flags */
+typedef struct { n2o_mat34 model; float color[4]; uint32_t flags; float path; uint32_t first_handle, handle_count, first_row; } draw_constants;
+_Static_assert(sizeof(draw_constants) == 84, "push constant layout");
+enum { SHADER_FLAT_2D = 256, SHADER_TEXTURED = 512, SHADER_BENT = 1024, SHADER_GLOWING = 2048 };   /* beside n2o_draw_flags */
 
 #define PUSH_STAGES (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
 
@@ -88,7 +89,7 @@ static const struct { bool blend; VkBlendFactor dst; VkBlendOp op; float alpha_s
     [N2O_BLEND_ALPHA] = { true, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 1.0f },
 };
 
-static bool create_pipeline(bool moving, n2o_blend blend, VkShaderModule vertex, VkShaderModule fragment)
+static bool create_pipeline(int kind, n2o_blend blend, VkShaderModule vertex, VkShaderModule fragment)
 {
     const struct { VkBool32 cutout; float alpha_scale; } constants = { blend == N2O_BLEND_CUTOUT, k_blend[blend].alpha_scale };
     static const VkSpecializationMapEntry entries[2] = { { 0, 0, 4 }, { 1, 4, 4 } };
@@ -99,8 +100,10 @@ static bool create_pipeline(bool moving, n2o_blend blend, VkShaderModule vertex,
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
           .module = fragment, .pName = "main", .pSpecializationInfo = &special },
     };
-    const VkVertexInputBindingDescription binding = { 0, moving ? sizeof(n2o_hd_vertex) : sizeof(n2o_vertex), VK_VERTEX_INPUT_RATE_VERTEX };
-    static const VkVertexInputAttributeDescription attributes[6] = {          /* n2o_hd_vertex starts with a n2o_vertex */
+    static const uint32_t k_size[MESH_KINDS] = { sizeof(n2o_vertex), sizeof(n2o_hd_vertex), sizeof(n2o_wall_vertex) };
+    const VkVertexInputBindingDescription bindings[2] = { { 0, k_size[kind], VK_VERTEX_INPUT_RATE_VERTEX },
+                                                          { 1, 4 * sizeof(int16_t), VK_VERTEX_INPUT_RATE_VERTEX } };
+    VkVertexInputAttributeDescription attributes[7] = {                       /* the others start with a n2o_vertex */
         { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(n2o_vertex, pos) },
         { 1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(n2o_vertex, uv) },
         { 2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(n2o_vertex, color) },
@@ -108,9 +111,14 @@ static bool create_pipeline(bool moving, n2o_blend blend, VkShaderModule vertex,
         { 4, 0, VK_FORMAT_R8G8_UINT, offsetof(n2o_hd_vertex, handle) },
         { 5, 0, VK_FORMAT_R8G8_UNORM, offsetof(n2o_hd_vertex, weight) },
     };
+    if (kind == MESH_WALLS) {
+        attributes[4] = (VkVertexInputAttributeDescription){ 4, 0, VK_FORMAT_R16G16B16A16_SINT, offsetof(n2o_wall_vertex, right) };
+        attributes[5] = (VkVertexInputAttributeDescription){ 5, 0, VK_FORMAT_R16G16B16A16_SINT, offsetof(n2o_wall_vertex, down) };
+        attributes[6] = (VkVertexInputAttributeDescription){ 6, 1, VK_FORMAT_R16G16B16A16_SINT, 0 };      /* light */
+    }
     const VkPipelineVertexInputStateCreateInfo input = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,
-        .vertexAttributeDescriptionCount = moving ? 6 : 4, .pVertexAttributeDescriptions = attributes };
+        .vertexBindingDescriptionCount = kind == MESH_WALLS ? 2 : 1, .pVertexBindingDescriptions = bindings,
+        .vertexAttributeDescriptionCount = kind == MESH_WALLS ? 7 : kind == MESH_HANDLES ? 6 : 4, .pVertexAttributeDescriptions = attributes };
     const VkPipelineInputAssemblyStateCreateInfo assembly = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
     const VkPipelineViewportStateCreateInfo viewport = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -139,25 +147,25 @@ static bool create_pipeline(bool moving, n2o_blend blend, VkShaderModule vertex,
         .stageCount = 2, .pStages = stages, .pVertexInputState = &input, .pInputAssemblyState = &assembly,
         .pViewportState = &viewport, .pRasterizationState = &raster, .pMultisampleState = &multisample,
         .pDepthStencilState = &depth, .pColorBlendState = &blending, .pDynamicState = &dynamics, .layout = vk.layout };
-    return vk_ok(vkCreateGraphicsPipelines(vk.device, VK_NULL_HANDLE, 1, &info, NULL, &vk.pipelines[moving][blend]), "pipeline");
+    return vk_ok(vkCreateGraphicsPipelines(vk.device, VK_NULL_HANDLE, 1, &info, NULL, &vk.pipelines[kind][blend]), "pipeline");
 }
 
 static bool create_pipelines(void)
 {
-    VkShaderModule vertex = VK_NULL_HANDLE, moving = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE;
-    const VkShaderModuleCreateInfo vertex_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof mesh_vert, .pCode = mesh_vert };
-    const VkShaderModuleCreateInfo moving_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof moving_vert, .pCode = moving_vert };
+    VkShaderModule vertex[MESH_KINDS] = { VK_NULL_HANDLE }, fragment = VK_NULL_HANDLE;
+    static const struct { const uint32_t* code; size_t size; } k_vertex[MESH_KINDS] = {
+        { mesh_vert, sizeof mesh_vert }, { moving_vert, sizeof moving_vert }, { walls_vert, sizeof walls_vert } };
     const VkShaderModuleCreateInfo fragment_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         .codeSize = sizeof mesh_frag, .pCode = mesh_frag };
-    bool ok = vk_ok(vkCreateShaderModule(vk.device, &vertex_info, NULL, &vertex), "vertex shader") &&
-              vk_ok(vkCreateShaderModule(vk.device, &moving_info, NULL, &moving), "vertex shader for moving parts") &&
-              vk_ok(vkCreateShaderModule(vk.device, &fragment_info, NULL, &fragment), "fragment shader");
-    for (int b = 0; ok && b < N2O_BLEND_COUNT; b++)
-        ok = create_pipeline(false, (n2o_blend)b, vertex, fragment) && create_pipeline(true, (n2o_blend)b, moving, fragment);
-    vkDestroyShaderModule(vk.device, vertex, NULL);
-    vkDestroyShaderModule(vk.device, moving, NULL);
+    bool ok = vk_ok(vkCreateShaderModule(vk.device, &fragment_info, NULL, &fragment), "fragment shader");
+    for (int kind = 0; ok && kind < MESH_KINDS; kind++) {
+        const VkShaderModuleCreateInfo info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = k_vertex[kind].size, .pCode = k_vertex[kind].code };
+        ok = vk_ok(vkCreateShaderModule(vk.device, &info, NULL, &vertex[kind]), "vertex shader");
+        for (int b = 0; ok && b < N2O_BLEND_COUNT; b++)
+            ok = create_pipeline(kind, (n2o_blend)b, vertex[kind], fragment);
+        vkDestroyShaderModule(vk.device, vertex[kind], NULL);
+    }
     vkDestroyShaderModule(vk.device, fragment, NULL);
     return ok;
 }
@@ -248,7 +256,7 @@ void rd_shutdown(void)
         destroy_targets();
         for (uint32_t i = 0; i < MAX_MESHES; i++)
             if (vk.meshes[i].buffer.buffer)
-                vk_buffer_destroy(&vk.meshes[i].buffer);
+                vk_mesh_destroy(&vk.meshes[i]);
         for (uint32_t i = 0; i < MAX_TEXTURES; i++)
             if (vk.textures[i].image)
                 vk_image_destroy(&vk.textures[i]);
@@ -266,8 +274,8 @@ void rd_shutdown(void)
         vkDestroyFence(vk.device, vk.transfer_done, NULL);
         vkDestroyCommandPool(vk.device, vk.transfer_pool, NULL);
         for (int b = 0; b < N2O_BLEND_COUNT; b++)
-            for (int moving = 0; moving < 2; moving++)
-                vkDestroyPipeline(vk.device, vk.pipelines[moving][b], NULL);
+            for (int kind = 0; kind < MESH_KINDS; kind++)
+                vkDestroyPipeline(vk.device, vk.pipelines[kind][b], NULL);
         vkDestroyPipelineLayout(vk.device, vk.layout, NULL);
         vkDestroyDescriptorPool(vk.device, vk.descriptors, NULL);
         vkDestroyDescriptorSetLayout(vk.device, vk.view_layout, NULL);
@@ -322,6 +330,7 @@ void rd_frame_begin(const float clear_color[3])
     }
     vk.view_count = vk.dynamic_vertices = vk.dynamic_indices = vk.dynamic_count = vk.handle_count = 0;
     vk.recording = true;
+    vk.frame_number++;
 
     /* The targets are shared by both frames in flight, so each frame first waits for the other. */
     const bool msaa = vk.samples != VK_SAMPLE_COUNT_1_BIT;
@@ -374,15 +383,26 @@ n2o_mesh rd_mesh_dynamic(const n2o_vertex* vertices, uint32_t vertex_count,
 }
 
 /* Copies a draw's handles into the frame's buffer; false: it is full, and the model stands still. */
-static bool add_handles(const n2o_draw* d, uint32_t* first)
+static bool add_handles(const n2o_draw* d, uint32_t most, uint32_t* first)
 {
-    if (d->handle_count > N2O_MAX_HANDLES || d->handle_count > MAX_HANDLES - vk.handle_count)
+    if (d->handle_count > most || d->handle_count > MAX_HANDLES - vk.handle_count)
         return false;
     float (*out)[4] = (float(*)[4])vk.frames[vk.frame].handles.map + vk.handle_count;
     for (int i = 0; i < d->handle_count; i++)
         memcpy(out[i], (const float[4]){ d->handles[i].x, d->handles[i].y, d->handles[i].z, 0.0f }, sizeof out[i]);
     *first = vk.handle_count;
     vk.handle_count += d->handle_count;
+    return true;
+}
+
+/* The same for the rows a bent wall stands on, three entries each. */
+static bool add_rows(const n2o_mat34* rows, uint32_t* first)
+{
+    if (3 * N2O_WALL_ROWS > MAX_HANDLES - vk.handle_count)
+        return false;
+    memcpy((float(*)[4])vk.frames[vk.frame].handles.map + vk.handle_count, rows, N2O_WALL_ROWS * sizeof *rows);
+    *first = vk.handle_count;
+    vk.handle_count += 3 * N2O_WALL_ROWS;
     return true;
 }
 
@@ -398,8 +418,9 @@ static void draw_list(const view_uniforms* view, const n2o_draw* draws, uint32_t
     vkCmdBindDescriptorSets(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.layout, 0, 1, &f->view_set, 1, &offset);
 
     int blend = -1, pipeline = -1;      /* what the command buffer has bound */
-    uint32_t mesh = 0, texture = UINT32_MAX, first_handle = 0;
+    uint32_t mesh = 0, texture = UINT32_MAX, first_handle = 0, first_row = 0;
     const n2o_vec3* handles = NULL;     /* of the last draw that had some: the parts of a model share them */
+    const n2o_mat34* rows = NULL;       /* likewise */
     bool handles_bound = false;
     /* 3D lists go round twice: every solid surface, then the blended ones over them in list order.
      * 2D has no depth buffer to sort it out, so its order is the list's alone. */
@@ -412,7 +433,7 @@ static void draw_list(const view_uniforms* view, const n2o_draw* draws, uint32_t
         int32_t base = 0;
         VkBuffer vertices, indices;
         VkDeviceSize index_offset = 0;
-        bool moving = false;
+        int kind = MESH_PLAIN;
         if (d->mesh & DYNAMIC_MESH) {
             const uint32_t slot = d->mesh & ~DYNAMIC_MESH;
             if (slot >= vk.dynamic_count)
@@ -429,16 +450,16 @@ static void draw_list(const view_uniforms* view, const n2o_draw* draws, uint32_t
             available = m->index_count;
             vertices = indices = m->buffer.buffer;
             index_offset = m->index_offset;
-            moving = m->moving;
+            kind = m->kind;
         }
         if (!d->index_count || d->first_index > available || d->index_count > available - d->first_index ||
             d->blend >= N2O_BLEND_COUNT)
             continue;
 
-        if (d->blend + (int)moving * N2O_BLEND_COUNT != pipeline) {
+        if (d->blend + kind * N2O_BLEND_COUNT != pipeline) {
             blend = d->blend;
-            pipeline = blend + (int)moving * N2O_BLEND_COUNT;
-            vkCmdBindPipeline(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.pipelines[moving][blend]);
+            pipeline = blend + kind * N2O_BLEND_COUNT;
+            vkCmdBindPipeline(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.pipelines[kind][blend]);
             vkCmdSetDepthTestEnable(f->cmd, !flat);
             vkCmdSetDepthWriteEnable(f->cmd, !flat && blend < N2O_BLEND_MIX);
         }
@@ -457,17 +478,29 @@ static void draw_list(const view_uniforms* view, const n2o_draw* draws, uint32_t
         vkCmdSetCullMode(f->cmd, d->flags & N2O_DRAW_TWO_SIDED ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
         draw_constants push = { .model = d->model, .flags = d->flags, .path = d->path };
         memcpy(push.color, d->color, sizeof push.color);
-        if (moving) {
+        if (kind != MESH_PLAIN) {
             if (!handles_bound)
                 vkCmdBindDescriptorSets(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.layout, 2, 1, &f->handle_set, 0, NULL);
             handles_bound = true;
             if (d->handles && d->handles != handles)
-                handles = add_handles(d, &first_handle) ? d->handles : NULL;
+                handles = add_handles(d, kind == MESH_WALLS ? N2O_WALL_PLACES : N2O_MAX_HANDLES, &first_handle) ? d->handles : NULL;
             push.first_handle = first_handle;
             push.handle_count = d->handles && d->handles == handles ? d->handle_count : 0;
+            if (d->rows && d->rows != rows)
+                rows = add_rows(d->rows, &first_row) ? d->rows : NULL;
+            if (kind == MESH_WALLS && d->rows && !rows)
+                continue;               /* no room: its vertices mean nothing without them */
+            if (kind == MESH_WALLS) {
+                const vk_light* light = &vk.meshes[d->mesh].light->set[vk.frame][d->light < N2O_LIGHT_SETS ? d->light : 0];
+                const VkDeviceSize zero = 0;
+                vkCmdBindVertexBuffers(f->cmd, 1, 1, &light->buffer.buffer, &zero);
+                push.flags |= light->frame == vk.frame_number ? SHADER_GLOWING : 0u;
+            }
+            push.first_row = first_row;
+            push.flags |= kind == MESH_WALLS && d->rows ? SHADER_BENT : 0u;
         }
         push.flags |= (flat ? SHADER_FLAT_2D : 0u) | (image ? SHADER_TEXTURED : 0u);
-        vkCmdPushConstants(f->cmd, vk.layout, PUSH_STAGES, 0, moving ? sizeof push : offsetof(draw_constants, first_handle), &push);
+        vkCmdPushConstants(f->cmd, vk.layout, PUSH_STAGES, 0, kind != MESH_PLAIN ? sizeof push : offsetof(draw_constants, first_handle), &push);
         vkCmdDrawIndexed(f->cmd, d->index_count, 1, first, base, 0);
     }
 }
@@ -496,8 +529,9 @@ void rd_draw_3d(const n2o_view* view, const n2o_draw* draws, uint32_t count)
     const float scale = 1.0f / view->tan_half_fov_y, n = view->z_near, range = view->z_far - view->z_near;
     view_uniforms u = {
         .proj = { scale * (float)h / (float)w, -scale, -n / range, n * view->z_far / range },
-        .fade = { view->fade_a, view->fade_b, n, 0.0f },
+        .fade = { view->fade_a, view->fade_b, n, view->tube_first },
         .tube_fade = { view->tube_fade[0], view->tube_fade[1], view->tube_fade[2], view->tube_fade[3] },
+        .wave = { view->wave[0], view->wave[1], view->wave[2], view->wave[3] },
     };
     memcpy(u.view, &view->view, sizeof u.view);
     for (int i = 0; i < 3; i++) {

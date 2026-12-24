@@ -172,11 +172,11 @@ static void fly_draw(float t)
     place = (place >= lap ? place - lap : place) / (float)N2O_SEGMENT;
     const int segment = (int)place;
     const n2o_frame eye = n2o_level_frame(&app.data.level, segment, place - (float)segment);
-    const n2o_tube_place at = { eye.pos, 0, NULL };
+    const n2o_tube_place at = { .origin = eye.pos };
     static n2o_view view;
     view = (n2o_view){ .view = n2o_mat_view(eye.right, eye.up, eye.fwd, n2o_v3(0.0f, 0.0f, 0.0f)), .tan_half_fov_y = 0.375f,
         .z_near = 32.0f, .z_far = 16384.0f, .fade_a = 1.0f, .fade_b = -7680.0f,
-        .tube_fade = { 2140.0f / 4096.0f, -670.0f / 4096.0f, (130.0f - 660.0f) / 4096.0f, 220.0f / 4096.0f }, .convergence = 1536.0f };
+        .tube_fade = { 2140.0f / 4096.0f, -670.0f / 4096.0f, (130.0f - 660.0f) / 4096.0f, 220.0f / 4096.0f }, .tube_first = -1.0f, .convergence = 1536.0f };
     static const float black[3] = { 0.0f, 0.0f, 0.0f };
     const uint32_t n = n2o_tube_draws_at(&app.fly_tube, &at, segment, place - (float)segment, N2O_TUBE_VIEW, app.steps / 3 & 3, app.scene.world, N2O_SCENE_DRAWS);
     rd_frame_begin(black);
@@ -387,6 +387,7 @@ bool n2o_app_init(const n2o_config *config)
 {
     memset(&app, 0, sizeof app);
     app.config = *config;
+    n2o_walls_by_cpu = config->cpu_walls;
     app.level_key = app.stereo_depth = -1;
     app.pack_data = n2o_pack_load(&app.pack, PACK);
     if (!app.pack_data) {

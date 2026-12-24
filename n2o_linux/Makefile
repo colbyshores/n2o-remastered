@@ -27,7 +27,7 @@ RENDER_SRC := src/platform.c src/render_vk.c src/vk_device.c src/vk_resources.c
 core_objects := $(patsubst $(CORE_DIR)src/%.c,$(OBJ)/core/%.o,$(CORE_SRC))
 render_objects := $(RENDER_SRC:src/%.c=$(OBJ)/%.o)
 app_objects := $(core_objects) $(render_objects) $(OBJ)/main.o $(AUDIO:src/%.c=$(OBJ)/%.o)
-shaders := $(OBJ)/mesh_vert.h $(OBJ)/moving_vert.h $(OBJ)/mesh_frag.h
+shaders := $(OBJ)/mesh_vert.h $(OBJ)/moving_vert.h $(OBJ)/walls_vert.h $(OBJ)/mesh_frag.h
 
 all: $(BUILD)/n2o$(SUFFIX)
 
@@ -35,7 +35,7 @@ $(BUILD)/n2o$(SUFFIX): $(app_objects) $(SAN_OBJ)
 	$(CC) $(OPT) -o $@ $^ $(LIBS)
 
 # Draws known scenes offscreen and checks pixels, then runs the program on a made-up pack.
-test: $(foreach t,test_render make_pack shoot_models make_look n2o,$(BUILD)/$(t)$(SUFFIX))
+test: $(foreach t,test_render make_pack shoot_models shoot_walls make_look n2o,$(BUILD)/$(t)$(SUFFIX))
 	tests/run.sh $(abspath $(BUILD)) "$(SUFFIX)"
 
 $(BUILD)/test_render$(SUFFIX): $(OBJ)/tests/test_render.o $(OBJ)/core/math.o $(render_objects) $(SAN_OBJ)
@@ -43,6 +43,10 @@ $(BUILD)/test_render$(SUFFIX): $(OBJ)/tests/test_render.o $(OBJ)/core/math.o $(r
 
 # Pictures of the moving models, types and play from a converted pack, to compare two builds.
 $(BUILD)/shoot_models$(SUFFIX): $(OBJ)/tests/shoot_models.o $(core_objects) $(render_objects) $(AUDIO:src/%.c=$(OBJ)/%.o) $(SAN_OBJ)
+	$(CC) $(OPT) -o $@ $^ $(LIBS)
+
+# The tunnels that move, by the vertex shader and by the CPU.
+$(BUILD)/shoot_walls$(SUFFIX): $(OBJ)/tests/shoot_walls.o $(core_objects) $(render_objects) $(AUDIO:src/%.c=$(OBJ)/%.o) $(SAN_OBJ)
 	$(CC) $(OPT) -o $@ $^ $(LIBS)
 
 # Made-up detailed models and old textures for a converted pack.
@@ -74,10 +78,14 @@ $(OBJ)/moving_vert.h: shaders/mesh.vert
 	@mkdir -p $(@D)
 	$(GLSLANG) -V --target-env vulkan1.3 --quiet -DMOVING --vn moving_vert -o $@ $<
 
+$(OBJ)/walls_vert.h: shaders/mesh.vert
+	@mkdir -p $(@D)
+	$(GLSLANG) -V --target-env vulkan1.3 --quiet -DWALLS --vn walls_vert -o $@ $<
+
 # Only what this Makefile makes: other tools may keep files in the same folder.
 clean:
 	rm -rf $(BUILD)/obj $(BUILD)/obj-san
-	rm -f $(foreach s,n2o test_render make_pack shoot_models make_look,$(BUILD)/$(s) $(BUILD)/$(s)-san)
+	rm -f $(foreach s,n2o test_render make_pack shoot_models shoot_walls make_look,$(BUILD)/$(s) $(BUILD)/$(s)-san)
 
 .PHONY: all test clean
--include $(app_objects:.o=.d) $(foreach t,test_render make_pack shoot_models make_look,$(OBJ)/tests/$(t).d)
+-include $(app_objects:.o=.d) $(foreach t,test_render make_pack shoot_models shoot_walls make_look,$(OBJ)/tests/$(t).d)

@@ -250,7 +250,7 @@ static n2o_pad read_pad(bool extra_buttons)
 }
 
 /* ---- test settings ----
- * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, tour, bench
+ * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, tour, bench, cpu_walls
  * as in n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
 static bool test_hold;
 
@@ -278,6 +278,7 @@ static void read_test_config(n2o_config* config)
         else if (!strcmp(line, "look") && *value) { snprintf(look, sizeof look, "%s", value); config->look = look; }
         else if (!strcmp(line, "tour")) config->tour = atoi(value);
         else if (!strcmp(line, "bench")) config->bench = atoi(value);
+        else if (!strcmp(line, "cpu_walls")) config->cpu_walls = atoi(value);
         else if (*value) plat_log("test: unknown setting %s", line);
     }
     fclose(file);

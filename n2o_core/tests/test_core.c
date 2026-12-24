@@ -28,6 +28,7 @@ n2o_mesh rd_mesh_create(const n2o_vertex* v, uint32_t nv, const uint16_t* i, uin
     mesh_nv = nv; mesh_ni = ni;
     return 1;
 }
+n2o_mesh rd_mesh_create_walls(const n2o_wall_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 0; }
 void rd_mesh_destroy(n2o_mesh m) { (void)m; free(mesh_vertices); free(mesh_indices); }
 
 static bool near(float a, float b, float tolerance) { return fabsf(a - b) <= tolerance; }

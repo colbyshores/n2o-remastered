@@ -151,6 +151,15 @@ static void view_of(view_ctx *c, n2o_view *v)
     for (int i = 0; i < 4; i++)
         v->view.m[1][i] -= lower * v->view.m[2][i];
     memcpy(v->tube_fade, c->fade, sizeof c->fade);
+    v->tube_first = -c->fraction;
+    /* 800407E8, the wobble of walls.c: the angles are pixels of the original's screen, 128 to a turn. The phase is folded,
+     * so that 24 bits are enough for it. */
+    const float phase = n2o_mix16(b->play_steps, n->play_steps, c->t, 4);
+    const float turn_x = (130.0f - lower * c->h + phase) / 128.0f, turn_y = (184.0f + 32.0f + phase) / 128.0f + 0.25f;
+    v->wave[0] = c->h / 128.0f;
+    v->wave[1] = floorf(turn_x) - turn_x;
+    v->wave[2] = turn_y - floorf(turn_y);
+    v->wave[3] = 8.0f / c->h;
     set_light(v, 0, n2o_sub(c->up, n2o_scale(c->fwd, 0.5f)), 2.0f, 2.0f, 2.0f);      /* above and behind */
     set_light(v, 1, n2o_scale(c->up, -1.0f), 0.25f, 0.0f, 0.0f);
     set_light(v, 2, c->right, 0.0f, 0.25f, 0.0f);

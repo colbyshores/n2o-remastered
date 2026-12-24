@@ -29,6 +29,7 @@ pack=$build/../build-assets/linux/n2o.pak look=$build/../build-test/look
 if [ -f "$pack" ]; then
     export TMPDIR="$scratch"
     "$build/shoot_models$suffix" "${pack%/*}" check || fail "moving models"
+    "$build/shoot_walls$suffix" "${pack%/*}" check || fail "moving walls"
     if [ ! "$look/linux/n2o.pak" -nt "$pack" ] || [ ! "$look/linux/n2o.pak" -nt "$build/make_look$suffix" ]; then
         mkdir -p "$look/linux"
         "$build/make_look$suffix" "$pack" "$look/linux/n2o.pak" "$pack" || fail "made-up detailed models"
