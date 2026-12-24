@@ -59,7 +59,7 @@ static struct {
     C3D_RenderTarget* target[2];
     C3D_AttrInfo attributes[KINDS];
     struct {
-        int mv, proj, origin, tint, light_dir, light_color, ambient, far_color, fade, tube_fade, ring, lit, faded, in_tube, handles, moving,
+        int mv, proj, glass, side, origin, tint, light_dir, light_color, ambient, far_color, fade, tube_fade, ring, lit, faded, in_tube, handles, moving,
             wave, waving, rows, walls, bent, glowing;
     } u;
     gpu_mesh meshes[MAX_MESHES];            /* [0] unused */
@@ -114,7 +114,8 @@ bool rd_init(void)
         return false;
     }
     struct { const char* name; int* at; } const names[] = {
-        { "mv", &rd.u.mv }, { "proj", &rd.u.proj }, { "origin", &rd.u.origin }, { "tint", &rd.u.tint },
+        { "mv", &rd.u.mv }, { "proj", &rd.u.proj }, { "glass", &rd.u.glass }, { "side", &rd.u.side },
+        { "origin", &rd.u.origin }, { "tint", &rd.u.tint },
         { "lightdir", &rd.u.light_dir }, { "lightcol", &rd.u.light_color }, { "ambient", &rd.u.ambient },
         { "farcol", &rd.u.far_color }, { "fade", &rd.u.fade }, { "lit", &rd.u.lit }, { "faded", &rd.u.faded },
         { "tubefade", &rd.u.tube_fade }, { "ring", &rd.u.ring }, { "intube", &rd.u.in_tube },
@@ -415,10 +416,10 @@ static void set_viewport(const int v[4])
 /* Clip space for the sideways panel: clip.x = screen up, clip.y = -(screen right). Depth runs from
  * -1 at z_near to 0 at z_far, which citro3d's depth map turns into 1 .. 0 (nearer is greater).
  *
- * disparity: this eye's horizontal shift, as a fraction of half the viewport's width, of a point
- * infinitely far away. A point at `convergence` does not shift. That is an off-axis pair of cameras
+ * The shader adds the eye's horizontal shift: `side` is that of a point infinitely far away, as a fraction
+ * of half the viewport's width. A point at `convergence` does not shift. That is an off-axis pair of cameras
  * whose separation is given in pixels, so a change of field of view cannot blow it up. */
-static void set_view(const n2o_view* v, float disparity)
+static void set_view(const n2o_view* v)
 {
     const int w = v->viewport[2] > 0 ? v->viewport[2] : SCREEN_W;
     const int h = v->viewport[2] > 0 ? v->viewport[3] : SCREEN_H;
@@ -426,7 +427,9 @@ static void set_view(const n2o_view* v, float disparity)
     const float n = v->z_near, f = v->z_far, d = 1.0f / (f - n);
     set_viewport(v->viewport);
     set_uniform(rd.u.proj + 0, 0.0f, sy, 0.0f, 0.0f);
-    set_uniform(rd.u.proj + 1, -sx, 0.0f, -disparity, disparity * v->convergence);
+    set_uniform(rd.u.proj + 1, -sx, 0.0f, 0.0f, 0.0f);
+    const bool deep = v->convergence > 0.0f;
+    set_uniform(rd.u.glass, 0.0f, 0.0f, deep ? -1.0f : 0.0f, deep ? v->convergence : 0.0f);
     set_uniform(rd.u.proj + 2, 0.0f, 0.0f, n * d, -n * f * d);
     set_uniform(rd.u.proj + 3, 0.0f, 0.0f, 1.0f, 0.0f);
 
@@ -453,6 +456,7 @@ static void set_view_2d(void)
     set_viewport(whole);
     set_uniform(rd.u.proj + 0, 0.0f, -2.0f / (float)SCREEN_H, 0.0f, 1.0f);
     set_uniform(rd.u.proj + 1, -2.0f / (float)SCREEN_W, 0.0f, 0.0f, 320.0f / (float)SCREEN_W);
+    set_uniform(rd.u.glass, 0.0f, 0.0f, 0.0f, 0.0f);
     set_uniform(rd.u.proj + 2, 0.0f, 0.0f, 0.0f, -0.5f);
     set_uniform(rd.u.proj + 3, 0.0f, 0.0f, 0.0f, 1.0f);
 }
@@ -583,13 +587,13 @@ static const gpu_mesh* find_mesh(n2o_mesh mesh)
     return mesh && mesh < MAX_MESHES && rd.meshes[mesh].vertices ? &rd.meshes[mesh] : NULL;
 }
 
-static void record_draw(const draw_pass* pass, const n2o_draw* d)
+static bool record_draw(const draw_pass* pass, const n2o_draw* d)
 {
     const gpu_mesh* mesh = find_mesh(d->mesh);
     if (!mesh || !d->index_count || d->blend >= N2O_BLEND_COUNT || d->first_index > mesh->index_count ||
         d->index_count > mesh->index_count - d->first_index || gpuCmdBufSize - gpuCmdBufOffset < COMMAND_RESERVE) {
         rd.totals.dropped++;
-        return;
+        return false;
     }
     set_model(pass, d);
     set_blend(d->blend, pass->flat);
@@ -639,35 +643,75 @@ static void record_draw(const draw_pass* pass, const n2o_draw* d)
     C3D_DrawElements(GPU_TRIANGLES, (int)d->index_count, C3D_UNSIGNED_SHORT, mesh->indices + d->first_index);
     rd.totals.draws++;
     rd.totals.vertices += d->index_count;
+    return true;
 }
 
-static void record_eye(int eye, float disparity)
+static const u32* recorded_to(void) { return gpuCmdBuf + gpuCmdBufOffset; }
+
+/* All draws of the frame, or only the first. Returns where the commands of the first one end; NULL: nothing was drawn. */
+static const u32* record_draws(bool only_first)
 {
-    C3D_RenderTargetClear(rd.target[eye], C3D_CLEAR_ALL, rd.clear_color, 0);
-    C3D_FrameDrawOn(rd.target[eye]);
+    const u32* first_end = NULL;
     for (uint32_t p = 0; p < rd.pass_count; p++) {
         const draw_pass* pass = &rd.passes[p];
         bound.model_of = NULL;
         bound.blend = -1;
-        if (pass->flat) {
+        if (pass->flat)
             set_view_2d();
-            for (uint32_t i = 0; i < pass->count; i++)
-                record_draw(pass, &pass->draws[i]);
-            continue;
-        }
-        set_view(&pass->view, pass->view.convergence > 0.0f ? disparity : 0.0f);
-        /* Solid surfaces first, whatever the list's order; blended ones keep theirs. */
-        bool blended = false;
-        for (uint32_t i = 0; i < pass->count; i++) {
-            if (pass->draws[i].blend <= N2O_BLEND_CUTOUT)
-                record_draw(pass, &pass->draws[i]);
-            else
-                blended = true;
-        }
-        for (uint32_t i = 0; blended && i < pass->count; i++)
-            if (pass->draws[i].blend > N2O_BLEND_CUTOUT)
-                record_draw(pass, &pass->draws[i]);
+        else
+            set_view(&pass->view);
+        /* Solid surfaces first, whatever the list's order; blended ones keep theirs. A flat list keeps it for all. */
+        for (int blended = 0; blended < (pass->flat ? 1 : 2); blended++)
+            for (uint32_t i = 0; i < pass->count; i++) {
+                if (!pass->flat && (pass->draws[i].blend > N2O_BLEND_CUTOUT) != blended)
+                    continue;
+                if (!record_draw(pass, &pass->draws[i]) || first_end)
+                    continue;
+                first_end = recorded_to();
+                if (only_first)
+                    return first_end;
+            }
     }
+    return first_end;
+}
+
+static void begin_eye(int eye, float shift)
+{
+    C3D_RenderTargetClear(rd.target[eye], C3D_CLEAR_ALL, rd.clear_color, 0);
+    C3D_FrameDrawOn(rd.target[eye]);
+    memset(&bound, 0xFF, sizeof bound);         /* nothing is known: every field reads as "set it" */
+    bound.model_of = NULL;
+    bound.mesh = NULL;
+    bound.handles = NULL;                       /* handle_count is -1 */
+    bound.handles_loaded = MAX_HANDLES;
+    bound.rows = NULL;
+    set_uniform(rd.u.side, shift, 0.0f, 0.0f, 0.0f);
+}
+
+/* Both eyes draw the same things with the same state; only the target and `side` differ. An eye starts knowing nothing, so
+ * its first draw sends those two and all else that it needs, and the commands after it send whatever they rely on
+ * themselves. They are therefore right for the other eye too, and copying them costs next to nothing. */
+static void record_eyes(bool stereo, float shift)
+{
+    const uint32_t draws = rd.totals.draws, vertices = rd.totals.vertices;
+    begin_eye(0, stereo ? -shift : 0.0f);
+    const u32* from = record_draws(false);
+    const u32* to = recorded_to();
+    if (!stereo)
+        return;
+    const uint32_t left_draws = rd.totals.draws - draws, left_vertices = rd.totals.vertices - vertices;
+    begin_eye(1, shift);
+    if (!from)
+        return;
+    const u32 words = (u32)(to - from);
+    if (gpuCmdBufSize - gpuCmdBufOffset < words + 2u * COMMAND_RESERVE) {
+        record_draws(false);                    /* it drops what has no room */
+        return;
+    }
+    record_draws(true);
+    GPUCMD_AddRawCommands(from, words);
+    rd.totals.draws = draws + 2 * left_draws;
+    rd.totals.vertices = vertices + 2 * left_vertices;
 }
 
 /* ---- the frame ---- */
@@ -758,20 +802,11 @@ void rd_frame_end(void)
     if (rd.dynamic_vertex_count > rd.totals.dynamic_vertices_peak)
         rd.totals.dynamic_vertices_peak = rd.dynamic_vertex_count;
 
-    memset(&bound, 0xFF, sizeof bound);         /* nothing is known: every field reads as "set it" */
-    bound.model_of = NULL;
-    bound.mesh = NULL;
-    bound.handles = NULL;                       /* handle_count is -1 */
-    bound.handles_loaded = MAX_HANDLES;
-    bound.rows = NULL;
     C3D_BindProgram(&rd.program);
     set_uniform(rd.u.handles + (int)NO_HANDLE, 0.0f, 0.0f, 0.0f, 0.0f);
 
     /* Far things go behind the glass: the left eye sees them further left. */
-    const float disparity = slider * STEREO_FAR_PIXELS / (float)SCREEN_W;
-    record_eye(0, stereo ? -disparity : 0.0f);
-    if (stereo)
-        record_eye(1, disparity);
+    record_eyes(stereo, slider * STEREO_FAR_PIXELS / (float)SCREEN_W);
 
     rd.totals.eyes = stereo ? 2 : 1;
     rd.totals.command_words = COMMAND_BYTES / 4u;

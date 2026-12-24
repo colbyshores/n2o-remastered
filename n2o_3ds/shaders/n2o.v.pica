@@ -4,7 +4,9 @@
 ; model space) is taken off first; `mv` then works on small numbers and nothing shimmers.
 
 .fvec mv[3]          ; model -> eye, for (position - origin)
-.fvec proj[4]        ; eye -> clip: 90 degree screen rotation, depth [-1,0], this eye's shear
+.fvec proj[4]        ; eye -> clip: 90 degree screen rotation, depth [-1,0]
+.fvec glass          ; (0, 0, -1, convergence), or zero where both eyes see the same
+.fvec side           ; x: this eye's shift of something infinitely far away. The only thing that differs between the eyes
 .fvec origin
 .fvec tint           ; draw colour
 .fvec lightdir[3]    ; in eye space, towards the light
@@ -107,7 +109,10 @@
 		add r1.xy, r1.xy, -r5.xy
 	.end
 	dp4 outpos.x, proj[0], r1
-	dp4 outpos.y, proj[1], r1
+	dp4 r9.x, proj[1], r1
+	dp4 r9.y, glass, r1
+	mul r9.y, side.x, r9.y
+	add outpos.y, r9.x, r9.y
 	dp4 outpos.z, proj[2], r1
 	dp4 outpos.w, proj[3], r1
 

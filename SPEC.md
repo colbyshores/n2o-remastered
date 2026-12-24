@@ -269,16 +269,22 @@ An emulator run proves none of these.
 still draws the last one, so dynamic vertices have two buffers and the renderer
 waits for the GPU only before it records commands. Taking turns gave 31 to 33 ms
 in the scenes of §5.7; overlapping gives 16.7. Citro3D has one command buffer, so
-recording itself (about 1.5 to 3 ms per eye) cannot overlap.
+recording itself (about 1.5 to 3 ms) cannot overlap.
 
 **All 30 stages, measured 2026-12-23** on the Old 3DS appliance (268 MHz, stereo,
 default settings, music and effects on, `HW_TOUR=360`: the computer flies, five
 seconds of each stage from about its 17th second), after the moving tunnels went to
-the vertex shader (§5.6): 24 stages never missed a vblank, five missed one or two (4,
-10, 13, 17, 28: 59 to 60 fps). Stage 30 averaged 54 fps, with up to 16.9 ms of CPU.
-GPU time was at most 11.1 ms.
+the vertex shader (§5.6) and the right eye began to reuse the left eye's commands: 26
+stages never missed a vblank, three missed one (21, 22, 24). Stage 30 missed 15 in one
+busy second, with 15.5 ms of CPU. GPU time was at most 10.9 ms.
 
-**Fifteen seconds of stages 4 to 30** (`HW_LEVEL=3 HW_TOUR=900`, same day) show what
+**The right eye costs almost nothing.** Only one shader value and the target differ
+between the eyes, so the renderer records the left eye, then the right eye's first draw,
+and copies the other commands. Pictures are the same to the pixel; it saves 1.0 to 1.6
+ms of CPU a frame.
+
+**Fifteen seconds of stages 4 to 30** (`HW_LEVEL=3 HW_TOUR=900`, same day, before the
+right eye's change) show what
 five seconds miss: for a second or more the CPU needs 13 to 18 ms, when many effects
 and draws come together. Stages 12, 13, 14, 15, 16, 17, 21 and 30 then fell to between
 33 and 55 fps in their worst second. Seven others missed one to three vblanks. Effects

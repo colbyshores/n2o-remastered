@@ -14,7 +14,7 @@
 
 enum { P_GAME, P_PATCH2, P_PATCH4, P_WAVE, P_WAVE2, P_COUNT };
 enum { U_MV, U_PROJ, U_ORIGIN, U_TINT, U_TUBEFADE, U_RING, U_INTUBE, U_LIT, U_FADED, U_BULGE, U_WAVEMUL, U_WAVEADD, U_WAVEAMP,
-       U_FARCOL, U_FADE, U_COUNT };
+       U_FARCOL, U_FADE, U_GLASS, U_SIDE, U_COUNT };
 
 typedef struct { const DVLB_s* dvlb; shaderProgram_s program; int corners, at[U_COUNT]; } program;     /* corners: of one primitive */
 
@@ -41,7 +41,7 @@ void tess_free(void* memory) { linearFree(memory); }
 static bool load_stages(program* p, DVLB_s* dvlb, int vertex, int geometry, int registers, const char* name)
 {
     static const char* const k_names[U_COUNT] = { "mv", "proj", "origin", "tint", "tubefade", "ring", "intube", "lit", "faded",
-                                                  "bulge", "wavemul", "waveadd", "waveamp", "farcol", "fade" };
+                                                  "bulge", "wavemul", "waveadd", "waveamp", "farcol", "fade", "glass", "side" };
     p->dvlb = dvlb;
     p->corners = registers / 4;
     if (!dvlb || R_FAILED(shaderProgramInit(&p->program)) || (int)dvlb->numDVLE <= (registers ? geometry : vertex) ||
@@ -176,6 +176,8 @@ static void walls(const tess_scene* s, const program* p, int corner_limit, const
                 static const float k_all_rings[4] = { 0.0f, 0.0f, 0.0f, -1.0f };     /* render.h's tube_first */
                 if (p->at[U_FARCOL] >= 0) set(p->at[U_FARCOL], k_black);
                 if (p->at[U_FADE] >= 0) set(p->at[U_FADE], k_all_rings);
+                if (p->at[U_GLASS] >= 0) set(p->at[U_GLASS], k_black);          /* the shift is in proj here */
+                if (p->at[U_SIDE] >= 0) set(p->at[U_SIDE], k_black);
                 if (p->at[U_BULGE] >= 0) set(p->at[U_BULGE], u.bulge);
                 if (p->at[U_WAVEMUL] >= 0) {
                     set(p->at[U_WAVEMUL], u.wavemul);
