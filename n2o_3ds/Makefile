@@ -158,7 +158,7 @@ $(OUT)/icon.png: $(ART)/icon.png $(ARTTOOL)
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) $(ARTTOOL) 48 $@
 
 $(OUT)/n2o.smdh: $(OUT)/icon.png
-	smdhtool --create "N2O" "Nitrous Oxide, native port" "n2o_remix" $< $@
+	smdhtool --create "N2O" "Nitrous Oxide" "killprocess" $< $@
 
 $(OUT)/n2o.3dsx: $(OUT)/n2o.elf $(OUT)/n2o.smdh romfs
 	3dsxtool $< $@ --smdh=$(OUT)/n2o.smdh --romfs=$(OUT)/romfs
