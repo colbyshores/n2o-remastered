@@ -283,13 +283,12 @@ between the eyes, so the renderer records the left eye, then the right eye's fir
 and copies the other commands. Pictures are the same to the pixel; it saves 1.0 to 1.6
 ms of CPU a frame.
 
-**Fifteen seconds of stages 4 to 30** (`HW_LEVEL=3 HW_TOUR=900`, same day, before the
-right eye's change) show what
-five seconds miss: for a second or more the CPU needs 13 to 18 ms, when many effects
-and draws come together. Stages 12, 13, 14, 15, 16, 17, 21 and 30 then fell to between
-33 and 55 fps in their worst second. Seven others missed one to three vblanks. Effects
-are the next thing to make cheaper. Not covered: whole stages, bosses, bonus stages,
-special weapons, a person playing.
+**Fifteen seconds of stages 12 to 30**, same day, with the light of all walls in the
+mesh, every detailed model and `PROFILE=1` (`HW_LEVEL=11 HW_TOUR=900`): 4 of 15,956
+frames missed their vblank, 29 before the light moved. Mean CPU 6.5 ms, 12.5 ms in the
+busiest second; GPU at most 9.2 ms. Of the mean frame's CPU time, recording commands
+takes 2.3 ms, walls 1.2, objects 0.9, effects 0.5 (4 when busy), the rules 0.15. Not
+covered: bosses for sure, bonus stages, special weapons, a person playing.
 
 ### 5.6 Smooth tunnels (settled 2026-12-23)
 
@@ -665,10 +664,9 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
 
 ### 9.1 Known gaps, 2026-12-23
 
-- On a console, five seconds of every stage have run, and fifteen of stages 4 to 30
-  (§5.5). Stage 30, and others during a burst of effects, drop below 60 fps in
-  stereo. A screen with every object slot
-  taken, an artificial worst case, took about 52 ms in stereo.
+- On a console, five seconds of every stage have run, and fifteen of stages 12 to 30
+  (§5.5). A screen with every object slot taken, an artificial worst case, took about
+  52 ms in stereo before the later savings.
 - Moving tunnels, starfield, split screen and bonus stages were not compared side
   by side with the original.
 - Flying messages use the small font, not the original's dot letters. Player 2's
