@@ -157,7 +157,7 @@ $(OUT)/icon.png: $(ART)/icon.png $(ARTTOOL)
 	@mkdir -p $(@D)
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) $(ARTTOOL) 48 $@
 
-$(OUT)/n2o.smdh: $(OUT)/icon.png
+$(OUT)/n2o.smdh: $(OUT)/icon.png $(HERE)/Makefile
 	smdhtool --create "N2O" "Nitrous Oxide" "killprocess" $< $@
 
 $(OUT)/n2o.3dsx: $(OUT)/n2o.elf $(OUT)/n2o.smdh romfs
