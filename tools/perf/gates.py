@@ -54,6 +54,7 @@ RULES = {
     "B1": "build flags",
     "B2": "plugin does not compile warning-free",
     "F1": "double precision in the native port",
+    "G1": "vertex shader output not written whole, once",
     "H0": "hot-path corpus integrity",
     "E0": "exemption integrity",
 }
@@ -428,6 +429,18 @@ class Audit:
                 code = blank_literals(blank_comments(path.read_text(encoding="utf-8")))
                 for m in DOUBLE_RE.finditer(code):
                     self.add("F1", rel, code.count("\n", 0, m.start()) + 1, "-", m[0].strip())
+            for path in sorted((self.root / tree).rglob("*.v.pica")):
+                self.shader_outputs(path)
+
+    def shader_outputs(self, path: Path):
+        """An Old 3DS hung on its first frame because two lanes of one output were never written."""
+        code = re.sub(r";[^\n]*", "", path.read_text(encoding="utf-8"))
+        for name in re.findall(r"^\s*\.out\s+([A-Za-z_]\w*)", code, re.M):
+            writes = re.findall(rf"^\s*\w+\s+{name}(?:\.([xyzw]+))?\s*,", code, re.M)
+            lanes = "".join(w or "xyzw" for w in writes)
+            if sorted(lanes) != sorted("xyzw"):
+                self.add("G1", path.relative_to(self.root).as_posix(), 0, name,
+                         f"lanes written: {lanes or 'none'}; want each of xyzw once")
 
     # -- build ---------------------------------------------------------------
     def build_rules(self, build_dir: Path):

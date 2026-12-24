@@ -3,6 +3,7 @@
  * vertex. All calls are made on the main thread.
  *
  * Shading, evaluated in the vertex shader on both targets:
+ *   pos   = pos + weight[0] * handles[handle[0]] + weight[1] * handles[handle[1]]     (moving meshes; before the matrix)
  *   base  = vertex_color * draw.color          (vertex_color 128/255 means 1.0 when textured)
  *   lit   = base * (ambient + sum(light_color[i] * max(0, dot(light_dir[i], world_normal))))
  *                                              (only with N2O_DRAW_LIT)
@@ -49,6 +50,8 @@ typedef struct {
     float color[4];
     float path;                 /* FADE_TUBE only */
     n2o_mat34 model;            /* rotation and uniform scale only when LIT */
+    const n2o_vec3 *handles;    /* rd_mesh_create_moving only: how far each handle has moved, in model space; NULL: none has */
+    uint8_t handle_count;       /* at most N2O_MAX_HANDLES; the array must stay as `draws` must */
 } n2o_draw;
 
 typedef struct {
@@ -69,8 +72,13 @@ void rd_stereo_depth(float factor);
 
 n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
                         const uint16_t* indices, uint32_t index_count);
+/* The same with parts that follow handles (pack.h): each draw brings its own n2o_draw.handles. */
+n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex* vertices, uint32_t vertex_count,
+                               const uint16_t* indices, uint32_t index_count);
 void rd_mesh_destroy(n2o_mesh mesh);
 n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat);
+/* For old/NNN: every texel a hard square, only the largest level is used. */
+n2o_texture rd_texture_create_plain(const void* blob, uint32_t size, bool repeat);
 void rd_texture_destroy(n2o_texture texture);
 /* Create and destroy only between frames. */
 

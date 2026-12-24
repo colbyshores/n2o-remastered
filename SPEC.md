@@ -332,11 +332,18 @@ An insect is about 40 pixels wide on the 3DS screen, so 1,200 triangles would be
 two or three pixels each.
 
 - The chain is four numbers per class (levels, two size thresholds, most at the
-  near level). A hardware build can set them (`HW_LOD`), and one build can step
-  through several chains over the same scripted scene and log each one's CPU,
-  GPU and frame time, in mono and stereo.
+  near level), written as `600/300/0:64/32x8,1200/600/300` (`n2o/look.h`; after
+  the comma: bosses). A hardware build can set them (`HW_LOD`). `HW_BENCH=1`
+  builds the experiment instead of the game: six chains over the same three
+  scripted scenes, shuffled, in mono and stereo, also with flat walls. In under
+  four minutes it logs each one's CPU, GPU and frame time with the error of the
+  mean to `bench.txt`.
+- Sizes are pixels on the screen. The first thresholds, 64 and 32 on the 3DS, are
+  about six and thirteen rings ahead; the experiment may move them.
 - The original models stay in the pack and behind an option, and are what the
-  far distance falls back to if a detailed one is missing.
+  far distance falls back to if a detailed one is missing. Their one-pixel lines,
+  camera-facing pictures and explosions are drawn for both: a detailed model
+  brings its own antennae for near by, not the pictures.
 - **Same silhouette, size, colours and markings**, so each insect is recognised
   at speed and hits look fair. Game rules never look at a model.
 - Movement stays the original's: the few points it moves (leg and wing tips,
@@ -361,6 +368,7 @@ look is the default; nobody has to like it.
 | Motion | blended between steps | one picture per step |
 | **Look** | sets all four to new | sets all four to original; shows "custom" when mixed |
 
+- With the original walls, things stand on the flat panel, not on the curve.
 - They live on their own "Look" page under the port options, take effect without
   restarting (a short reload is fine), and are saved. Saves from before an option
   existed still load, with the new look.

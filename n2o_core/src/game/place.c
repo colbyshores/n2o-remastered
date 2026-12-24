@@ -149,6 +149,7 @@ typedef struct {
     n2o_frame wall, centre;                 /* on the wall at height 0, and at the axis with the same turn */
     n2o_vec3 in;                            /* from the wall straight to the axis */
     float height;
+    uint8_t lod;                            /* LOD_CODE */
 } thing;
 
 static void put_model(view_ctx *c, const thing *k, int model, const n2o_frame *f, model_look look)
@@ -161,6 +162,7 @@ static void put_model(view_ctx *c, const thing *k, int model, const n2o_frame *f
         n2o_anim_pose(model, c->clock, timer, move, &moves);
     }
     look.move = moves ? move : NULL;
+    look.lod = k->lod;
     n2o_frame big = *f;
     if (k->o->boss) {                       /* 8005AEA8: a boss is drawn twice as large, a little higher */
         if (k->o->type != N2O_T_LAST_BOSS)
@@ -408,6 +410,29 @@ static void draw_thing(view_ctx *c, thing *k)
     }
 }
 
+/* How large the model it is known by is; of those without one of their own, that of draw_by_type. */
+static float radius_of(const n2o_object *o)
+{
+    const int model = o->model > 0 && o->model < ART_MODELS ? o->model
+                    : o->type == N2O_T_WIDOW ? 0x4A : o->type == N2O_T_TERMITE || o->type == N2O_T_TERMITE_DEAD ? 0x55
+                    : o->type == N2O_T_LAST_BOSS ? 0x86 : o->type == N2O_T_FIREFLY ? 0x79 : o->type == N2O_T_FIREFLY_FLYING ? 0x7A : 0;
+    return n2o_the_art.model[model].radius * (o->boss || o->type == N2O_T_LAST_BOSS ? 2.0f : 1.0f);
+}
+
+static void choose_lods(const view_ctx *c, thing *seen, const uint8_t *order, int count)
+{
+    static lod_wish wish[N2O_OBJECTS];
+    static uint8_t code[N2O_OBJECTS];
+    for (int i = 0; i < count; i++) {
+        const thing *k = &seen[order[count - 1 - i]];                            /* the nearest first */
+        wish[i] = (lod_wish){ (uint8_t)(k->o - c->now->objects), k->o->serial, k->o->boss || k->o->type == N2O_T_LAST_BOSS,
+                              n2o_model_pixels(c, k->wall.pos, radius_of(k->o)) };
+    }
+    n2o_lod_choose(c->view, wish, count, code);
+    for (int i = 0; i < count; i++)
+        seen[order[count - 1 - i]].lod = code[i];
+}
+
 /* Far to near, so that blended models lie over the ones behind them. */
 void n2o_draw_objects(view_ctx *c)
 {
@@ -440,6 +465,7 @@ void n2o_draw_objects(view_ctx *c)
             const pose p = pose_of(c, who);
             n2o_light_object(c, &c->now->objects[who], p.z, p.lane, p.timer, p.state);
         }
+    choose_lods(c, seen, order, count);
     for (int i = 0; i < count; i++)
         draw_thing(c, &seen[order[i]]);
 }

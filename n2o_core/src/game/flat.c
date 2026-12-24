@@ -139,10 +139,13 @@ void n2o_flat_model(n2o_scene *out, int model, float x, float y, float size, flo
     n2o_frame f = { { (x - 160.0f) * z / 320.0f, (120.0f - y) * z / 320.0f, z }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
     f = n2o_turn_x(n2o_turn_y_axis(f, spin * (4096.0f / N2O_TAU)), -150.0f);     /* seen a little from above: 8005F5E4 */
     const n2o_mat34 matrix = n2o_mat_basis(n2o_scale(f.right, scale), n2o_scale(f.up, scale), n2o_scale(f.fwd, scale), f.pos);
-    for (uint32_t r = 0; r < m->range_count && flat.models < MODEL_DRAWS; r++) {
-        const n2o_model_range *range = &m->ranges[r];
-        const int id = range->image < n2o_the_art.image_count ? n2o_the_art.image[range->image].texture : N2O_NO_TEXTURE;
-        flat.model[flat.models++] = (n2o_draw){ .mesh = m->mesh, .texture = id < ART_TEXTURES ? n2o_the_art.texture[id] : 0,
+    int width, height;
+    rd_size(&width, &height);
+    const art_lod *lod = m->hd ? n2o_lod_mesh(m, n2o_lod_alone(false, 2.0f * size * (float)height / 240.0f)) : NULL;
+    const n2o_model_range *ranges = lod ? lod->ranges : m->ranges;
+    for (uint32_t r = 0; r < (lod ? lod->range_count : m->range_count) && flat.models < MODEL_DRAWS; r++) {
+        const n2o_model_range *range = &ranges[r];
+        flat.model[flat.models++] = (n2o_draw){ .mesh = lod ? lod->mesh : m->mesh, .texture = n2o_model_texture(m->hd, range->image),
             .first_index = range->first_index, .index_count = range->index_count, .blend = range->blend,
             .flags = (uint8_t)(range->flags & ~N2O_DRAW_FADE), .color = { 1.0f, 1.0f, 1.0f, 1.0f }, .model = matrix };
     }

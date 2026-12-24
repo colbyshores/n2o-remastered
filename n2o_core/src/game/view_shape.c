@@ -59,17 +59,20 @@ static struct {
     uint16_t index[VIEW_INDICES];
     shape shapes[VIEW_SHAPES];
     shape_key key[VIEW_KEYS];
-    uint32_t vertices, indices, shape_count, key_count, shape_indices, most_vertices;
+    uint32_t vertices, shape_count, key_count, shape_indices, most_vertices;
     uint32_t kept_vertices, kept_draws;     /* of the budget: for the walls, which come last and must not be missing */
-    uint32_t own_draw[64], own_count;       /* draws of out->world that wait for the mesh */
 } made;
 
 static uint32_t sent;                       /* vertices of this frame, both views */
 
+/* How far the parts of each model have moved, for the renderer to read until the end of the frame. */
+#define VIEW_HANDLES (2 * N2O_OBJECTS * ART_GROUPS)
+static struct { n2o_vec3 at[VIEW_HANDLES]; uint32_t count; } handles;
+
 /* Two views share a frame's budget. */
 void n2o_shapes_begin(const view_ctx *c)
 {
-    made.vertices = made.indices = made.shape_count = made.key_count = made.shape_indices = made.own_count = 0;
+    made.vertices = made.shape_count = made.key_count = made.shape_indices = 0;
     made.most_vertices = c->now->split ? VIEW_VERTICES / 2 : VIEW_VERTICES;
     const int cut = n2o_the_art.tube.detail > 2 ? 2 : n2o_the_art.tube.detail;
     int moving = 0;
@@ -85,7 +88,7 @@ static uint32_t most_indices(void) { return made.most_vertices * 3 < VIEW_INDICE
 static bool room(uint32_t vertices, uint32_t indices)
 {
     return made.vertices + made.kept_vertices + vertices <= made.most_vertices &&
-           made.indices + made.shape_indices + KEPT_INDICES + indices <= most_indices();
+           made.shape_indices + KEPT_INDICES + indices <= most_indices();
 }
 
 static int key_of(n2o_texture texture, n2o_blend blend)
@@ -214,26 +217,31 @@ static n2o_mat34 model_matrix(const n2o_frame *f, const model_look *look)
     return n2o_mat_basis(n2o_scale(f->right, x), n2o_scale(f->up, y), n2o_scale(f->fwd, z), f->pos);
 }
 
-/* The model's vertices with its moving parts moved. Returns the first index, or UINT32_MAX when there is no room. */
-static uint32_t moved_vertices(const art_model *m, const anim_move *move)
+/* A copy that lasts as long as the frame; NULL when nothing moves, or when there is no room and the model stands still. */
+static const n2o_vec3 *keep_handles(const art_model *m, const anim_move *move)
 {
-    if (!room(m->vertex_count, m->index_count))
-        return UINT32_MAX;
-    n2o_vertex *v = &made.vertex[made.vertices];
-    memcpy(v, m->vertices, m->vertex_count * sizeof *v);
-    for (uint32_t i = 0; i < m->vertex_count; i++)
-        if (m->group[i]) {
-            const anim_move *by = &move[m->group[i] - 1];
-            v[i].pos[0] += by->x;
-            v[i].pos[1] += by->y;
-            v[i].pos[2] += by->z;
-        }
-    const uint32_t first = made.indices;
-    for (uint32_t i = 0; i < m->index_count; i++)
-        made.index[first + i] = (uint16_t)(made.vertices + m->indices[i]);
-    made.vertices += m->vertex_count;
-    made.indices += m->index_count;
-    return first;
+    if (!move || !m->groups || m->groups > VIEW_HANDLES - handles.count)
+        return NULL;
+    n2o_vec3 *out = &handles.at[handles.count];
+    memcpy(out, move, m->groups * sizeof *out);
+    handles.count += m->groups;
+    return out;
+}
+
+float n2o_model_pixels(const view_ctx *c, n2o_vec3 at, float radius)
+{
+    int width, height;
+    rd_size(&width, &height);
+    const float z = n2o_ctx_depth(c, at);
+    return 2.0f * radius * c->h * (float)height / (240.0f * (z > 32.0f ? z : 32.0f));
+}
+
+n2o_texture n2o_model_texture(const art_hd *hd, int image)
+{
+    if (image == ART_OWN_IMAGE)
+        image = hd ? hd->own_image : -1;
+    const int id = image >= 0 && image < n2o_the_art.image_count ? n2o_the_art.image[image].texture : N2O_NO_TEXTURE;
+    return id < ART_TEXTURES ? n2o_the_art.texture[id] : 0;
 }
 
 /* A range of sprites, each at its own place but not turned or scaled with the model. */
@@ -293,33 +301,32 @@ void n2o_draw_model(view_ctx *c, int model, const n2o_frame *f, const model_look
     if (!m->mesh)
         return;
     const n2o_mat34 matrix = model_matrix(f, look);
-    const uint32_t moved = look && look->move && m->group ? moved_vertices(m, look->move) : UINT32_MAX;
     static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     const float *color = look && look->color ? look->color : white;
     const int part = look ? look->part : MODEL_ALL;
-    draw_lines(c, m, &matrix, &f->pos, look, look && look->scale[0] != 0.0f ? look->scale[0] : 1.0f);
-    for (uint32_t r = 0; r < m->range_count; r++) {
-        const n2o_model_range *range = &m->ranges[r];
+    const float scale = look && look->scale[0] != 0.0f ? look->scale[0] : 1.0f;
+    draw_lines(c, m, &matrix, &f->pos, look, scale);
+    for (uint32_t r = 0; m->sprites && r < m->range_count; r++)
+        if ((m->sprites >> r & 1) && part != MODEL_SOLID)                       /* all of them are blended */
+            draw_sprites(c, m, &m->ranges[r], &matrix, m->vertices);
+
+    const art_lod *lod = !m->hd ? NULL : n2o_lod_mesh(m, look && look->lod ? look->lod : n2o_lod_alone(false, n2o_model_pixels(c, f->pos, m->radius * scale)));
+    const n2o_vec3 *moved = keep_handles(m, look ? look->move : NULL);
+    const n2o_model_range *ranges = lod ? lod->ranges : m->ranges;
+    const uint32_t count = lod ? lod->range_count : m->range_count;
+    for (uint32_t r = 0; r < count; r++) {
+        const n2o_model_range *range = &ranges[r];
         const bool blended = range->blend >= N2O_BLEND_MIX;
-        if ((part == MODEL_SOLID && blended) || (part == MODEL_BLENDED && !blended))
+        if ((part == MODEL_SOLID && blended) || (part == MODEL_BLENDED && !blended) || (!lod && (m->sprites >> r & 1)))
             continue;
-        if (m->sprites >> r & 1) {
-            draw_sprites(c, m, range, &matrix, m->vertices);
-            continue;
-        }
         n2o_draw *d = new_draw(c);
         if (!d)
             return;
-        const int id = range->image < n2o_the_art.image_count ? n2o_the_art.image[range->image].texture : N2O_NO_TEXTURE;
-        *d = (n2o_draw){ .mesh = m->mesh, .texture = id < ART_TEXTURES ? n2o_the_art.texture[id] : 0,
+        *d = (n2o_draw){ .mesh = lod ? lod->mesh : m->mesh, .texture = n2o_model_texture(m->hd, range->image),
                          .first_index = range->first_index, .index_count = range->index_count,
-                         .blend = range->blend, .flags = range->flags, .model = matrix };
+                         .blend = range->blend, .flags = range->flags, .model = matrix,
+                         .handles = moved, .handle_count = moved ? m->groups : 0 };
         memcpy(d->color, color, sizeof d->color);
-        if (moved != UINT32_MAX && made.own_count < sizeof made.own_draw / sizeof *made.own_draw) {
-            d->mesh = 0;
-            d->first_index += moved;
-            made.own_draw[made.own_count++] = (uint32_t)(d - c->out->world);
-        }
     }
 }
 
@@ -434,7 +441,7 @@ static uint32_t shape_corners(const shape *s, uint16_t *out)
 
 void n2o_shapes_end(view_ctx *c)
 {
-    uint32_t next[VIEW_KEYS], at = made.indices;
+    uint32_t next[VIEW_KEYS], at = 0;
     for (uint32_t k = 0; k < made.key_count; k++) {
         next[k] = at;
         at += made.key[k].indices;
@@ -445,8 +452,6 @@ void n2o_shapes_end(view_ctx *c)
     }
     const n2o_mesh mesh = at ? rd_mesh_dynamic(made.vertex, made.vertices, made.index, at) : 0;
     sent += made.vertices;
-    for (uint32_t i = 0; i < made.own_count; i++)
-        c->out->world[made.own_draw[i]].mesh = mesh;
     for (uint32_t k = 0; k < made.key_count; k++) {
         n2o_draw *d = new_draw(c);
         if (!d)
@@ -458,4 +463,4 @@ void n2o_shapes_end(view_ctx *c)
 }
 
 uint32_t n2o_shapes_sent(void) { return sent; }
-void n2o_shapes_clear(void) { sent = 0; }
+void n2o_shapes_clear(void) { sent = handles.count = 0; }

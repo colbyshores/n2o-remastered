@@ -22,6 +22,7 @@ uint32_t rdvk_validation_errors(void);  /* counted when N2O_VALIDATION=1 is in t
 #define MAX_TEXTURES 1024u              /* slot 0 is white, for untextured draws */
 #define MAX_DYNAMIC_MESHES 1024u
 #define DYNAMIC_MESH 0x8000u            /* handle bit */
+#define MAX_HANDLES 16384u              /* of all draws of a frame */
 #define MAX_VIEWS 64u                   /* rd_draw_* calls per frame */
 #define MAX_SWAP_IMAGES 8u
 #define TARGET_FORMAT VK_FORMAT_R8G8B8A8_UNORM   /* colours stay in the PS1's own gamma space */
@@ -29,7 +30,7 @@ uint32_t rdvk_validation_errors(void);  /* counted when N2O_VALIDATION=1 is in t
 
 typedef struct { VkBuffer buffer; VkDeviceMemory memory; void* map; VkDeviceSize size; } vk_buffer;
 typedef struct { VkImage image; VkImageView view; VkDeviceMemory memory; } vk_image;
-typedef struct { vk_buffer buffer; uint32_t vertex_count, index_count; } vk_mesh;
+typedef struct { vk_buffer buffer; VkDeviceSize index_offset; uint32_t index_count; bool moving; } vk_mesh;
 typedef struct { uint32_t first_vertex, first_index, index_count; } vk_dynamic_mesh;
 
 typedef struct {
@@ -37,8 +38,8 @@ typedef struct {
     VkCommandBuffer cmd;
     VkFence done;
     VkSemaphore acquired;
-    vk_buffer vertices, indices, views; /* host visible */
-    VkDescriptorSet view_set;
+    vk_buffer vertices, indices, views, handles;        /* host visible */
+    VkDescriptorSet view_set, handle_set;
 } vk_frame;
 
 typedef struct {
@@ -72,12 +73,12 @@ typedef struct {
     VkFence transfer_done;
     vk_buffer staging;
 
-    VkSampler samplers[2];              /* clamp, repeat */
-    VkDescriptorSetLayout view_layout, texture_layout;
+    VkSampler samplers[4];              /* clamp, repeat; the same without filtering */
+    VkDescriptorSetLayout view_layout, texture_layout, handle_layout;
     VkDescriptorPool descriptors;
     VkDescriptorSet texture_sets[MAX_TEXTURES];
     VkPipelineLayout layout;
-    VkPipeline pipelines[N2O_BLEND_COUNT];
+    VkPipeline pipelines[2][N2O_BLEND_COUNT];           /* [1]: moving meshes */
 
     vk_mesh meshes[MAX_MESHES];
     vk_image textures[MAX_TEXTURES];
@@ -85,7 +86,7 @@ typedef struct {
     vk_frame frames[FRAMES_IN_FLIGHT];
     uint32_t frame;                     /* index into frames */
     bool recording;
-    uint32_t view_stride, view_count, dynamic_vertices, dynamic_indices, dynamic_count;
+    uint32_t view_stride, view_count, dynamic_vertices, dynamic_indices, dynamic_count, handle_count;
     vk_dynamic_mesh dynamic[MAX_DYNAMIC_MESHES];
 } vk_state;
 

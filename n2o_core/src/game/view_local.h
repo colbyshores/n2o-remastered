@@ -5,18 +5,24 @@
 #include "n2o/game/events.h"
 #include "n2o/game/path.h"
 #include "n2o/game/view.h"
+#include "n2o/look.h"
 
 /* ---------------------------------------------------------------- art: view_art.c */
 
 #define ART_MODELS 147
 #define ART_IMAGES 320
 #define ART_TEXTURES 512
-#define ART_GROUPS 24                       /* parts of a model that move by themselves, view_anim.c */
+#define ART_GROUPS N2O_MAX_HANDLES          /* parts of a model that move by themselves, view_anim.c */
+#define ART_OWN_IMAGE 0xFFFEu               /* of a range of hd/NNN: the insect's own picture, `images` entry number hdtex/NNN */
 
 typedef struct art_line { n2o_vec3 a, b; uint32_t ca, cb; uint8_t group_a, group_b, blend; bool fades; } art_line;
 
+typedef struct art_lod { n2o_mesh mesh; uint32_t index_count; uint16_t range_count; const n2o_model_range *ranges; } art_lod;
+typedef struct art_hd { art_lod lod[N2O_MAX_LODS]; int lods; int own_image; } art_hd;      /* own_image -1: none */
+
 typedef struct art_model {
-    n2o_mesh mesh;
+    n2o_mesh mesh;                          /* made by rd_mesh_create_moving if group is there: handle = group - 1 */
+    art_hd *hd;                             /* detailed versions (view_lod.c); NULL: none, or not wanted */
     uint16_t vertex_count, range_count;
     uint32_t index_count;
     const n2o_model_range *ranges;          /* in the pack */
@@ -27,6 +33,7 @@ typedef struct art_model {
     struct art_line *lines;                 /* its one-pixel lines, which the mesh holds as ribbons too thin to be seen far away */
     int line_count;
     const uint8_t *group;                   /* per vertex: 0 = fixed, else 1 + number of the moving part; NULL: none move */
+    uint8_t groups;                         /* how many parts */
 } art_model;
 
 struct n2o_art {
@@ -35,26 +42,42 @@ struct n2o_art {
     const n2o_image_ref *image;
     int image_count;
     n2o_texture texture[ART_TEXTURES];
-    bool wall_texture[ART_TEXTURES];        /* belongs to the level, freed with it */
+    uint8_t texture_use[ART_TEXTURES];      /* ART_FOR_*: who it is loaded for; freed with the last of them */
+    n2o_look look;                          /* what is loaded */
+    uint8_t missing;                        /* N2O_LOOK_NO_* */
     const n2o_image_ref *wall;              /* of the level, [256] */
     n2o_tube tube;
     uint8_t moving[N2O_SEGMENTS_MAX];       /* 1: this segment's panels are made anew each frame (walls.c) */
     bool level_ready;
 };
 extern n2o_art n2o_the_art;
+enum { ART_FOR_IMAGES = 1, ART_FOR_LEVEL = 2, ART_FOR_MODELS = 4 };
 
 /* 0: by the size of the screen. 1, 2 or 4: how finely walls are cut (SPEC.md 5.6). For app.c and tests. */
 extern int n2o_wall_detail;
 
 /* ---------------------------------------------------------------- moving parts of models: view_anim.c */
 
-typedef struct { float x, y, z; } anim_move;        /* model axes, y up */
+typedef n2o_vec3 anim_move;                         /* model axes, y up */
 /* Which vertex belongs to which part; called once per model after loading. `out` has vertex_count bytes. False: nothing
  * of this model moves. */
 bool n2o_anim_groups(int model, const n2o_vertex *vertices, uint32_t count, uint8_t *out);
 /* Where the parts are now. `clock`: steps of the game, `timer`: the object's own. Returns how much the body bobs (units
  * down), and false in *moves when the model stands as it was made. */
 float n2o_anim_pose(int model, float clock, float timer, anim_move out[ART_GROUPS], bool *moves);
+
+/* ---------------------------------------------------------------- near, middle, far: view_lod.c */
+
+enum { LOD_NEAR, LOD_MIDDLE, LOD_FAR, LOD_NEAR_KEPT };
+#define LOD_CODE(boss, level) ((uint8_t)(1 + (level) + ((boss) ? 3 : 0)))       /* 0: not decided */
+typedef struct { uint8_t slot, serial; bool boss; float pixels; } lod_wish;
+/* Once for each view: what the objects are drawn with, given from the nearest to the farthest. */
+void n2o_lod_choose(int view, const lod_wish *wanted, int count, uint8_t *code);
+uint8_t n2o_lod_alone(bool boss, float pixels);                                 /* for things that are no objects: no memory, no limit */
+const art_lod *n2o_lod_mesh(const art_model *m, uint8_t code);                  /* NULL: the original mesh */
+const n2o_lods *n2o_lod_now(void);
+void n2o_lod_start(bool small_screen);                                          /* the target's own, unless n2o_lod_set came first */
+void n2o_lod_forget(void);                                                      /* a new level */
 
 /* ---------------------------------------------------------------- one view being built: view.c */
 
@@ -130,14 +153,17 @@ void n2o_shapes_begin(const view_ctx *c);
 void n2o_shapes_walls(void);                /* from here on the part of the budget kept for the walls may be used */
 void n2o_shapes_clear(void);                /* a new frame */
 void n2o_shapes_end(view_ctx *c);           /* hands them over and adds their draws */
+float n2o_model_pixels(const view_ctx *c, n2o_vec3 at, float radius);           /* how large on the screen */
+n2o_texture n2o_model_texture(const art_hd *hd, int image);                     /* of a range; hd NULL: of the original */
 uint32_t n2o_shapes_sent(void);             /* vertices given to the renderer since n2o_scene_clear */
 
 /* ---- models */
 typedef struct {
     float scale[3];                         /* x, y (up), z of the model; 0: 1 */
     const float *color;                     /* NULL: unchanged */
-    const anim_move *move;                  /* parts that moved; needs dynamic vertices */
+    const anim_move *move;                  /* parts that moved, `groups` of the model */
     uint8_t part;                           /* MODEL_* */
+    uint8_t lod;                            /* LOD_CODE; 0: by its own size */
 } model_look;
 enum { MODEL_ALL, MODEL_SOLID, MODEL_BLENDED };
 void n2o_draw_model(view_ctx *c, int model, const n2o_frame *f, const model_look *look);

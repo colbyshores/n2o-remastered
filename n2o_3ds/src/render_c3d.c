@@ -23,7 +23,7 @@
 #define DYNAMIC_FLAG 0x8000u
 
 /* Both eyes share this buffer and overflowing it is a silent svcBreak. A draw that changes every
- * piece of state needs under 200 words; draws are dropped and counted once less than
+ * piece of state, handles included, needs under 320 words; draws are dropped and counted once less than
  * COMMAND_RESERVE words are left. */
 #define COMMAND_BYTES (1024u * 1024u)
 #define COMMAND_RESERVE 1024u
@@ -37,7 +37,9 @@
 
 #define TRANSFER_FLAGS (GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8))
 
-typedef struct { n2o_vertex* vertices; uint16_t* indices; uint32_t index_count; } gpu_mesh;
+/* vertices: n2o_vertex, or n2o_hd_vertex when moving, with NO_HANDLE for 255. */
+typedef struct { void* vertices; uint16_t* indices; uint32_t index_count; bool moving; } gpu_mesh;
+#define NO_HANDLE N2O_MAX_HANDLES       /* the shader's entry that is always zero */
 typedef struct { bool flat; n2o_view view; const n2o_draw* draws; uint32_t count; } draw_pass;
 
 static struct {
@@ -45,9 +47,9 @@ static struct {
     DVLB_s* dvlb;
     shaderProgram_s program;
     C3D_RenderTarget* target[2];
-    C3D_AttrInfo attributes;
+    C3D_AttrInfo attributes[2];             /* [1]: moving meshes */
     struct {
-        int mv, proj, origin, tint, light_dir, light_color, ambient, far_color, fade, tube_fade, ring, lit, faded, in_tube;
+        int mv, proj, origin, tint, light_dir, light_color, ambient, far_color, fade, tube_fade, ring, lit, faded, in_tube, handles, moving;
     } u;
     gpu_mesh meshes[MAX_MESHES];            /* [0] unused */
     C3D_Tex textures[MAX_TEXTURES];         /* [0] unused; free when data is NULL */
@@ -65,7 +67,9 @@ static struct {
 static struct {
     const n2o_draw* model_of;               /* draw whose model matrix is loaded */
     const gpu_mesh* mesh;
-    int texture, blend, cull, lit, faded, in_tube;
+    const n2o_vec3* handles;                /* whose movement is loaded */
+    int handle_count, handles_loaded;       /* loaded: entries that may not be zero */
+    int texture, blend, cull, lit, faded, in_tube, moving;
     float tint[4], path;
 } bound;
 
@@ -98,6 +102,7 @@ bool rd_init(void)
         { "lightdir", &rd.u.light_dir }, { "lightcol", &rd.u.light_color }, { "ambient", &rd.u.ambient },
         { "farcol", &rd.u.far_color }, { "fade", &rd.u.fade }, { "lit", &rd.u.lit }, { "faded", &rd.u.faded },
         { "tubefade", &rd.u.tube_fade }, { "ring", &rd.u.ring }, { "intube", &rd.u.in_tube },
+        { "handles", &rd.u.handles }, { "moving", &rd.u.moving },
     };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         *names[i].at = shaderInstanceGetUniformLocation(rd.program.vertexShader, names[i].name);
@@ -106,11 +111,16 @@ bool rd_init(void)
             return false;
         }
     }
-    AttrInfo_Init(&rd.attributes);
-    AttrInfo_AddLoader(&rd.attributes, 0, GPU_FLOAT, 3);
-    AttrInfo_AddLoader(&rd.attributes, 1, GPU_FLOAT, 2);
-    AttrInfo_AddLoader(&rd.attributes, 2, GPU_UNSIGNED_BYTE, 4);
-    AttrInfo_AddLoader(&rd.attributes, 3, GPU_BYTE, 4);
+    for (int moving = 0; moving < 2; moving++) {
+        C3D_AttrInfo* a = &rd.attributes[moving];
+        AttrInfo_Init(a);
+        AttrInfo_AddLoader(a, 0, GPU_FLOAT, 3);
+        AttrInfo_AddLoader(a, 1, GPU_FLOAT, 2);
+        AttrInfo_AddLoader(a, 2, GPU_UNSIGNED_BYTE, 4);
+        AttrInfo_AddLoader(a, 3, GPU_BYTE, 4);
+        if (moving)
+            AttrInfo_AddLoader(a, 4, GPU_UNSIGNED_BYTE, 4);
+    }
 
     rd.dynamic_vertices = linearAlloc(N2O_MAX_DYNAMIC_VERTICES * sizeof *rd.dynamic_vertices);
     rd.dynamic_indices = linearAlloc(N2O_MAX_DYNAMIC_INDICES * sizeof *rd.dynamic_indices);
@@ -157,6 +167,8 @@ void rd_shutdown(void)
 }
 
 static float depth_factor = 1.0f;
+static int forced_stereo = -1;
+void rd_c3d_force_stereo(int on) { forced_stereo = on; }
 void rd_stereo_depth(float factor) { depth_factor = n2o_clamp(factor, 0.0f, 2.0f); }
 
 void rd_size(int* width, int* height)
@@ -176,10 +188,10 @@ static bool linear_room(uint32_t bytes, const char* what)
     return false;
 }
 
-n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
-                        const uint16_t* indices, uint32_t index_count)
+static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, uint32_t vertex_size, bool moving,
+                            const uint16_t* indices, uint32_t index_count)
 {
-    const uint32_t vertex_bytes = vertex_count * sizeof *vertices, index_bytes = index_count * sizeof *indices;
+    const uint32_t vertex_bytes = vertex_count * vertex_size, index_bytes = index_count * sizeof *indices;
     uint32_t slot = 1;
     while (slot < MAX_MESHES && rd.meshes[slot].vertices)
         slot++;
@@ -196,10 +208,28 @@ n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
     }
     memcpy(m->vertices, vertices, vertex_bytes);
     memcpy(m->indices, indices, index_bytes);
+    m->moving = moving;
+    n2o_hd_vertex* v = m->vertices;
+    for (uint32_t i = 0; moving && i < vertex_count; i++)
+        for (int h = 0; h < 2; h++)
+            if (v[i].handle[h] >= NO_HANDLE)
+                v[i].handle[h] = NO_HANDLE;
     GSPGPU_FlushDataCache(m->vertices, vertex_bytes);
     GSPGPU_FlushDataCache(m->indices, index_bytes);
     m->index_count = index_count;
     return (n2o_mesh)slot;
+}
+
+n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
+                        const uint16_t* indices, uint32_t index_count)
+{
+    return create_mesh(vertices, vertex_count, sizeof *vertices, false, indices, index_count);
+}
+
+n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex* vertices, uint32_t vertex_count,
+                               const uint16_t* indices, uint32_t index_count)
+{
+    return create_mesh(vertices, vertex_count, sizeof *vertices, true, indices, index_count);
 }
 
 void rd_mesh_destroy(n2o_mesh mesh)
@@ -225,7 +255,7 @@ static int sampled_mip_limit(const C3D_Tex* t)
     return limit;
 }
 
-n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat)
+static n2o_texture load_texture(const void* blob, uint32_t size, bool repeat, bool plain)
 {
     uint32_t slot = 1;
     while (slot < MAX_TEXTURES && rd.textures[slot].data)
@@ -241,12 +271,16 @@ n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat)
     Tex3DS_TextureFree(info);
     C3D_TexFlush(t);
     const GPU_TEXTURE_WRAP_PARAM wrap = repeat ? GPU_REPEAT : GPU_CLAMP_TO_EDGE;
-    C3D_TexSetFilter(t, GPU_LINEAR, GPU_LINEAR);
-    C3D_TexSetFilterMipmap(t, GPU_LINEAR);
+    const GPU_TEXTURE_FILTER_PARAM filter = plain ? GPU_NEAREST : GPU_LINEAR;
+    C3D_TexSetFilter(t, filter, filter);
+    C3D_TexSetFilterMipmap(t, filter);
     C3D_TexSetWrap(t, wrap, wrap);
-    t->maxLevel = (u8)sampled_mip_limit(t);
+    t->maxLevel = plain ? 0 : (u8)sampled_mip_limit(t);
     return (n2o_texture)slot;
 }
+
+n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat) { return load_texture(blob, size, repeat, false); }
+n2o_texture rd_texture_create_plain(const void* blob, uint32_t size, bool repeat) { return load_texture(blob, size, repeat, true); }
 
 void rd_texture_destroy(n2o_texture texture)
 {
@@ -268,6 +302,7 @@ n2o_mesh rd_mesh_dynamic(const n2o_vertex* vertices, uint32_t vertex_count,
     m->vertices = rd.dynamic_vertices + rd.dynamic_vertex_count;
     m->indices = rd.dynamic_indices + rd.dynamic_index_count;
     m->index_count = index_count;
+    m->moving = false;
     memcpy(m->vertices, vertices, vertex_count * sizeof *vertices);
     memcpy(m->indices, indices, index_count * sizeof *indices);
     rd.dynamic_vertex_count += vertex_count;
@@ -426,6 +461,21 @@ static void set_flag(int at, int* now, bool on)
     }
 }
 
+static void set_handles(const n2o_draw* d)
+{
+    const n2o_vec3* handles = d->handle_count <= N2O_MAX_HANDLES && d->handle_count ? d->handles : NULL;
+    const int count = handles ? d->handle_count : 0;
+    if (handles == bound.handles && count == bound.handle_count)
+        return;                                 /* the next material of the same model */
+    bound.handles = handles;
+    bound.handle_count = count;
+    const int write = count > bound.handles_loaded ? count : bound.handles_loaded;
+    C3D_FVec* to = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, rd.u.handles, write);
+    for (int i = 0; i < write; i++)             /* what the last model used beyond this one's goes back to zero */
+        to[i] = i < count ? FVec4_New(handles[i].x, handles[i].y, handles[i].z, 0.0f) : FVec4_New(0.0f, 0.0f, 0.0f, 0.0f);
+    bound.handles_loaded = count;
+}
+
 static const gpu_mesh* find_mesh(n2o_mesh mesh)
 {
     if (mesh & DYNAMIC_FLAG)
@@ -467,8 +517,17 @@ static void record_draw(const draw_pass* pass, const n2o_draw* d)
         bound.mesh = mesh;
         C3D_BufInfo* buffers = C3D_GetBufInfo();    /* every time: the getter is what marks it dirty */
         BufInfo_Init(buffers);
-        BufInfo_Add(buffers, mesh->vertices, sizeof *mesh->vertices, 4, 0x3210);
+        if (mesh->moving)
+            BufInfo_Add(buffers, mesh->vertices, sizeof(n2o_hd_vertex), 5, 0x43210);
+        else
+            BufInfo_Add(buffers, mesh->vertices, sizeof(n2o_vertex), 4, 0x3210);
     }
+    if (bound.moving != (int)mesh->moving) {
+        set_flag(rd.u.moving, &bound.moving, mesh->moving);
+        C3D_SetAttrInfo(&rd.attributes[mesh->moving]);
+    }
+    if (mesh->moving)
+        set_handles(d);
     C3D_DrawElements(GPU_TRIANGLES, (int)d->index_count, C3D_UNSIGNED_SHORT, mesh->indices + d->first_index);
     rd.totals.draws++;
     rd.totals.vertices += d->index_count;
@@ -510,7 +569,20 @@ static u32 color_byte(float v) { return (u32)(n2o_clamp(v, 0.0f, 1.0f) * 255.0f 
 void rd_frame_begin(const float clear_color[3])
 {
     const u64 before = svcGetSystemTick();
+#ifdef N2O_HW_SECONDS                           /* unattended: say that the GPU is stuck instead of waiting forever */
+    static uint32_t begun;
+    begun++;
+    while (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) {
+        if (svcGetSystemTick() - before > 5ull * SYSCLOCK_ARM11) {
+            plat_log("GPU HUNG: frame %lu never finished: %lu draws, %lu vertices", (unsigned long)begun - 1,
+                     (unsigned long)rd.totals.draws, (unsigned long)rd.totals.vertices);
+            svcBreak(USERBREAK_PANIC);          /* the console's crash handler brings the loader back */
+        }
+        gspWaitForVBlank();
+    }
+#else
     C3D_FrameBegin(0);                          /* waits for the GPU, so the dynamic buffer is ours again */
+#endif
     rd.totals.wait_ticks += svcGetSystemTick() - before;
     rd.totals.gpu_us += (uint32_t)(C3D_GetDrawingTime() * 1000.0f);
     rd.in_frame = true;
@@ -547,6 +619,8 @@ void rd_frame_end(void)
 #else
     float slider = osGet3DSliderState() * depth_factor;
 #endif
+    if (forced_stereo >= 0)
+        slider = (float)forced_stereo;
     if (!(slider > 0.02f))                      /* also catches the emulator's NaN */
         slider = 0.0f;
     else if (slider > 2.0f)                     /* the depth setting may go past the slider's top */
@@ -566,8 +640,10 @@ void rd_frame_end(void)
     memset(&bound, 0xFF, sizeof bound);         /* nothing is known: every field reads as "set it" */
     bound.model_of = NULL;
     bound.mesh = NULL;
+    bound.handles = NULL;                       /* handle_count is -1 */
+    bound.handles_loaded = N2O_MAX_HANDLES;
     C3D_BindProgram(&rd.program);
-    C3D_SetAttrInfo(&rd.attributes);
+    set_uniform(rd.u.handles + (int)NO_HANDLE, 0.0f, 0.0f, 0.0f, 0.0f);
 
     /* Far things go behind the glass: the left eye sees them further left. */
     const float disparity = slider * STEREO_FAR_PIXELS / (float)SCREEN_W;

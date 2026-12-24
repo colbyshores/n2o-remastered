@@ -472,6 +472,17 @@ static float faded_by(const view_ctx *c, float rings)
 
 static void cut_outline(int s, const n2o_outline *o);
 
+/* The original's walls run straight from point to point, and what stands on them must too. */
+static void flatten(n2o_outline *o)
+{
+    for (int i = 0; n2o_the_art.look.walls && i < 16; i++) {
+        n2o_edge *e = &o->edge[i];
+        e->x[1] += e->x[2] + e->x[3];
+        e->y[1] += e->y[2] + e->y[3];
+        e->x[2] = e->x[3] = e->y[2] = e->y[3] = 0.0f;
+    }
+}
+
 /* The outlines of this moment, between the two steps. */
 void n2o_walls_prepare(view_ctx *c)
 {
@@ -486,6 +497,7 @@ void n2o_walls_prepare(view_ctx *c)
         for (int n = 0; n < 2; n++)
             shape[i][n] = n2o_lerp((float)c->before->shape[s][i][n], (float)c->now->shape[s][i][n], c->t);
     n2o_outline_make(&c->moving_outline[s], (const float(*)[2])shape);
+    flatten(&c->moving_outline[s]);
     cut_outline(s, &c->moving_outline[s]);
 }
 
@@ -535,8 +547,10 @@ static void place_row(const n2o_level *l, int k, float half, const n2o_frame *f,
 /* After n2o_tube_build_detail. */
 void n2o_walls_level(void)
 {
-    const n2o_art *a = &n2o_the_art;
+    n2o_art *a = &n2o_the_art;
     const n2o_level *l = a->tube.level;
+    for (int s = 0; s < 16; s++)
+        flatten(&a->tube.outline[s]);
     for (int s = 0; s < 16; s++)
         cut_outline(s, &a->tube.outline[s]);
     all_still = true;

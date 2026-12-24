@@ -36,8 +36,13 @@ ifeq ($(HW),1)
 HW_SECONDS ?= 60
 HW_LEVEL   ?= -1
 HW_STEREO  ?= 0
+# HW_BENCH=1 runs the experiment of n2o/bench.h instead of the game, under four minutes; HW_LOD is a chain of detailed
+# insects as n2o/look.h reads it, for example HW_LOD=600/300/0:48/20x8,1200/600/300.
+HW_BENCH   ?= 0
+HW_LOD     ?=
 HW_BUILD   ?= $(shell date +%Y%m%d-%H%M%S)
-CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) -DN2O_HW_BUILD='"$(HW_BUILD)"'
+CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) \
+          -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_LOD='"$(HW_LOD)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'
 else
 CFLAGS += -DN2O_HW_STEREO=0
 endif

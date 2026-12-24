@@ -36,6 +36,9 @@ typedef struct {
     const char* capture_path;   /* NULL, or where to write the last frame of a max_frames run */
     const char* script_path;    /* NULL, or a scripted input file (tests) */
     float fixed_dt;             /* 0: real clock; else seconds per rendered frame (tests) */
+    const char* lod;            /* NULL: the target's own chain of detailed models; else as n2o_lod_parse (look.h) reads it */
+    const char* look;           /* NULL: what the player chose; else four digits, 0 new and 1 original: textures, models, walls, motion */
+    int bench;                  /* 0, or bench.h instead of the game: 1, or that many pictures of each scene */
 } n2o_config;
 
 bool n2o_app_init(const n2o_config* config);

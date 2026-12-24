@@ -11,18 +11,48 @@
 n2o_art n2o_the_art;
 int n2o_wall_detail;
 
-static n2o_texture load_texture(const n2o_pack *pack, int number, bool repeat)
+/* No wrapping: a tile must not show its other edge at a seam. */
+static n2o_texture load_texture_of(const n2o_pack *pack, const char *set, int number, bool plain)
 {
     char name[24];
-    snprintf(name, sizeof name, "tex/%03d", number);
+    snprintf(name, sizeof name, "%s/%03d", set, number);
     const n2o_pack_entry *e = n2o_pack_entry_of(pack, name);
     void *blob = e ? malloc(e->size) : NULL;
-    const n2o_texture texture = blob && plat_read_range(PACK_FILE, e->offset, blob, e->size)
-                              ? rd_texture_create(blob, e->size, repeat) : 0;
+    n2o_texture texture = 0;
+    if (blob && plat_read_range(PACK_FILE, e->offset, blob, e->size))
+        texture = plain ? rd_texture_create_plain(blob, e->size, false) : rd_texture_create(blob, e->size, false);
     free(blob);
-    if (!texture)
-        plat_log("texture %s missing", name);
     return texture;
+}
+
+/* From the set the player chose, or from the other where it has none: a detailed model's own picture is in no old set. */
+static void want_texture(n2o_art *a, int id, int use)
+{
+    if (id >= ART_TEXTURES)
+        return;
+    if (!a->texture[id]) {
+        const bool old = a->look.textures != 0;
+        a->texture[id] = load_texture_of(a->pack, old ? "old" : "tex", id, old);
+        if (!a->texture[id])
+            a->texture[id] = load_texture_of(a->pack, old ? "tex" : "old", id, !old);
+        if (!a->texture[id])
+            plat_log("texture %03d missing", id);
+    }
+    if (a->texture[id])
+        a->texture_use[id] |= (uint8_t)use;
+}
+
+static void drop_textures(n2o_art *a, int use)
+{
+    for (int i = 0; i < ART_TEXTURES; i++) {
+        if (!(a->texture_use[i] & use))
+            continue;
+        a->texture_use[i] &= (uint8_t)~use;
+        if (!a->texture_use[i]) {
+            rd_texture_destroy(a->texture[i]);
+            a->texture[i] = 0;
+        }
+    }
 }
 
 /* ---------------------------------------------------------------- models */
@@ -106,6 +136,112 @@ static void find_lines(art_model *m)
     }
 }
 
+/* The same mesh with each moving part on a handle. */
+static n2o_mesh make_moving(art_model *m)
+{
+    n2o_hd_vertex *v = malloc(m->vertex_count * sizeof *v);
+    for (uint32_t i = 0; v && i < m->vertex_count; i++) {
+        const uint8_t g = m->group[i];
+        v[i] = (n2o_hd_vertex){ m->vertices[i], { (uint8_t)(g ? g - 1 : 255), 255 }, { g ? 255 : 0, 0 } };
+        m->groups = g > m->groups ? g : m->groups;
+    }
+    const n2o_mesh mesh = v ? rd_mesh_create_moving(v, m->vertex_count, m->indices, m->index_count) : 0;
+    free(v);
+    return mesh;
+}
+
+/* ---------------------------------------------------------------- detailed models */
+
+/* One version of hd/NNN at `data`, `size` bytes to the end of the entry. False: it is damaged. */
+static bool check_lod(const n2o_art *a, const uint8_t *data, uint32_t size, int own_image, int groups)
+{
+    const n2o_model_header *h = (const n2o_model_header *)data;
+    if (size < sizeof *h || !h->vertex_count || h->vertex_count > 65535 || !h->index_count || h->index_count > size / 2 || !h->range_count || h->range_count > 64)
+        return false;
+    if (size - sizeof *h < h->range_count * sizeof(n2o_model_range) + h->vertex_count * sizeof(n2o_hd_vertex) + h->index_count * 2)
+        return false;
+    const n2o_model_range *r = (const n2o_model_range *)(h + 1);
+    const n2o_hd_vertex *v = (const n2o_hd_vertex *)(r + h->range_count);
+    const uint16_t *index = (const uint16_t *)(v + h->vertex_count);
+    for (uint32_t i = 0; i < h->range_count; i++)
+        if (r[i].first_index > h->index_count || r[i].index_count > h->index_count - r[i].first_index || r[i].blend >= N2O_BLEND_COUNT ||
+            (r[i].image == ART_OWN_IMAGE ? own_image < 0 : r[i].image != N2O_NO_TEXTURE && r[i].image >= a->image_count))
+            return false;
+    for (uint32_t i = 0; i < h->index_count; i++)
+        if (index[i] >= h->vertex_count)
+            return false;
+    for (uint32_t i = 0; i < h->vertex_count; i++)                               /* only parts that this model moves */
+        if ((v[i].handle[0] != 255 && v[i].handle[0] >= groups) || (v[i].handle[1] != 255 && v[i].handle[1] >= groups))
+            return false;
+    return true;
+}
+
+/* The number of its own picture, or -1. */
+static int own_image_of(const n2o_art *a, int number)
+{
+    char name[24];
+    uint32_t size;
+    snprintf(name, sizeof name, "hdtex/%03d", number);
+    const uint16_t *image = n2o_pack_find(a->pack, name, &size);
+    return image && size >= sizeof *image && *image < a->image_count ? *image : -1;
+}
+
+static void free_hd(art_model *m)
+{
+    for (int i = 0; m->hd && i < m->hd->lods; i++)
+        if (m->hd->lod[i].mesh)
+            rd_mesh_destroy(m->hd->lod[i].mesh);
+    free(m->hd);
+    m->hd = NULL;
+}
+
+static void load_hd(n2o_art *a, int number)
+{
+    char name[24];
+    uint32_t size;
+    art_model *m = &a->model[number];
+    snprintf(name, sizeof name, "hd/%03d", number);
+    const uint8_t *data = n2o_pack_find(a->pack, name, &size);
+    if (!data || !m->mesh)
+        return;
+    const n2o_hd_header *h = (const n2o_hd_header *)data;
+    const int own = own_image_of(a, number);
+    bool good = size >= sizeof *h && h->lod_count && h->lod_count <= N2O_MAX_LODS && h->handle_count <= N2O_MAX_HANDLES;
+    for (uint32_t i = 0; good && i < h->lod_count; i++)
+        good = h->offset[i] % 4 == 0 && h->offset[i] < size && check_lod(a, data + h->offset[i], size - h->offset[i], own, m->groups);
+    m->hd = good ? calloc(1, sizeof *m->hd) : NULL;
+    if (!m->hd) {
+        plat_log("%s is damaged: the original model is used", name);
+        return;
+    }
+    m->hd->lods = (int)h->lod_count;
+    m->hd->own_image = own;
+    for (int i = 0; i < m->hd->lods; i++) {
+        const n2o_model_header *l = (const n2o_model_header *)(data + h->offset[i]);
+        art_lod *lod = &m->hd->lod[i];
+        lod->ranges = (const n2o_model_range *)(l + 1);
+        lod->range_count = (uint16_t)l->range_count;
+        lod->index_count = l->index_count;
+        const n2o_hd_vertex *v = (const n2o_hd_vertex *)(lod->ranges + l->range_count);
+        lod->mesh = rd_mesh_create_moving(v, l->vertex_count, (const uint16_t *)(v + l->vertex_count), l->index_count);
+    }
+    if (own >= 0)
+        want_texture(a, a->image[own].texture, ART_FOR_MODELS);
+}
+
+static void set_models(n2o_art *a)
+{
+    for (int i = 0; i < ART_MODELS; i++) {
+        free_hd(&a->model[i]);
+        if (!a->look.models)
+            load_hd(a, i);
+    }
+    if (a->look.models)
+        drop_textures(a, ART_FOR_MODELS);
+}
+
+/* ---------------------------------------------------------------- everything */
+
 static void load_model(n2o_art *a, int number)
 {
     char name[24];
@@ -122,7 +258,6 @@ static void load_model(n2o_art *a, int number)
     m->range_count = (uint16_t)h->range_count;
     m->index_count = h->index_count;
     m->radius = h->radius;
-    m->mesh = rd_mesh_create(m->vertices, h->vertex_count, m->indices, h->index_count);
     for (uint32_t r = 0; may_have_sprites(number) && r < h->range_count && r < 32; r++)
         if (is_sprite(m, &m->ranges[r]))
             m->sprites |= 1u << r;
@@ -131,7 +266,57 @@ static void load_model(n2o_art *a, int number)
         m->group = group;
     else
         free(group);
+    m->mesh = m->group ? make_moving(m) : rd_mesh_create(m->vertices, h->vertex_count, m->indices, h->index_count);
     find_lines(m);
+}
+
+/* Those of the pages, the effects and the original models: all but the detailed models' own. */
+static void load_images(n2o_art *a)
+{
+    bool *own = calloc((size_t)a->image_count + 1, sizeof *own);
+    for (int i = 0; own && i < ART_MODELS; i++) {
+        const int image = own_image_of(a, i);
+        if (image >= 0)
+            own[image] = true;
+    }
+    for (int i = 0; i < a->image_count; i++)
+        if (!own || !own[i])
+            want_texture(a, a->image[i].texture, ART_FOR_IMAGES);
+    free(own);
+}
+
+static bool pack_has(const n2o_pack *pack, const char *prefix)
+{
+    for (uint32_t i = 0; i < pack->count; i++)
+        if (!strncmp(pack->entries[i].name, prefix, strlen(prefix)))
+            return true;
+    return false;
+}
+
+unsigned n2o_look_missing(void) { return n2o_the_art.pack ? n2o_the_art.missing : N2O_LOOK_NO_OLD_TEXTURES | N2O_LOOK_NO_DETAILED_MODELS; }
+
+static n2o_look chosen;                     /* also before the art is there, and after */
+
+bool n2o_art_look(const n2o_look *look)
+{
+    n2o_art *a = &n2o_the_art;
+    const n2o_look was = a->look;
+    chosen = *look;
+    if (!a->pack)
+        return false;
+    a->look = *look;
+    const bool textures = look->textures != was.textures && !(a->missing & N2O_LOOK_NO_OLD_TEXTURES), models = look->models != was.models;
+    if (textures) {
+        uint8_t use[ART_TEXTURES];
+        memcpy(use, a->texture_use, sizeof use);
+        drop_textures(a, 255);              /* all first: there is no room for both sets */
+        for (int i = 0; i < ART_TEXTURES; i++)
+            if (use[i] & ~ART_FOR_LEVEL)
+                want_texture(a, i, use[i] & ~ART_FOR_LEVEL);
+    }
+    if (models)
+        set_models(a);
+    return a->level_ready && (textures || look->walls != was.walls);
 }
 
 bool n2o_art_load(const n2o_pack *pack)
@@ -140,17 +325,19 @@ bool n2o_art_load(const n2o_pack *pack)
     uint32_t size;
     memset(a, 0, sizeof *a);
     a->pack = pack;
+    a->look = chosen;
+    a->missing = (uint8_t)((pack_has(pack, "old/") ? 0 : N2O_LOOK_NO_OLD_TEXTURES) | (pack_has(pack, "hd/") ? 0 : N2O_LOOK_NO_DETAILED_MODELS));
     a->image = n2o_pack_find(pack, "images", &size);
     if (!a->image)
         return false;
     a->image_count = (int)(size / sizeof *a->image);
-    for (int i = 0; i < a->image_count; i++) {
-        const int id = a->image[i].texture;
-        if (id < ART_TEXTURES && !a->texture[id])
-            a->texture[id] = load_texture(pack, id, false);
-    }
+    load_images(a);
     for (int i = 0; i < ART_MODELS; i++)
         load_model(a, i);
+    set_models(a);
+    int width, height;
+    rd_size(&width, &height);
+    n2o_lod_start(height <= 240);
     return true;
 }
 
@@ -159,12 +346,7 @@ bool n2o_art_load(const n2o_pack *pack)
 static void free_level(n2o_art *a)
 {
     n2o_tube_free(&a->tube);
-    for (int i = 0; i < ART_TEXTURES; i++)
-        if (a->wall_texture[i]) {
-            rd_texture_destroy(a->texture[i]);
-            a->texture[i] = 0;
-            a->wall_texture[i] = false;
-        }
+    drop_textures(a, ART_FOR_LEVEL);
     a->level_ready = false;
 }
 
@@ -172,10 +354,9 @@ void n2o_art_free(void)
 {
     n2o_art *a = &n2o_the_art;
     free_level(a);
-    for (int i = 0; i < ART_TEXTURES; i++)
-        if (a->texture[i])
-            rd_texture_destroy(a->texture[i]);
+    drop_textures(a, 255);
     for (int i = 0; i < ART_MODELS; i++) {
+        free_hd(&a->model[i]);
         if (a->model[i].mesh)
             rd_mesh_destroy(a->model[i].mesh);
         free((void *)(uintptr_t)a->model[i].group);
@@ -219,24 +400,22 @@ bool n2o_art_level(const n2o_game *g)
         plat_log("%s is not in the pack", name);
         return false;
     }
-    for (int i = 0; i < N2O_TUBE_TILES; i++) {
-        const int id = a->wall[i].texture;
-        if (id < ART_TEXTURES && !a->texture[id]) {
-            a->texture[id] = load_texture(a->pack, id, false);     /* no wrapping: a tile must not show its other edge at a seam */
-            a->wall_texture[id] = a->texture[id] != 0;
-        }
-    }
+    for (int i = 0; i < N2O_TUBE_TILES; i++)
+        want_texture(a, a->wall[i].texture, ART_FOR_LEVEL);
     int detail = n2o_wall_detail, width = 0, height = 0;
     rd_size(&width, &height);
     if (!detail)
         detail = height > 240 ? 4 : 2;
     if (find_moving(g, a->moving) && detail > (g->split ? 1 : 2))
         detail = g->split ? 1 : 2;          /* moving panels are made each frame, and both kinds must meet */
+    if (a->look.walls)
+        detail = 1;
     a->level_ready = n2o_tube_build_detail(&a->tube, l, a->wall, a->texture, detail, a->moving);
+    n2o_lod_forget();
     if (!a->level_ready)
         plat_log("level %d did not build", l->number);
     else
-        n2o_walls_level();
+        n2o_walls_level();                  /* and flattens the outline if the walls are the original's */
     return a->level_ready;
 }
 

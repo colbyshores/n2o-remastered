@@ -16,8 +16,10 @@ WEAK void plat_rumble(int who, int strength) { (void)who; (void)strength; }
 WEAK void rd_shutdown(void) {}
 WEAK void rd_size(int* width, int* height) { *width = 400; *height = 240; }
 WEAK n2o_mesh rd_mesh_create(const n2o_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 1; }
+WEAK n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 1; }
 WEAK void rd_mesh_destroy(n2o_mesh mesh) { (void)mesh; }
 WEAK n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat) { (void)blob; (void)size; (void)repeat; return 1; }
+WEAK n2o_texture rd_texture_create_plain(const void* blob, uint32_t size, bool repeat) { (void)blob; (void)size; (void)repeat; return 1; }
 WEAK void rd_texture_destroy(n2o_texture texture) { (void)texture; }
 WEAK void rd_frame_begin(const float clear_color[3]) { (void)clear_color; }
 WEAK n2o_mesh rd_mesh_dynamic(const n2o_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 1; }

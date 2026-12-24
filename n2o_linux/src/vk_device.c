@@ -195,14 +195,16 @@ bool vk_device_create(void)
         return false;
     vkGetDeviceQueue(vk.device, vk.family, 0, &vk.queue);
 
-    for (int i = 0; i < 2; i++) {
-        const VkSamplerAddressMode address = i ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    for (int i = 0; i < 4; i++) {
+        const bool plain = i >= 2;
+        const VkFilter filter = plain ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        const VkSamplerAddressMode address = i & 1 ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         const float limit = vk.properties.limits.maxSamplerAnisotropy;
         const VkSamplerCreateInfo sampler = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-            .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+            .magFilter = filter, .minFilter = filter, .mipmapMode = plain ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR,
             .addressModeU = address, .addressModeV = address, .addressModeW = address,
-            .anisotropyEnable = have.samplerAnisotropy, .maxAnisotropy = limit < 16.0f ? limit : 16.0f,
-            .maxLod = VK_LOD_CLAMP_NONE };
+            .anisotropyEnable = have.samplerAnisotropy && !plain, .maxAnisotropy = limit < 16.0f ? limit : 16.0f,
+            .maxLod = plain ? 0.0f : VK_LOD_CLAMP_NONE };
         if (!vk_ok(vkCreateSampler(vk.device, &sampler, NULL, &vk.samplers[i]), "vkCreateSampler"))
             return false;
     }
@@ -215,7 +217,7 @@ void vk_device_destroy(void)
 {
     if (vk.device) {
         vk_swapchain_destroy();
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < 4; i++)
             vkDestroySampler(vk.device, vk.samplers[i], NULL);
         vkDestroyDevice(vk.device, NULL);
     }

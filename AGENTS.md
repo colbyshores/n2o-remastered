@@ -391,6 +391,12 @@ such as hit windows, thresholds and timing, may stay fixed point or integer when
 that is no slower. Convert at one boundary per object per step; never bounce a
 value between formats. Full table: `SPEC.md` §4.1.
 
+### G1 — Vertex shader outputs are written whole, exactly once
+
+Every lane of every declared output, used or not, on every path. Otherwise a real
+3DS hangs on the first draw while the emulator shows a perfect picture. Compute
+in a temporary register and end with one `mov`. This cost our first hardware run.
+
 ### 11.1 Facts to know before starting
 
 - **The disc is `disc/n2o.cue`**, the USA release (SLUS-00637), made by
@@ -460,6 +466,12 @@ against emulator is the closest we get (`SPEC.md` §8.4).
 - Build for it with `tools/build_port.sh hw`. It cannot receive a settings file,
   so settings are baked in. It returns only `.log` and `.txt` files from under
   `/3ds/`, never images. It cannot move the 3D slider: use `HW_STEREO=1`.
+- `n2o_3ds/tools/hwrun.sh FILE.3dsx --id BUILD` pushes a build, waits, and fetches
+  the result. It refuses builds that cannot end by themselves, and any console
+  but the appliance.
+- If a run gives no result, look before you reboot: the console's debugger
+  (ports 4000 to 4002, `gdb-multiarch`, attach to `3dsx_app`, then detach) shows
+  where every thread waits. Never read GPU registers while the GPU hangs.
 - A result counts only if its last line is `RESULT COMPLETE` with the build id you
   pushed. The program ends by returning from `main` after
   `n2o_hw_return_to_stub()`; an application jump hangs the console.

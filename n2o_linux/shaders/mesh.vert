@@ -1,5 +1,6 @@
 #version 460
-/* The shading documented in n2o/render.h, for both the 3D and the 2D path. */
+/* The shading documented in n2o/render.h, for both the 3D and the 2D path. Built twice: with MOVING for the meshes whose
+ * parts follow handles. */
 layout(set = 0, binding = 0, std140) uniform View {
     vec4 view[3];           /* rows: world -> eye */
     vec4 proj;              /* 3D: x scale, y scale, z scale, z offset. 2D: x, y scale, x, y offset */
@@ -15,7 +16,17 @@ layout(push_constant) uniform Draw {
     vec4 color;
     uint flags;
     float path;
+#ifdef MOVING
+    uint first_handle, handle_count;
+#endif
 } d;
+#ifdef MOVING
+layout(set = 2, binding = 0, std430) readonly buffer Handles { vec4 handles[]; };
+layout(location = 4) in uvec2 in_handle;
+layout(location = 5) in vec2 in_weight;
+
+vec3 moved(uint i) { return in_handle[i] < d.handle_count ? in_weight[i] * handles[d.first_handle + in_handle[i]].xyz : vec3(0.0); }
+#endif
 
 const uint LIT = 1, FADE = 2, FADE_TUBE = 8, FLAT_2D = 256;
 
@@ -32,7 +43,11 @@ vec3 affine(vec4 rows[3], vec4 v) { return vec3(dot(rows[0], v), dot(rows[1], v)
 void main()
 {
     vec4 color = in_color * d.color;
+#ifdef MOVING
+    const vec3 world = affine(d.model, vec4(in_pos + (moved(0) + moved(1)), 1.0));
+#else
     const vec3 world = affine(d.model, vec4(in_pos, 1.0));
+#endif
     out_uv = in_uv;
     if ((d.flags & FLAT_2D) != 0) {
         gl_Position = vec4(world.xy * u.proj.xy + u.proj.zw, 0.0, 1.0);

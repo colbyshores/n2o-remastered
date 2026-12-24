@@ -74,7 +74,9 @@
 		mul r2.xyz, r7.xxx, r2.xyz
 	.end
 	mov outclr, r2
-	mov outuv.x, inuv.x
-	add outuv.y, one, -inuv.y
+	mov r9, one
+	mov r9.x, inuv.x
+	add r9.y, one, -inuv.y
+	mov outuv, r9                    ; every lane in one write: a console may hang otherwise
 	end
 .end

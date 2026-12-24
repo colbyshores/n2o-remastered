@@ -210,7 +210,7 @@ static uint32_t tint_of(int page)
     case N2O_PAGE_ONE_PLAYER: case N2O_PAGE_SHIP: case N2O_PAGE_CONTROLS: return 0xB08050;
     case N2O_PAGE_START_LEVEL: case N2O_PAGE_START_LEVEL_2: case N2O_PAGE_NEXT_LEVEL: return 0x204090;
     case N2O_PAGE_CODES: return 0x30A070;
-    case N2O_PAGE_SOUND: case N2O_PAGE_PORT: return 0x907030;
+    case N2O_PAGE_SOUND: case N2O_PAGE_PORT: case N2O_PAGE_LOOK: return 0x907030;
     case N2O_PAGE_FEATURES: return 0x804060;
     case N2O_PAGE_KILL_BONUS: return 0x60FF40;
     case N2O_PAGE_NAME: return 0xB07090;

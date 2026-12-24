@@ -14,6 +14,8 @@
 .fvec fade           ; a, b, nearest eye z the fade may see
 .fvec tubefade       ; render.h's tube_fade
 .fvec ring           ; (1, 128, 1/127, draw.path): ring number from a raw s8 "normal"
+.fvec handles[21]    ; how far each handle has moved, in model space; [20] stays zero, for vertices without one
+.bool moving
 .bool lit
 .bool faded
 .bool intube
@@ -27,6 +29,7 @@
 .in inuv  v1
 .in incol v2         ; 0..255: PICA does not normalise integers
 .in innrm v3
+.in inhand v4        ; handles 0..20 in xy, weights 0..255 in zw; only fed and read when `moving`
 .out outpos position
 .out outclr color
 .out outuv  texcoord0
@@ -34,6 +37,12 @@
 .proc main
 	add r0.xyz, -origin, inpos
 	mov r0.w, one
+	ifu moving
+		mova a0.xy, inhand.xy
+		mul r9.xy, inv255, inhand.zw
+		mad r0.xyz, r9.xxx, handles[a0.x].xyz, r0.xyz
+		mad r0.xyz, r9.yyy, handles[a0.y].xyz, r0.xyz
+	.end
 	dp4 r1.x, mv[0], r0
 	dp4 r1.y, mv[1], r0
 	dp4 r1.z, mv[2], r0
@@ -86,7 +95,9 @@
 	mad r2.xyz, r7.xxx, r8.xyz, r2.xyz
 	max r2, zero, r2
 	min outclr, one, r2
-	mov outuv.x, inuv.x
-	add outuv.y, k.y, -inuv.y        ; .t3x images are stored bottom row first
+	mov r9, zero                     ; every lane of an output, in one write: a console may hang otherwise
+	mov r9.x, inuv.x
+	add r9.y, k.y, -inuv.y           ; .t3x images are stored bottom row first
+	mov outuv, r9
 	end
 .end

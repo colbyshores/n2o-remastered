@@ -93,13 +93,18 @@ static n2o_view plain_view(void)
     return (n2o_view){ .view = n2o_mat_identity(), .tan_half_fov_y = 0.75f, .z_near = 1.0f, .z_far = 1000.0f };
 }
 
-static n2o_texture make_texture(uint16_t w, uint16_t h, uint16_t mips, const rgba* texels, uint32_t count, bool repeat)
+static n2o_texture make_texture_of(uint16_t w, uint16_t h, uint16_t mips, const rgba* texels, uint32_t count, bool repeat, bool plain)
 {
     uint8_t blob[4096];
     const n2o_image image = { w, h, mips, 1 };
     memcpy(blob, &image, sizeof image);
     memcpy(blob + sizeof image, texels, count * sizeof *texels);
-    return rd_texture_create(blob, (uint32_t)(sizeof image + count * sizeof *texels), repeat);
+    return (plain ? rd_texture_create_plain : rd_texture_create)(blob, (uint32_t)(sizeof image + count * sizeof *texels), repeat);
+}
+
+static n2o_texture make_texture(uint16_t w, uint16_t h, uint16_t mips, const rgba* texels, uint32_t count, bool repeat)
+{
+    return make_texture_of(w, h, mips, texels, count, repeat, false);
 }
 
 static void frame_3d(rgb clear, const n2o_view* view, const n2o_draw* draws, uint32_t count)
@@ -453,6 +458,97 @@ static void test_sampling(void)
     rd_texture_destroy(clamped);
 }
 
+static void test_moving(void)
+{
+    test_name = "moving parts";
+    const rgb none = { 0.0f, 0.0f, 0.0f }, white = { 1.0f, 1.0f, 1.0f };
+    const n2o_view view = plain_view();
+    n2o_vertex v[4];
+    n2o_hd_vertex m[4];
+    quad(v, -10.0f, 10.0f, 10.0f, -10.0f, 100.0f, k_white);
+    for (int i = 0; i < 4; i++)             /* left side: handle 0, right side: half of 0 and all of 19 */
+        m[i] = (n2o_hd_vertex){ v[i], { 0, i == 1 || i == 2 ? 19 : 255 }, { i == 1 || i == 2 ? 128 : 255, 255 } };
+    const n2o_mesh mesh = rd_mesh_create_moving(m, 4, k_quad, 6);
+    n2o_draw draws[3] = { draw_of(mesh, 0, N2O_BLEND_OPAQUE, 0) };
+    frame_3d(none, &view, draws, 1);        /* without handles it stands as it was made */
+    expect(160, 120, white, "at rest");
+    expect(160 + 20, 120, none, "beside it");
+
+    n2o_vec3 by[N2O_MAX_HANDLES] = { { 40.0f, 0.0f, 0.0f } }, other[N2O_MAX_HANDLES] = { { 0.0f, 0.0f, 0.0f } };
+    by[19] = n2o_v3(20.0f, 30.0f, 0.0f);
+    draws[0].handles = by;
+    draws[0].handle_count = N2O_MAX_HANDLES;
+    frame_3d(none, &view, draws, 1);        /* left edge at 30, right edge at 10 + 20 + 20 = 50, 30 higher */
+    expect(160 + 35 * 8 / 5, 120 - 7 * 8 / 5, white, "the left edge follows its handle");
+    expect(160 + 48 * 8 / 5, 120 - 30 * 8 / 5, white, "the right edge follows two, by weight");
+    expect(160, 120, none, "nothing is left behind");
+    expect(160 + 48 * 8 / 5, 120, none, "the right edge is higher");
+
+    /* Two draws of one mesh with handles of their own, an ordinary one between, and the matrix after the handles. */
+    const n2o_mesh still = quad_mesh(-10.0f, -40.0f, 10.0f, -60.0f, 100.0f, k_white);
+    by[0] = n2o_v3(0.0f, 10.0f, 0.0f);
+    by[19] = n2o_v3(0.0f, 5.0f, 0.0f);
+    draws[0].model.m[0][0] = draws[0].model.m[1][1] = 2.0f;
+    draws[1] = draw_of(still, 0, N2O_BLEND_OPAQUE, 0);
+    draws[2] = draw_of(mesh, 0, N2O_BLEND_OPAQUE, 0);
+    draws[2].handles = other;
+    draws[2].handle_count = N2O_MAX_HANDLES;
+    draws[2].model.m[0][3] = -60.0f;
+    frame_3d(none, &view, draws, 3);
+    expect(160, 120 - 35 * 8 / 5, white, "scaled after it was moved");
+    expect(160, 120 + 4, none, "all of it was moved");
+    expect(160, 120 + 50 * 8 / 5, white, "the ordinary mesh between them");
+    expect(160 - 60 * 8 / 5, 120, white, "the second draw has its own handles");
+
+    /* More handles than a frame has room for: those models stand still, nothing else is lost. */
+    enum { MANY = 1000 };
+    static n2o_draw crowd[MANY];
+    static n2o_vec3 far_away[MANY][N2O_MAX_HANDLES];
+    for (int i = 0; i < MANY; i++) {
+        crowd[i] = draw_of(mesh, 0, N2O_BLEND_OPAQUE, 0);
+        for (int h = 0; h < (int)N2O_MAX_HANDLES; h++)
+            far_away[i][h] = n2o_v3(0.0f, 500.0f, 0.0f);
+        crowd[i].handles = far_away[i];
+        crowd[i].handle_count = N2O_MAX_HANDLES;
+    }
+    frame_3d(none, &view, crowd, MANY);
+    expect(160, 120, white, "past the budget: at rest");
+    draws[0] = draw_of(mesh, 0, N2O_BLEND_OPAQUE, 0);
+    draws[0].handles = far_away[0];
+    draws[0].handle_count = N2O_MAX_HANDLES + 1;
+    frame_3d(none, &view, draws, 1);
+    expect(160, 120, white, "too many handles: at rest");
+    rd_mesh_destroy(mesh);
+    rd_mesh_destroy(still);
+}
+
+static void test_plain_texture(void)
+{
+    test_name = "plain texture";
+    const rgb red = { 1.0f, 0.0f, 0.0f }, green = { 0.0f, 1.0f, 0.0f }, none = { 0.0f, 0.0f, 0.0f };
+    const rgba texels[5] = { { 255, 0, 0, 255 }, { 0, 255, 0, 255 }, { 0, 255, 0, 255 }, { 255, 0, 0, 255 }, { 0, 0, 255, 255 } };
+    const n2o_texture plain = make_texture_of(2, 2, 2, texels, 5, false, true), smooth = make_texture_of(2, 2, 2, texels, 5, false, false);
+    const n2o_mesh large = quad_mesh(-50.0f, 50.0f, 50.0f, -50.0f, 100.0f, k_plain), tiny = quad_mesh(-0.5f, 0.5f, 0.5f, -0.5f, 100.0f, k_plain);
+    const n2o_view view = plain_view();
+    n2o_draw draw = draw_of(large, plain, N2O_BLEND_OPAQUE, 0);
+    frame_3d(none, &view, &draw, 1);
+    expect(156, 60, red, "hard edge, left of it");
+    expect(164, 60, green, "hard edge, right of it");
+    expect(100, 124, green, "hard edge below");
+    draw.texture = smooth;
+    frame_3d(none, &view, &draw, 1);
+    expect(160, 60, (rgb){ 0.5f, 0.5f, 0.0f }, "the other is smooth there");
+    draw.mesh = tiny;
+    draw.texture = plain;
+    frame_3d(none, &view, &draw, 1);
+    const uint8_t* p = picture + 3 * (120 * picture_w + 160);
+    expect_true(p[2] < 8, "the small level is never used");
+    rd_mesh_destroy(large);
+    rd_mesh_destroy(tiny);
+    rd_texture_destroy(plain);
+    rd_texture_destroy(smooth);
+}
+
 static void test_bad_draws(void)
 {
     test_name = "bad draws";
@@ -489,6 +585,8 @@ int main(int argc, char** argv)
     test_viewports();
     test_dynamic();
     test_sampling();
+    test_moving();
+    test_plain_texture();
     test_bad_draws();
     free(picture);
     const bool lost = rdvk_failed();

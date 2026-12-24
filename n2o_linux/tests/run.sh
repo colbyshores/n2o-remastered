@@ -24,4 +24,22 @@ game --level 0 --size 640x480 --frames 90 --capture "$scratch/0.ppm" || fail "se
 cmp -s "$scratch/0.ppm" "$scratch/first.ppm" || fail "the same run gave another picture"
 refused --level 7 --frames 1 || fail "a missing level"
 refused --data "$scratch/none" --frames 1 || fail "a missing pack"
+# With the disc converted: moving parts against the CPU's, also of made-up detailed models (kept for test_view.c).
+pack=$build/../build-assets/linux/n2o.pak look=$build/../build-test/look
+if [ -f "$pack" ]; then
+    export TMPDIR="$scratch"
+    "$build/shoot_models$suffix" "${pack%/*}" check || fail "moving models"
+    if [ ! "$look/linux/n2o.pak" -nt "$pack" ] || [ ! "$look/linux/n2o.pak" -nt "$build/make_look$suffix" ]; then
+        mkdir -p "$look/linux"
+        "$build/make_look$suffix" "$pack" "$look/linux/n2o.pak" "$pack" || fail "made-up detailed models"
+    fi
+    "$build/shoot_models$suffix" "$look/linux" check 0000 600,600 || fail "detailed moving models"
+    for mix in 0000 1000 0100 0010 0001 1111; do
+        "$build/n2o$suffix" --headless --data "$look/linux" --level 11 --size 400x240 --frames 200 --dt 0.0166667 --look $mix \
+            --capture "$scratch/$mix.ppm" > "$scratch/log" 2>&1 || fail "look $mix"
+    done
+    for mix in 1000 0010 1111; do cmp -s "$scratch/0000.ppm" "$scratch/$mix.ppm" && fail "look $mix changed nothing"; done
+else
+    echo "run.sh: no $pack: detailed models and looks were not drawn"
+fi
 echo "run.sh: passed$suffix"

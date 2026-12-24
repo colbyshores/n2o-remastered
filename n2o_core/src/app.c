@@ -2,6 +2,7 @@
  * doubled one, then draws the moment between the last two (SPEC.md 4.2). */
 #include "game/view_local.h"
 #include "n2o/audio.h"
+#include "n2o/bench.h"
 #include "n2o/game/menu.h"
 #include "n2o/game/rules.h"
 #include "n2o/game/sound.h"
@@ -16,6 +17,7 @@
 #define MAX_CATCH_UP 5
 #define PACK "n2o.pak"
 #define SCRIPT_LINES 256
+#define LOOK_WAIT 20                        /* steps without a change on the page of looks before the new one is loaded */
 #define FLY_SPEED 92                        /* units per step of the fly-through */
 
 /* What a frame number of a script holds down until the next line. */
@@ -41,6 +43,8 @@ static struct {
     int frames, steps;
     uint32_t held;
     n2o_players players;
+    n2o_look look, look_asked;              /* shown; chosen, since step look_since */
+    int look_since;
     int stereo_depth;                       /* the menu's setting, as last given to the renderer */
     int bonus;                              /* a script starts in the bonus version of its level, flown by player 1 or 2 */
     script_line script[SCRIPT_LINES];
@@ -253,9 +257,41 @@ static bool play_step(const n2o_pad pads[2])
     return follow_level();
 }
 
+/* ---- the look the player chose */
+
+static n2o_look chosen_look(void)
+{
+    const char *set = app.config.look;
+    if (set && strlen(set) == 4)
+        return (n2o_look){ set[0] == '1', set[1] == '1', set[2] == '1', set[3] == '1' };
+    return app.has_menu ? (n2o_look){ app.menu.old_textures, app.menu.old_models, app.menu.old_walls, app.menu.old_motion } : (n2o_look){ 0 };
+}
+
+/* Between two frames. On its page the player may still be on the way to the choice he wants, and loading takes a moment. */
+static void follow_look(void)
+{
+    const n2o_look now = chosen_look();
+    if (memcmp(&now, &app.look_asked, sizeof now)) {
+        app.look_asked = now;
+        app.look_since = app.steps;
+    }
+    if (!memcmp(&now, &app.look, sizeof now) ||
+        (app.has_menu && app.menu.page == N2O_PAGE_LOOK && app.steps - app.look_since < LOOK_WAIT))
+        return;
+    const uint64_t begin = plat_time_ns();
+    app.look = now;
+    if (n2o_art_look(&now) && app.level_key >= 0)
+        n2o_art_level(&app.now);
+    plat_log("look: textures %d, models %d, walls %d, motion %d (1: the original's), %ld ms", now.textures, now.models, now.walls, now.motion,
+             (long)((plat_time_ns() - begin) / 1000000u));
+    app.last_step = plat_time_ns();             /* the game waited meanwhile */
+}
+
 static void play_draw(float t)
 {
     n2o_scene *s = &app.scene;
+    follow_look();
+    t = app.look_asked.motion ? 1.0f : t;       /* one picture for each step: the original's motion */
     if (app.has_menu && app.menu.depth != app.stereo_depth) {
         app.stereo_depth = app.menu.depth;
         rd_stereo_depth((float)app.stereo_depth / 5.0f);
@@ -274,14 +310,28 @@ static void play_draw(float t)
     rd_frame_end();
 }
 
+static void set_lods(void)
+{
+    int width, height;
+    rd_size(&width, &height);
+    n2o_lods lods = n2o_lod_default(height <= 240);
+    if (app.config.lod && !n2o_lod_parse(app.config.lod, &lods))
+        plat_log("lod: \"%s\" is not understood", app.config.lod);
+    n2o_lod_set(&lods);
+}
+
 static bool start_play(int stage)
 {
-    app.has_menu = false;
+    n2o_game_init(&app.now, &app.data, 0x3D1);
+    n2o_menu_init(&app.menu, &app.pack);        /* before the art: the save knows the look */
+    app.has_menu = app.menu.buttons[0][0] != 0;
+    app.look = app.look_asked = chosen_look();
+    set_lods();
+    n2o_art_look(&app.look);
     if (!n2o_art_load(&app.pack))
         return false;
-    n2o_game_init(&app.now, &app.data, 0x3D1);
-    n2o_menu_init(&app.menu, &app.pack);
-    app.has_menu = app.menu.buttons[0][0] != 0;
+    if (app.config.bench)
+        return n2o_bench_start(&app.now, app.config.bench > 1 ? app.config.bench : 0);
     n2o_sound_options(&app.menu);
     if (app.has_menu && stage < 0) {
         n2o_menu_open(&app.menu, N2O_PAGE_TITLE);
@@ -319,7 +369,7 @@ bool n2o_app_init(const n2o_config *config)
     const int stage = config->start_level < 30 ? config->start_level : 0;
     if (!(app.fly ? fly_level(stage < 0 ? 0 : stage) : start_play(stage)))
         return false;
-    if (!app.has_menu)
+    if (!app.has_menu || app.config.bench)
         au_music_play(0, true);
     app.last_step = plat_time_ns();
     return true;
@@ -355,6 +405,13 @@ static void report(void)
 
 bool n2o_app_frame(const n2o_pad pads[2])
 {
+    if (app.config.bench) {
+        const bool more = n2o_bench_frame();
+        const bool last = app.config.max_frames && ++app.frames >= app.config.max_frames;
+        if (last && app.config.capture_path && !rd_capture(app.config.capture_path))
+            plat_log("capture to %s failed", app.config.capture_path);
+        return more && !last;
+    }
     for (int steps = run_steps(); steps > 0; steps--, app.steps++) {
         n2o_pad pad[2] = { pads[0], pads[1] };
         if (app.script_count)

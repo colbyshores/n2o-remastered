@@ -2,6 +2,7 @@
  * what the fly-through does not: texture orientation, winding, every blend mode, the 2D path, a
  * sub-rectangle viewport, the dynamic buffer, near-plane straddling and stereo parallax.
  * What each part must look like is said beside it. */
+#include "n2o/bench.h"
 #include "n2o/platform.h"
 #include "n2o/render.h"
 
@@ -32,6 +33,11 @@ static n2o_mesh make_quad(bool reversed, uint8_t shade)
     }
     return rd_mesh_create(v, 4, reversed ? ccw : cw, 6);
 }
+
+/* main_3ds.c asks for the experiment with detailed insects; there is none here. */
+bool n2o_bench_stereo(void) { return false; }
+void n2o_bench_add(const n2o_bench_sample* sample) { (void)sample; }
+bool n2o_bench_report(void (*line)(const char* text)) { (void)line; return false; }
 
 bool n2o_app_init(const n2o_config* config)
 {

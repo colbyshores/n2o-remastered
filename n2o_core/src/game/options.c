@@ -57,7 +57,7 @@ static bool leave(n2o_menu *m, uint16_t pressed)
     if (!(pressed & KEY_BACK))
         return false;
     n2o_save_write(m, NULL);
-    n2o_menu_go(m, N2O_PAGE_OPTIONS, SOUND_BACK);
+    n2o_menu_go(m, m->page == N2O_PAGE_LOOK ? N2O_PAGE_PORT : N2O_PAGE_OPTIONS, SOUND_BACK);
     return true;
 }
 
@@ -162,7 +162,7 @@ static void features_build(const n2o_menu *m, const menu_ink *ink)
 
 /* ---------------------------------------------------------------- the port's own page: words made for it */
 
-typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_DEPTH, PORT_RUMBLE, PORT_QUIT, PORT_ROWS } port_row;     /* room for a network page */
+typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_DEPTH, PORT_RUMBLE, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;     /* room for a network page */
 
 static void port_step(n2o_menu *m, const menu_keys *k)
 {
@@ -175,7 +175,9 @@ static void port_step(n2o_menu *m, const menu_keys *k)
     else if (m->row == PORT_RUMBLE && by) {
         m->rumble ^= 1;
         heard(m, SOUND_CHANGE);
-    } else if (m->row == PORT_QUIT && (keys_any(k) & KEY_YES)) {
+    } else if (m->row == PORT_LOOK && (keys_any(k) & KEY_YES))
+        n2o_menu_go(m, N2O_PAGE_LOOK, SOUND_YES);
+    else if (m->row == PORT_QUIT && (keys_any(k) & KEY_YES)) {
         n2o_save_write(m, NULL);
         m->ended = 1;
     }
@@ -183,10 +185,10 @@ static void port_step(n2o_menu *m, const menu_keys *k)
 
 static void port_build(const n2o_menu *m, const menu_ink *ink)
 {
-    static const char *const k_name[PORT_ROWS] = { "Music", "Effects", "3D depth", "Rumble", "Close N2O" };
+    static const char *const k_name[PORT_ROWS] = { "Music", "Effects", "3D depth", "Rumble", "Look", "Close N2O" };
     n2o_ink_heading(ink, "Port options");
     for (int row = 0; row < PORT_ROWS; row++) {
-        const float y = 70.0f + 22.0f * (float)row;
+        const float y = 66.0f + 20.0f * (float)row;
         const bool chosen = row == m->row;
         n2o_ink_right(ink, k_name[row], -36.0f, y, name_color(chosen));
         if (row == PORT_MUSIC || row == PORT_EFFECTS)
@@ -196,7 +198,66 @@ static void port_build(const n2o_menu *m, const menu_ink *ink)
         else
             n2o_ink_left(ink, row == PORT_RUMBLE ? (m->rumble ? "on" : "off") : "press %", -24.0f, y, 0x4040C0);
     }
-    n2o_ink_footer(ink, n2o_text(900), m->row == PORT_QUIT ? n2o_text(902) : NULL);
+    n2o_ink_footer(ink, n2o_text(900), m->row >= PORT_LOOK ? n2o_text(902) : NULL);
+}
+
+/* ---------------------------------------------------------------- the look: new, or as the original (SPEC.md 5.8) */
+
+typedef enum { LOOK_ALL, LOOK_TEXTURES, LOOK_MODELS, LOOK_WALLS, LOOK_MOTION, LOOK_ROWS } look_row;
+
+static uint8_t *look_of(n2o_menu *m, int row)
+{
+    return row == LOOK_TEXTURES ? &m->old_textures : row == LOOK_MODELS ? &m->old_models : row == LOOK_WALLS ? &m->old_walls : &m->old_motion;
+}
+
+/* 0: all four are new, 1: all are the original's, 2: some of each. */
+static int whole_look(const n2o_menu *m)
+{
+    const int old = m->old_textures + m->old_models + m->old_walls + m->old_motion;
+    return old == 0 ? 0 : old == LOOK_ROWS - 1 ? 1 : 2;
+}
+
+static void look_step(n2o_menu *m, const menu_keys *k)
+{
+    row_step(m, keys_any(k), LOOK_ROWS);
+    const int by = turned(m, k, false);
+    if (!by)
+        return;
+    if (m->row != LOOK_ALL)
+        *look_of(m, m->row) ^= 1;
+    else {
+        const uint8_t old = whole_look(m) == 0;     /* from a mixture to the new look */
+        for (int row = LOOK_TEXTURES; row < LOOK_ROWS; row++)
+            *look_of(m, row) = old;
+    }
+    n2o_sound_menu(SOUND_CHANGE);
+}
+
+/* What the row says when the pack is without the set that is chosen and the other is shown; NULL: it is there. */
+static const char *look_missing(const n2o_menu *m, int row)
+{
+    const unsigned missing = n2o_look_missing();
+    if (row == LOOK_TEXTURES && m->old_textures && (missing & N2O_LOOK_NO_OLD_TEXTURES))
+        return "new only";
+    if (row == LOOK_MODELS && !m->old_models && (missing & N2O_LOOK_NO_DETAILED_MODELS))
+        return "original only";
+    return NULL;
+}
+
+static void look_build(const n2o_menu *m, const menu_ink *ink)
+{
+    static const char *const k_name[LOOK_ROWS] = { "Look", "Textures", "Enemy models", "Tunnel walls", "Motion" };
+    static const char *const k_value[LOOK_ROWS][3] = { { "new", "original", "custom" }, { "new", "original" }, { "detailed", "original" },
+                                                       { "rounded", "flat panels" }, { "smooth", "original steps" } };
+    n2o_ink_heading(ink, "Look");
+    for (int row = 0; row < LOOK_ROWS; row++) {
+        const float y = 66.0f + 26.0f * (float)row;
+        const int value = row == LOOK_ALL ? whole_look(m) : *look_of((n2o_menu *)(uintptr_t)m, row);
+        const char *missing = look_missing(m, row);
+        n2o_ink_right(ink, k_name[row], -36.0f, y, name_color(row == m->row));
+        n2o_ink_left(ink, missing ? missing : k_value[row][value], -24.0f, y, missing ? 0x606070 : 0x4040C0);
+    }
+    n2o_ink_footer(ink, n2o_text(900), NULL);
 }
 
 /* ---------------------------------------------------------------- the controller, page 8 */
@@ -349,7 +410,7 @@ bool n2o_option_step(n2o_menu *m, int page, const menu_keys *k)
         controls_step(m, k);
         return true;
     }
-    if (page != N2O_PAGE_SOUND && page != N2O_PAGE_FEATURES && page != N2O_PAGE_PORT)
+    if (page != N2O_PAGE_SOUND && page != N2O_PAGE_FEATURES && page != N2O_PAGE_PORT && page != N2O_PAGE_LOOK)
         return false;
     if (m->page_timer == 1)
         m->row = 0;
@@ -359,6 +420,8 @@ bool n2o_option_step(n2o_menu *m, int page, const menu_keys *k)
         sound_step(m, k);
     else if (page == N2O_PAGE_FEATURES)
         features_step(m, k);
+    else if (page == N2O_PAGE_LOOK)
+        look_step(m, k);
     else
         port_step(m, k);
     return true;
@@ -371,6 +434,7 @@ bool n2o_option_build(const n2o_menu *m, int page, n2o_scene *out)
     case N2O_PAGE_SOUND: sound_build(m, &ink); return true;
     case N2O_PAGE_FEATURES: features_build(m, &ink); return true;
     case N2O_PAGE_PORT: port_build(m, &ink); return true;
+    case N2O_PAGE_LOOK: look_build(m, &ink); return true;
     case N2O_PAGE_CONTROLS: controls_build(m, &ink); return true;
     default: return false;
     }

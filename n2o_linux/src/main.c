@@ -1,6 +1,7 @@
 /* Window, input, command line and the main loop. */
 #include "platform.h"
 #include "render_vk.h"
+#include "n2o/bench.h"
 #include "n2o/platform.h"
 
 #include <SDL3/SDL.h>
@@ -32,6 +33,9 @@ static const char k_usage[] =
     "  --capture FILE    write the last of --frames as a PPM\n"
     "  --dt SECONDS      fixed time per frame instead of the clock\n"
     "  --script FILE     scripted input\n"
+    "  --lod CHAINS      detailed insects near/middle/far, such as 1200/600/0:160/48x8 (n2o/look.h)\n"
+    "  --look DIGITS     instead of the saved look: 0 new, 1 original, for textures, models, walls, motion\n"
+    "  --bench N         compare chains of detailed insects over N pictures of each scene, then quit\n"
     "N2O_VALIDATION=1 in the environment turns on the Vulkan validation layer.\n";
 
 static bool parse_int(const char* text, int lowest, int* out)
@@ -77,6 +81,12 @@ static bool parse_options(int argc, char** argv, options* o)
         bool ok = value != NULL;
         if (!strcmp(name, "--data"))
             o->data = value;
+        else if (!strcmp(name, "--lod"))
+            o->game.lod = value;
+        else if (!strcmp(name, "--look"))
+            o->game.look = value;
+        else if (!strcmp(name, "--bench"))
+            ok = ok && parse_int(value, 1, &o->game.bench);
         else if (!strcmp(name, "--level"))
             ok = ok && parse_int(value, 0, &o->game.start_level) && o->game.start_level < 30;
         else if (!strcmp(name, "--frames"))
@@ -192,6 +202,20 @@ static void read_pads(n2o_pad pads[2])
 
 /* ---- main loop ---- */
 
+/* The CPU's time only: this machine's say nothing about a console, but the draws and vertices do. */
+static void bench_line(const char* text) { plat_log("%s", text); }
+static bool frame(const n2o_config* game, const n2o_pad pads[2])
+{
+    const uint64_t begin = plat_time_ns();
+    const bool more = n2o_app_frame(pads);
+    const uint32_t us = (uint32_t)((plat_time_ns() - begin) / 1000u);
+    if (game->bench && more)
+        n2o_bench_add(&(n2o_bench_sample){ .cpu_us = us, .frame_us = us });
+    else if (game->bench)
+        n2o_bench_report(bench_line);
+    return more;
+}
+
 static bool handle_events(SDL_Window* window)
 {
     SDL_Event e;
@@ -274,7 +298,7 @@ int main(int argc, char** argv)
                 if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)
                     SDL_Delay(10);      /* nothing is presented, so nothing paces the loop */
             }
-            if (!n2o_app_frame(pads) || rdvk_failed())
+            if (!frame(&o.game, pads) || rdvk_failed())
                 break;
         }
     }

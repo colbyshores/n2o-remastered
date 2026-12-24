@@ -11,8 +11,11 @@
 
 #define NAME "n2o.sav"
 #define MARK "n2o.has"
-enum { MAGIC = 0x534F324E, VERSION = 1, HEAD = 8, NAME_LETTERS = 3, FIELDS = 116, SIZE = 512, BODY = SIZE - 4 };
+enum { MAGIC = 0x534F324E, VERSION = 2, HEAD = 8, NAME_LETTERS = 3, FIELDS = 120, SIZE = 512, BODY = SIZE - 4 };
 _Static_assert(HEAD + FIELDS <= BODY, "room for the fields");
+/* The size of the fields of each version. New ones go to the end of `fields`, and the version goes up: an older save then
+ * leaves them at their defaults, and an older program says that the save is a newer one instead of throwing it away. */
+static const uint16_t k_fields[VERSION + 1] = { 0, 116, FIELDS };
 
 /* Reads or writes, so both always agree. */
 typedef struct { uint8_t *at; bool writing; } stream;
@@ -30,7 +33,7 @@ static uint32_t number(stream *s, uint32_t value, int bytes)
 }
 static void byte(stream *s, uint8_t *v) { *v = (uint8_t)number(s, *v, 1); }
 
-static void fields(stream *s, n2o_menu *m)
+static void fields(stream *s, n2o_menu *m, uint32_t version)
 {
     uint8_t *const options[] = { &m->options.lens, &m->options.roll_locked, &m->options.random_eggs, &m->options.selectable,
         &m->difficulty, &m->ship[0], &m->ship[1], &m->ship_count, &m->music_volume, &m->effect_volume, &m->ambient_volume,
@@ -49,6 +52,11 @@ static void fields(stream *s, n2o_menu *m)
         for (int c = 0; c < NAME_LETTERS; c++)
             line->name[c] = (char)number(s, (uint8_t)line->name[c], 1);
     }
+    if (version < 2)
+        return;
+    uint8_t *const look[] = { &m->old_textures, &m->old_models, &m->old_walls, &m->old_motion };
+    for (size_t i = 0; i < sizeof look / sizeof look[0]; i++)
+        byte(s, look[i]);
 }
 
 static uint32_t crc32(const uint8_t *data, size_t size)
@@ -79,6 +87,10 @@ static void tidy(n2o_menu *m)
     m->mono = m->mono != 0;
     m->rumble = m->rumble != 0;
     m->help = m->help != 0;
+    m->old_textures = m->old_textures != 0;
+    m->old_models = m->old_models != 0;
+    m->old_walls = m->old_walls != 0;
+    m->old_motion = m->old_motion != 0;
     m->music_choice = at_most(m->music_choice, 11, 0);
     m->depth = at_most(m->depth, MENU_DEPTH_MAX, MENU_DEPTH_MAX / 2);
     m->best_stage = m->best_stage < 1 ? 1 : m->best_stage > MENU_STAGES ? MENU_STAGES : m->best_stage;
@@ -108,7 +120,7 @@ bool n2o_save_write(const n2o_menu *m, const n2o_game *g)
     number(&s, MAGIC, 4);
     number(&s, VERSION, 2);
     number(&s, FIELDS, 2);
-    fields(&s, &copy);
+    fields(&s, &copy, VERSION);
     if (s.at != data + HEAD + FIELDS) {
         plat_log("%s: %d bytes of fields, not %d", NAME, (int)(s.at - data) - HEAD, FIELDS);
         return false;
@@ -126,16 +138,17 @@ bool n2o_save_write(const n2o_menu *m, const n2o_game *g)
 }
 
 /* What is wrong with the first bytes of the file. */
-static n2o_save_state look(const uint8_t *data)
+static n2o_save_state look(const uint8_t *data, uint32_t *version_out)
 {
     stream s = { (uint8_t *)(uintptr_t)data, false };
     const uint32_t magic = number(&s, 0, 4), version = number(&s, 0, 2), size = number(&s, 0, 2);
+    *version_out = version;
     if (magic != MAGIC || !version)
         return N2O_SAVE_DAMAGED;
     s.at = (uint8_t *)(uintptr_t)data + BODY;
     if (number(&s, 0, 4) != crc32(data, BODY))
         return N2O_SAVE_DAMAGED;
-    return version > VERSION ? N2O_SAVE_NEWER : size == FIELDS ? N2O_SAVE_GOOD : N2O_SAVE_DAMAGED;
+    return version > VERSION ? N2O_SAVE_NEWER : size == k_fields[version] ? N2O_SAVE_GOOD : N2O_SAVE_DAMAGED;
 }
 
 /* False: nothing usable. The defaults stay, and a damaged file is replaced at once; one of a newer program is left
@@ -144,13 +157,14 @@ bool n2o_save_read(n2o_menu *m, n2o_game *g)
 {
     (void)g;
     uint8_t data[SIZE], mark;
+    uint32_t version = 0;
     if (!plat_save_read(NAME, data, sizeof data))
         m->save_problem = plat_save_read(MARK, &mark, 1) ? N2O_SAVE_DAMAGED : N2O_SAVE_NONE;
     else
-        m->save_problem = (uint8_t)look(data);
+        m->save_problem = (uint8_t)look(data, &version);
     if (m->save_problem == N2O_SAVE_GOOD) {
         stream s = { data + HEAD, false };
-        fields(&s, m);
+        fields(&s, m, version);
         tidy(m);
         return true;
     }

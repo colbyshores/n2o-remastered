@@ -7,9 +7,10 @@
 #     --dt S        fixed seconds per frame (default 0.0166667; 0 = the real clock)
 #     --script F    scripted input, a path on the emulated SD card
 #     --exit        let the program quit instead of holding its last frame (tests the shutdown)
+#     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench; may be repeated
 #     --out DIR     results (default: a new temporary directory)     --timeout S  (default 300)
 #
-# Results: n2o.log, window.png (the emulator's window), left.png and right.png (the console's own
+# Results: n2o.log, bench.txt after bench, window.png (the emulator's window), left.png and right.png (the console's own
 # frames, one to one). Exit: 0 the run finished, 1 it did not, 2 the harness could not start.
 #
 # This machine is shared, so: its own X server on a free display from :640 up and never the
@@ -18,10 +19,11 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 app=$here/../../build-3ds/n2o.3dsx emulator=${MANDARINE:-/mnt/nas/Development/mandarine.AppImage}
-level=-1 frames=120 dt=0.0166667 script= stereo=0 new=true hold=1 out= timeout=300
+settings=() level=-1 frames=120 dt=0.0166667 script= stereo=0 new=true hold=1 out= timeout=300
 die() { echo "emurun: $*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case $1 in
+    --set) [ $# -ge 2 ] || die "$1 needs a value"; settings+=("$2"); shift ;;
     --old) new=false ;; --exit) hold=0 ;;
     --level|--frames|--dt|--script|--stereo|--out|--timeout)
       [ $# -ge 2 ] || die "$1 needs a value"; printf -v "${1#--}" %s "$2"; shift ;;
@@ -32,10 +34,10 @@ done
 [[ $stereo =~ ^[0-9]+$ && $timeout =~ ^[0-9]+$ ]] || die "--stereo and --timeout take whole numbers"
 [ -f "$app" ] || die "no such build: $app"
 [ -x "$emulator" ] || die "no emulator at $emulator"
-settings=$HOME/.config/mandarine-emu/qt-config.ini
-[ -r "$settings" ] || die "no Mandarine configuration to start from ($settings)"
+own_settings=$HOME/.config/mandarine-emu/qt-config.ini
+[ -r "$own_settings" ] || die "no Mandarine configuration to start from ($own_settings)"
 out=${out:-$(mktemp -d "${TMPDIR:-/tmp}/n2o-emurun.XXXXXX")}
-mkdir -p "$out" && rm -f "$out"/{n2o.log,window.png,left.png,right.png} || die "cannot write to $out"
+mkdir -p "$out" && rm -f "$out"/{n2o.log,bench.txt,window.png,left.png,right.png} || die "cannot write to $out"
 lane=$(mktemp -d "${TMPDIR:-/tmp}/n2o-lane.XXXXXX") || die "no temporary directory"
 token=n2o-$$-$(date +%s%N) xvfb= launcher=
 
@@ -77,9 +79,9 @@ done
 sd=$lane/data/mandarine-emu/sdmc/3ds
 mkdir -p "$sd/n2o" "$lane/config/mandarine-emu" "$lane/run" && chmod 700 "$lane/run"
 cp "$HOME/.local/share/mandarine-emu/sysdata/dspfirm.cdc" "$sd/" 2>/dev/null
-printf '%s\n' "level=$level" "frames=$frames" "dt=$dt" "script=$script" "hold=$hold" \
+printf '%s\n' "level=$level" "frames=$frames" "dt=$dt" "script=$script" "hold=$hold" "${settings[@]}" \
   "capture=sdmc:/3ds/n2o/frame.ppm" >"$sd/n2o/n2o_test.cfg"
-config=$lane/config/mandarine-emu/qt-config.ini; cp "$settings" "$config"
+config=$lane/config/mandarine-emu/qt-config.ini; cp "$own_settings" "$config"
 set_key() {                                   # a value only counts while its "\default" twin is false
   sed -i -e "s|^$1=.*|$1=$2|" -e "s|^$1\\\\default=.*|$1\\\\default=false|" "$config"
   grep -qx "$1=$2" "$config" || die "Mandarine's configuration has no $1"
@@ -111,6 +113,7 @@ done
 [ $hold = 1 ] && sleep 2                      # let the held frame reach the window
 DISPLAY=$display import -window root "$out/window.png" 2>/dev/null
 cp "$log" "$out/n2o.log" 2>/dev/null || echo "emurun: the program wrote no log"
+[ -f "$sd/n2o/bench.txt" ] && cp "$sd/n2o/bench.txt" "$out/"
 [ -f "$sd/n2o/frame.ppm" ] && convert "$sd/n2o/frame.ppm" "$out/left.png"
 [ -f "$sd/n2o/frame.ppm.right.ppm" ] && convert "$sd/n2o/frame.ppm.right.ppm" "$out/right.png"
 if [ "$verdict" != finished ]; then            # why: the emulator's own log, kept beside the results

@@ -124,8 +124,8 @@ void* vk_staging(VkDeviceSize size)
 
 /* ---- meshes ---- */
 
-n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
-                        const uint16_t* indices, uint32_t index_count)
+static n2o_mesh create_mesh(const void* vertices, uint32_t vertex_count, size_t vertex_size, bool moving,
+                            const uint16_t* indices, uint32_t index_count)
 {
     if (!vk.ready || !vertices || !indices || !vertex_count || !index_count)
         return 0;
@@ -137,7 +137,7 @@ n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
         return 0;
     }
     vk_mesh* mesh = &vk.meshes[slot];
-    const VkDeviceSize vertex_bytes = (VkDeviceSize)vertex_count * sizeof *vertices;
+    const VkDeviceSize vertex_bytes = (VkDeviceSize)vertex_count * vertex_size;
     const VkDeviceSize index_bytes = (VkDeviceSize)index_count * sizeof *indices;
     uint8_t* staging = vk_staging(vertex_bytes + index_bytes);
     if (!staging || !vk_buffer_create(&mesh->buffer, vertex_bytes + index_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
@@ -145,8 +145,9 @@ n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
         return 0;
     memcpy(staging, vertices, vertex_bytes);
     memcpy(staging + vertex_bytes, indices, index_bytes);
-    mesh->vertex_count = vertex_count;
+    mesh->index_offset = vertex_bytes;
     mesh->index_count = index_count;
+    mesh->moving = moving;
 
     const VkCommandBuffer cmd = vk_transfer_begin();
     if (cmd) {
@@ -166,6 +167,18 @@ n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
     return 0;
 }
 
+n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
+                        const uint16_t* indices, uint32_t index_count)
+{
+    return create_mesh(vertices, vertex_count, sizeof *vertices, false, indices, index_count);
+}
+
+n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex* vertices, uint32_t vertex_count,
+                               const uint16_t* indices, uint32_t index_count)
+{
+    return create_mesh(vertices, vertex_count, sizeof *vertices, true, indices, index_count);
+}
+
 void rd_mesh_destroy(n2o_mesh mesh)
 {
     if (!vk.ready || !mesh || mesh >= MAX_MESHES)
@@ -177,7 +190,7 @@ void rd_mesh_destroy(n2o_mesh mesh)
 /* ---- textures ---- */
 
 static bool create_texture(uint32_t slot, uint32_t width, uint32_t height, uint32_t mips,
-                           const void* pixels, VkDeviceSize bytes, bool repeat)
+                           const void* pixels, VkDeviceSize bytes, int sampler)
 {
     void* staging = vk_staging(bytes);
     vk_image* image = &vk.textures[slot];
@@ -204,7 +217,7 @@ static bool create_texture(uint32_t slot, uint32_t width, uint32_t height, uint3
                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (vk_transfer_end()) {
-            const VkDescriptorImageInfo info = { vk.samplers[repeat], image->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+            const VkDescriptorImageInfo info = { vk.samplers[sampler], image->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
             const VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = vk.texture_sets[slot], .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &info };
@@ -219,10 +232,10 @@ static bool create_texture(uint32_t slot, uint32_t width, uint32_t height, uint3
 bool vk_white_texture_create(void)
 {
     static const uint8_t white[4] = { 255, 255, 255, 255 };
-    return create_texture(0, 1, 1, 1, white, sizeof white, false);
+    return create_texture(0, 1, 1, 1, white, sizeof white, 0);
 }
 
-n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat)
+static n2o_texture load_texture(const void* blob, uint32_t size, int sampler)
 {
     n2o_image image;
     if (!vk.ready || !blob || size < sizeof image)
@@ -247,9 +260,12 @@ n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat)
         plat_log("rd_texture_create: all %u slots are used", MAX_TEXTURES);
         return 0;
     }
-    return create_texture(slot, image.width, image.height, image.mips, (const uint8_t*)blob + sizeof image, bytes, repeat)
+    return create_texture(slot, image.width, image.height, image.mips, (const uint8_t*)blob + sizeof image, bytes, sampler)
          ? (n2o_texture)slot : 0;
 }
+
+n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat) { return load_texture(blob, size, repeat); }
+n2o_texture rd_texture_create_plain(const void* blob, uint32_t size, bool repeat) { return load_texture(blob, size, 2 + repeat); }
 
 void rd_texture_destroy(n2o_texture texture)
 {

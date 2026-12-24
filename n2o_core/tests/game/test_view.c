@@ -14,7 +14,8 @@
 
 #define MESHES 1024
 #define PACK_PATH "build-assets/linux/n2o.pak"
-static struct { uint32_t vertices, indices; bool used; n2o_vertex *v; uint16_t *i; } mesh[MESHES];
+#define LOOK_PATH "build-test/look/linux/n2o.pak"   /* the same with made-up detailed models and old textures: make_look.c */
+static struct { uint32_t vertices, indices; bool used, moving; n2o_vertex *v; uint16_t *i; } mesh[MESHES];
 static n2o_vertex made[N2O_MAX_DYNAMIC_VERTICES];
 static uint16_t made_index[N2O_MAX_DYNAMIC_INDICES];
 static uint32_t made_vertices, made_indices, meshes_made, textures_made;
@@ -38,6 +39,7 @@ n2o_mesh rd_mesh_create(const n2o_vertex *v, uint32_t nv, const uint16_t *i, uin
     for (n2o_mesh m = 1; m < MESHES; m++)
         if (!mesh[m].used) {
             mesh[m].used = true;
+            mesh[m].moving = false;
             mesh[m].vertices = nv;
             mesh[m].indices = ni;
             mesh[m].v = malloc(nv * sizeof *v);
@@ -49,8 +51,38 @@ n2o_mesh rd_mesh_create(const n2o_vertex *v, uint32_t nv, const uint16_t *i, uin
         }
     return 0;
 }
+static uint32_t handles_past;                /* vertices that follow a handle no model has */
+n2o_mesh rd_mesh_create_moving(const n2o_hd_vertex *v, uint32_t nv, const uint16_t *i, uint32_t ni)
+{
+    n2o_vertex *plain = malloc(nv * sizeof *plain);
+    for (uint32_t k = 0; k < nv; k++) {
+        plain[k] = v[k].v;
+        for (int h = 0; h < 2; h++)
+            handles_past += v[k].handle[h] != 255 && v[k].handle[h] >= N2O_MAX_HANDLES;
+    }
+    const n2o_mesh m = rd_mesh_create(plain, nv, i, ni);
+    free(plain);
+    if (m)
+        mesh[m].moving = true;
+    return m;
+}
 void rd_mesh_destroy(n2o_mesh m) { CHECK(!in_frame && m && mesh[m].used); mesh[m].used = false; free(mesh[m].v); free(mesh[m].i); meshes_made--; }
-n2o_texture rd_texture_create(const void *blob, uint32_t size, bool repeat) { (void)blob; (void)size; (void)repeat; CHECK(!in_frame); return (n2o_texture)++textures_made; }
+enum { TEXTURES = 2048 };
+static uint8_t texture_kind[TEXTURES];      /* 0 free, 1 filtered, 2 plain */
+static n2o_texture make_texture(uint8_t kind)
+{
+    CHECK(!in_frame);
+    for (int t = 1; t < TEXTURES; t++)
+        if (!texture_kind[t]) {
+            texture_kind[t] = kind;
+            textures_made++;
+            return (n2o_texture)t;
+        }
+    return 0;
+}
+n2o_texture rd_texture_create(const void *blob, uint32_t size, bool repeat) { (void)blob; (void)size; (void)repeat; return make_texture(1); }
+n2o_texture rd_texture_create_plain(const void *blob, uint32_t size, bool repeat) { (void)blob; (void)size; (void)repeat; return make_texture(2); }
+void rd_texture_destroy(n2o_texture t) { CHECK(!in_frame && t && texture_kind[t]); texture_kind[t] = 0; textures_made--; }
 bool plat_read_range(const char *path, uint32_t offset, void *data, uint32_t size) { (void)path; (void)offset; memset(data, 0, size); return true; }
 void rd_frame_begin(const float clear[3]) { (void)clear; in_frame = true; made_vertices = made_indices = dynamics = 0; }
 void rd_frame_end(void) { in_frame = false; }
@@ -85,7 +117,9 @@ static void check_draws(const n2o_draw *d, uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++, draws_seen++) {
         const uint32_t m = d[i].mesh, have = m & 0x8000u ? ((m & 0x7FFFu) < dynamics ? dynamic[m & 0x7FFFu].indices : 0) : m < MESHES && mesh[m].used ? mesh[m].indices : 0;
-        if (d[i].first_index + d[i].index_count > have || d[i].blend >= N2O_BLEND_COUNT || !finite_matrix(&d[i].model)) {
+        const bool handles = !d[i].handles || (!(m & 0x8000u) && mesh[m].moving && d[i].handle_count && d[i].handle_count <= N2O_MAX_HANDLES);
+        if (d[i].first_index + d[i].index_count > have || d[i].blend >= N2O_BLEND_COUNT || !finite_matrix(&d[i].model) || !handles ||
+            (d[i].texture && !texture_kind[d[i].texture])) {
             CHECK(!"a draw outside its mesh");
             return;
         }
@@ -183,9 +217,9 @@ static n2o_data data;
 static n2o_game before, now;
 static n2o_scene scene;
 
-static bool open_pack(void)
+static bool open_pack(const char *path)
 {
-    FILE *f = fopen(PACK_PATH, "rb");
+    FILE *f = fopen(path, "rb");
     n2o_pack_header h;
     if (!f)
         return false;
@@ -272,6 +306,8 @@ static uint64_t picture(float t)
 {
     build(t);
     uint64_t h = hash(14695981039346656037ull, scene.world, (scene.world_count[0] + scene.world_count[1]) * sizeof *scene.world);
+    for (uint32_t i = 0; i < scene.world_count[0]; i++)
+        h = hash(h, scene.world[i].handles, scene.world[i].handles ? scene.world[i].handle_count * sizeof(n2o_vec3) : 0);
     h = hash(h, scene.view, sizeof scene.view);
     h = hash(h, scene.flat, scene.flat_count * sizeof *scene.flat);
     return hash(h, made, made_vertices * sizeof *made);
@@ -702,6 +738,307 @@ static void test_hud(void)
     CHECK(low < 0.0f && high > 320.0f);                                           /* and its sides are used */
 }
 
+/* ---------------------------------------------------------------- parts that move, on the GPU */
+
+/* The points of a model as the renderer would place them, against the table of what moves. */
+static void test_handles(void)
+{
+    static const uint8_t k_moving[] = { 0x46, 0x75, 0x55, 0x4A, 0x4B, 0x54, 0x22, 0x04, 0x08, 0x09, 0x32, 0x33, 0x34, 0x4C, 0x4D, 0x4E, 0x48, 0x49, 0x7A };
+    begin(0, N2O_ONE_PLAYER);
+    clear_objects();
+    build(1.0f);
+    const uint32_t least = made_vertices;
+    int most = 0;
+    for (size_t i = 0; i < sizeof k_moving; i++) {
+        const art_model *m = &n2o_the_art.model[k_moving[i]];
+        CHECK(m->group && m->groups && m->groups <= N2O_MAX_HANDLES && mesh[m->mesh].moving);
+        most = m->groups > most ? m->groups : most;
+        put(40, N2O_T_MUSHROOM, k_moving[i], 0x830, 2600, now.floor_lane);
+        now.objects[40].timer = 7;
+        before = now;
+        build(1.0f);
+        int seen = 0;
+        for (uint32_t d = 0; d < scene.world_count[0]; d++)
+            seen += scene.world[d].mesh == m->mesh && scene.world[d].handles && scene.world[d].handle_count == m->groups;
+        CHECK(seen > 0);
+        CHECK(made_vertices < least + 200);                                       /* its lines at most, no copy of the model */
+    }
+    CHECK(most == N2O_MAX_HANDLES);                                               /* the Colorado beetle's shell */
+    clear_objects();
+}
+
+/* ---------------------------------------------------------------- near, middle and far */
+
+static void test_lod_parse(void)
+{
+    const n2o_lods old = n2o_lod_default(true);
+    n2o_lods l = old;
+    CHECK(old.normal.triangles[0] == 600 && old.normal.triangles[2] == 0 && old.boss.triangles[0] == 1200 && old.boss.triangles[2] == 300);
+    CHECK(n2o_lod_default(false).normal.triangles[0] == 1200 && n2o_lod_default(false).normal.triangles[2] == 600);
+    CHECK(n2o_lod_parse("1200/300/0:50/20x3", &l) && l.normal.triangles[0] == 1200 && l.normal.triangles[1] == 300 && l.normal.triangles[2] == 0 &&
+          l.normal.pixels[0] == 50 && l.normal.pixels[1] == 20 && l.normal.most_near == 3 && !memcmp(&l.boss, &old.boss, sizeof l.boss));
+    CHECK(n2o_lod_parse("600,x2", &l) && l.normal.triangles[2] == 600 && l.normal.pixels[0] == 50 && l.boss.most_near == 2 && l.boss.triangles[1] == 600);
+    CHECK(n2o_lod_parse("", &l));
+    static const char *const k_wrong[] = { "x", "600/", "1/2/3/4", "600:9", "600:10/20", "600x999", "600 ", "600,,", "abc", "99999", ":", "600,1200/y" };
+    const n2o_lods keep = l;
+    for (size_t i = 0; i < sizeof k_wrong / sizeof *k_wrong; i++) {
+        if (n2o_lod_parse(k_wrong[i], &l))
+            printf("    \"%s\" was understood\n", k_wrong[i]);
+        CHECK(!n2o_lod_parse(k_wrong[i], &l) && !memcmp(&l, &keep, sizeof l));
+    }
+    CHECK(!n2o_lod_parse(NULL, &l));
+}
+
+/* What an object in slot 40 is drawn with: 0 the original, else about how many triangles. */
+static int drawn_with(int model)
+{
+    build(1.0f);
+    const art_model *m = &n2o_the_art.model[model];
+    int found = -1;
+    for (uint32_t i = 0; i < scene.world_count[0]; i++) {
+        if (scene.world[i].mesh == m->mesh)
+            found = 0;
+        for (int k = 0; m->hd && k < m->hd->lods; k++)
+            if (scene.world[i].mesh == m->hd->lod[k].mesh)
+                found = (int)m->hd->lod[k].index_count / 3;
+    }
+    return found > 1100 ? 1200 : found > 550 ? 600 : found > 250 ? 300 : found;
+}
+
+static void set_lods(const char *text)
+{
+    n2o_lods l = n2o_lod_default(true);
+    CHECK(n2o_lod_parse(text, &l));
+    n2o_lod_set(&l);
+    n2o_lod_forget();
+}
+
+static int32_t at_pixels(float pixels)      /* how far ahead a beetle is that large */
+{
+    const float h = 120.0f / scene.view[0].tan_half_fov_y;
+    return (int32_t)(2.0f * n2o_the_art.model[0x04].radius * h / pixels) + (int32_t)now.camera[0].eye[2];
+}
+
+static void test_lod_levels(void)
+{
+    begin(0, N2O_ONE_PLAYER);
+    clear_objects();
+    build(1.0f);
+    CHECK(!n2o_look_missing() && n2o_the_art.model[0x04].hd && n2o_the_art.model[0x04].hd->lods == 3 && !n2o_the_art.model[0x22].hd);
+    CHECK(n2o_the_art.model[0x04].hd->own_image >= 0 && n2o_model_texture(n2o_the_art.model[0x04].hd, ART_OWN_IMAGE) &&
+          !n2o_model_texture(NULL, ART_OWN_IMAGE));
+
+    /* By size, and with a margin on both sides of a threshold. */
+    static const struct { float pixels; int fresh, from_near, from_far; } k_size[] = {
+        { 160, 600, 600, 600 }, { 104, 600, 600, 300 }, { 88, 300, 600, 300 }, { 76, 300, 300, 300 }, { 44, 300, 300, 0 }, { 37, 0, 300, 0 }, { 28, 0, 0, 0 } };
+    set_lods("600/300/0:96/40x8");
+    for (size_t i = 0; i < sizeof k_size / sizeof *k_size; i++)
+        for (int from = 0; from < 3; from++) {
+            put(40, N2O_T_MUSHROOM, 0x04, 0x830, at_pixels(from == 1 ? 240.0f : 22.0f), now.floor_lane);
+            now.objects[40].serial = (uint8_t)(i * 3 + (size_t)from);
+            before = now;
+            const int32_t there = n2o_wrap(&now, now.camera[0].z + at_pixels(k_size[i].pixels));
+            if (from) {
+                CHECK(drawn_with(0x04) == (from == 1 ? 600 : 0));
+                for (int step = 1; step <= 40; step++) {                          /* flown there, not put there */
+                    before = now;
+                    now.objects[40].z += (there - now.objects[40].z) / (41 - step);
+                    build(1.0f);
+                }
+            }
+            now.objects[40].z = there;
+            before = now;
+            const int got = drawn_with(0x04), want = from == 0 ? k_size[i].fresh : from == 1 ? k_size[i].from_near : k_size[i].from_far;
+            if (got != want)
+                printf("    %d pixels from %d: %d, not %d\n", (int)k_size[i].pixels, from, got, want);
+            CHECK(got == want);
+            CHECK(drawn_with(0x04) == want);                                      /* and it stays */
+        }
+
+    /* Trembling at a threshold changes nothing; another object in the slot starts anew. */
+    put(40, N2O_T_MUSHROOM, 0x04, 0x830, at_pixels(120.0f), now.floor_lane);
+    before = now;
+    CHECK(drawn_with(0x04) == 600);
+    for (int i = 0; i < 20; i++) {
+        now.objects[40].z = n2o_wrap(&now, now.camera[0].z + at_pixels(i & 1 ? 100.0f : 90.0f));
+        before = now;
+        CHECK(drawn_with(0x04) == 600);
+    }
+    now.objects[40].z = n2o_wrap(&now, now.camera[0].z + at_pixels(92.0f));
+    now.objects[40].serial++;
+    before = now;
+    CHECK(drawn_with(0x04) == 300);
+
+    /* No more than so many near, the nearest first, and always the same ones. */
+    set_lods("600/300/0:30/10x3");
+    clear_objects();
+    for (int i = 0; i < 8; i++) {
+        put(40 + i, N2O_T_MUSHROOM, 0x04, 0x830, at_pixels(90.0f - 6.0f * (float)i), now.floor_lane + 400 * i);
+        now.objects[40 + i].serial = (uint8_t)(200 + i);
+    }
+    before = now;
+    for (int again = 0; again < 3; again++) {
+        build(1.0f);
+        int near = 0, middle = 0;
+        const art_hd *hd = n2o_the_art.model[0x04].hd;
+        float farthest_near = 0.0f, nearest_middle = 1e9f;
+        for (uint32_t i = 0; i < scene.world_count[0]; i++) {
+            const n2o_draw *d = &scene.world[i];
+            const float z = n2o_mat_point(&scene.view[0].view, n2o_v3(d->model.m[0][3], d->model.m[1][3], d->model.m[2][3])).z;
+            if (d->mesh == hd->lod[1].mesh && ++near)
+                farthest_near = fmaxf(farthest_near, z);
+            if (d->mesh == hd->lod[2].mesh && ++middle)
+                nearest_middle = fminf(nearest_middle, z);
+        }
+        CHECK(near == 3 * hd->lod[1].range_count && middle == 5 * hd->lod[2].range_count && farthest_near < nearest_middle);
+    }
+
+    /* Bosses have a chain of their own and are twice as large. */
+    set_lods("0:48/20,1200/600/300:60/30x4");
+    clear_objects();
+    put(40, N2O_T_MUSHROOM, 0x04, 0x830, at_pixels(35.0f), now.floor_lane);
+    before = now;
+    CHECK(drawn_with(0x04) == 0);
+    now.objects[40].boss = 1;
+    now.objects[40].serial++;
+    before = now;
+    CHECK(drawn_with(0x04) == 1200);
+
+    /* The whole chain of the setting, at one size. */
+    static const struct { const char *text; int got; } k_chain[] = { { "0", 0 }, { "300", 300 }, { "600/300/0", 600 }, { "600", 600 }, { "1200/600/300", 1200 }, { "1200", 1200 } };
+    clear_objects();
+    put(40, N2O_T_MUSHROOM, 0x04, 0x830, at_pixels(100.0f), now.floor_lane);
+    before = now;
+    for (size_t i = 0; i < sizeof k_chain / sizeof *k_chain; i++) {
+        set_lods(k_chain[i].text);
+        CHECK(drawn_with(0x04) == k_chain[i].got);
+    }
+    clear_objects();
+}
+
+/* A model without a detailed version, or without the wanted one. */
+static void test_lod_missing(void)
+{
+    set_lods("1200");
+    put(40, N2O_T_MUSHROOM, 0x1D, 0x830, 1500, now.floor_lane);
+    before = now;
+    CHECK(!n2o_the_art.model[0x1D].hd && drawn_with(0x1D) == 0);
+    put(40, N2O_T_MUSHROOM, 0x04, 0x830, 1500, now.floor_lane);
+    before = now;
+    art_hd *hd = n2o_the_art.model[0x04].hd;
+    const n2o_mesh keep[3] = { hd->lod[0].mesh, hd->lod[1].mesh, hd->lod[2].mesh };
+    hd->lod[0].mesh = 0;                                                          /* no memory for the largest: the next */
+    CHECK(drawn_with(0x04) == 600);
+    hd->lod[1].mesh = hd->lod[2].mesh = 0;
+    CHECK(drawn_with(0x04) == 0);
+    for (int i = 0; i < 3; i++)
+        hd->lod[i].mesh = keep[i];
+    CHECK(drawn_with(0x04) == 1200);
+
+    clear_objects();
+}
+
+/* Damaged versions are refused, whatever is wrong, and the original is there. Runs without other art loaded. */
+static void test_lod_damaged(const n2o_pack *from)
+{
+    enum { HD, IMAGES, MODEL, PARTS };
+    static const char *const k_name[PARTS] = { "hd/004", "images", "model/004" };
+    n2o_pack_entry entry[PARTS];
+    uint32_t size[PARTS], used = 0;
+    for (int i = 0; i < PARTS; i++) {
+        CHECK(n2o_pack_find(from, k_name[i], &size[i]));
+        used += (size[i] + 127u) & ~127u;
+    }
+    uint8_t *bytes = malloc(used);
+    const n2o_pack own = { bytes, entry, PARTS, used };
+    for (int wrong = 0; wrong <= 15; wrong++) {
+        used = 0;
+        for (int i = 0; i < PARTS; i++) {
+            entry[i] = (n2o_pack_entry){ .offset = used, .size = size[i] };
+            snprintf(entry[i].name, sizeof entry[i].name, "%s", k_name[i]);
+            memcpy(bytes + used, n2o_pack_find(from, k_name[i], NULL), size[i]);
+            used += (size[i] + 127u) & ~127u;
+        }
+        n2o_hd_header *h = (n2o_hd_header *)bytes;
+        n2o_model_header *l = (n2o_model_header *)(bytes + h->offset[1]);
+        n2o_model_range *r = (n2o_model_range *)(l + 1);
+        uint16_t *index = (uint16_t *)((n2o_hd_vertex *)(r + l->range_count) + l->vertex_count);
+        for (uint32_t i = 0; i < l->range_count; i++)
+            if (r[i].image == ART_OWN_IMAGE && wrong != 14)
+                r[i].image = N2O_NO_TEXTURE;                                      /* this pack has no hdtex/004: 14 */
+        for (int level = 0; level < 3 && wrong != 14; level += 2) {
+            n2o_model_header *o = (n2o_model_header *)(bytes + h->offset[level]);
+            for (uint32_t i = 0; i < o->range_count; i++)
+                if (((n2o_model_range *)(o + 1))[i].image == ART_OWN_IMAGE)
+                    ((n2o_model_range *)(o + 1))[i].image = N2O_NO_TEXTURE;
+        }
+        switch (wrong) {
+        case 1: entry[HD].size = 20; break;
+        case 2: h->lod_count = 0; break;
+        case 3: h->lod_count = 5; break;
+        case 4: h->handle_count = 21; break;
+        case 5: h->offset[1] += 2; break;
+        case 6: h->offset[2] = size[HD]; break;
+        case 7: l->vertex_count = 70000; break;
+        case 8: l->index_count = 0x7FFFFFFF; break;
+        case 9: l->range_count = 60; break;
+        case 10: r[0].first_index = l->index_count + 3; break;
+        case 11: r[0].blend = 77; break;
+        case 12: r[0].image = 5000; break;
+        case 13: index[7] = (uint16_t)l->vertex_count; break;
+        case 15: ((n2o_hd_vertex *)(r + l->range_count))[3].handle[1] = 6; break;  /* this beetle has six legs, 0 to 5 */
+        default: break;
+        }
+        CHECK(n2o_art_load(&own));
+        CHECK(n2o_the_art.model[4].mesh && (n2o_the_art.model[4].hd != NULL) == !wrong);
+        n2o_art_free();
+    }
+    free(bytes);
+}
+
+/* ---------------------------------------------------------------- new and original looks, in every mixture */
+
+static void test_looks(void)
+{
+    set_lods("600");
+    const uint32_t filtered = textures_made;
+    for (int mix = 0; mix <= 16; mix++) {   /* 16: back to the new look, everything as at first */
+        const n2o_look look = { mix & 1, mix >> 1 & 1, mix >> 2 & 1, mix >> 3 & 1 };
+        if (n2o_art_look(&look))
+            CHECK(n2o_art_level(&now));
+        for (int stage = 0; stage < 2; stage++) {
+            begin(stage ? 11 : 0, N2O_ONE_PLAYER);                                /* 11: walls that move */
+            clear_objects();
+            put(40, N2O_T_MUSHROOM, 0x04, 0x830, 1500, now.floor_lane);
+            put(41, N2O_T_WASP, 0x4C, 0x050, 1800, now.floor_lane + 200);
+            put(42, N2O_T_MUSHROOM, 0x1D, 0x830, 1700, now.floor_lane - 200);
+            before = now;
+            CHECK(drawn_with(0x04) == (look.models ? 0 : 600) && drawn_with(0x4C) == (look.models ? 0 : 600) && drawn_with(0x1D) == 0);
+            CHECK(n2o_the_art.tube.detail == (look.walls ? 1 : 2));
+            int plain = 0, smooth = 0;
+            for (uint32_t i = 0; i < scene.world_count[0]; i++)
+                if (scene.world[i].texture)
+                    *(texture_kind[scene.world[i].texture] == 2 ? &plain : &smooth) += 1;
+            /* A detailed model's own picture is in no old set. */
+            CHECK(look.textures ? plain > 5 && (look.models ? !smooth : smooth > 0) : smooth > 5 && !plain);
+            uint32_t closed = 0;
+            const int behind = (int)(-now.camera[0].eye[2] / 512.0f) + 2, first = (now.camera[0].z >> 9) - behind + now.segments;
+            for (int r = 0; r < N2O_TUBE_VIEW + behind; r++)
+                for (int i = 0; i < N2O_TUBE_SIDES; i++)
+                    closed += !(data.level.panel[(first + r) % now.segments][i].flags & N2O_PANEL_OPEN);
+            CHECK(wall_panels() == closed);
+            /* Flat panels: what stands on them stands on the straight line between two points. */
+            const n2o_edge *e = &n2o_the_art.tube.outline[now.data->level.segment[0].shapes & 15].edge[3];
+            CHECK(!look.walls || (e->x[2] == 0.0f && e->x[3] == 0.0f && e->y[2] == 0.0f && e->y[3] == 0.0f));
+        }
+        const uint32_t meshes = meshes_made;
+        CHECK(!n2o_art_look(&look) && meshes_made == meshes);                     /* the same again: nothing to do */
+    }
+    begin(0, N2O_ONE_PLAYER);
+    n2o_art_level(&now);
+    CHECK(textures_made >= filtered);
+}
+
 int main(void)
 {
     test_outline();
@@ -712,7 +1049,7 @@ int main(void)
         CHECK(n2o_level_load(&g, 0, 0, N2O_NORMAL));
         test_tube(d);
     }
-    if (!open_pack())
+    if (!open_pack(PACK_PATH))
         printf("no " PACK_PATH ": models, effects and play are not tested\n");
     else {
         n2o_data_init(&data, &pack);
@@ -737,8 +1074,23 @@ int main(void)
         test_play(5);
         test_play(11);
         test_hud();
+        test_handles();
         n2o_art_free();
-        CHECK(meshes_made == 0);
+        CHECK(meshes_made == 0 && textures_made == 0);
+        free((void *)(uintptr_t)pack.base);
+    }
+    test_lod_parse();
+    if (!open_pack(LOOK_PATH))
+        printf("no " LOOK_PATH ": detailed models and looks are not tested (tools/build_port.sh test makes it)\n");
+    else {
+        CHECK(n2o_art_load(&pack));
+        test_lod_levels();
+        test_lod_missing();
+        test_looks();
+        n2o_art_free();
+        CHECK(meshes_made == 0 && textures_made == 0 && !handles_past);
+        test_lod_damaged(&pack);
+        CHECK(meshes_made == 0 && textures_made == 0);
         free((void *)(uintptr_t)pack.base);
     }
     printf("%s: view, %d failed\n", n2o_failures ? "FAILED" : "PASS", n2o_failures);

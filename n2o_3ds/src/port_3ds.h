@@ -18,5 +18,7 @@ typedef struct {
     uint32_t gpu_us;                /* sum of the GPU's own frame times */
 } rd_c3d_totals;
 void rd_c3d_stats(rd_c3d_totals* out);
+/* -1: the 3D slider decides (as at the start). 0: one eye, 1: both, as far apart as with the slider at its top. */
+void rd_c3d_force_stereo(int on);
 
 #endif

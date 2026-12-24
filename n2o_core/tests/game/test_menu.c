@@ -381,6 +381,47 @@ static void option_page(int line, n2o_page page, const char *name)
     CHECK(!menu.message);
 }
 
+/* The page of looks, opened from the port options. */
+static void looks(void)
+{
+    ON(N2O_PAGE_LOOK);
+#define LOOKS(t, m, w, s) (menu.old_textures == (t) && menu.old_models == (m) && menu.old_walls == (w) && menu.old_motion == (s))
+    look("look, new");                      /* no pack of pictures here: two rows say that their set is missing */
+    CHECK(n2o_look_missing() == (N2O_LOOK_NO_OLD_TEXTURES | N2O_LOOK_NO_DETAILED_MODELS) && LOOKS(0, 0, 0, 0));
+    press(N2O_PAD_RIGHT);
+    CHECK(LOOKS(1, 1, 1, 1));
+    look("look, original");
+    press(N2O_PAD_RIGHT);
+    CHECK(LOOKS(0, 0, 0, 0));
+    for (int row = 1; row < 5; row++) {     /* each row alone, and back */
+        press(N2O_PAD_DOWN);
+        CHECK(menu.row == row);
+        press(N2O_PAD_LEFT);
+        CHECK(LOOKS(row == 1, row == 2, row == 3, row == 4));
+        look("look, custom");
+        press(N2O_PAD_RIGHT);
+        CHECK(LOOKS(0, 0, 0, 0));
+    }
+    press(N2O_PAD_LEFT);
+    press(N2O_PAD_DOWN);
+    CHECK(menu.row == 0 && LOOKS(0, 0, 0, 1));
+    press(N2O_PAD_LEFT);                    /* from a mixture to the new look first */
+    CHECK(LOOKS(0, 0, 0, 0));
+    press(N2O_PAD_LEFT);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_RIGHT);
+    CHECK(LOOKS(0, 1, 1, 1));
+    const int written = saves;
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_PORT);
+    CHECK(saves > written);
+    static n2o_menu back;
+    n2o_menu_init(&back, &pack);
+    CHECK(!back.old_textures && back.old_models && back.old_walls && back.old_motion);
+    menu.old_models = menu.old_walls = menu.old_motion = 0;
+#undef LOOKS
+}
+
 static void option_pages(void)
 {
     to_main();
@@ -435,6 +476,10 @@ static void option_pages(void)
     CHECK(!menu.rumble);
     look("port options");
     press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    looks();
+    for (int i = 0; i < 5; i++)
+        press(N2O_PAD_DOWN);
     CHECK(n2o_menu_running(&menu));
     press(N2O_PAD_CROSS);
     CHECK(!n2o_menu_running(&menu));
@@ -866,11 +911,70 @@ static bool same_saved(const n2o_menu *a, const n2o_menu *b)
                 !memcmp(a->ship, b->ship, 2) && a->music_volume == b->music_volume && a->effect_volume == b->effect_volume &&
                 a->ambient_volume == b->ambient_volume && a->mono == b->mono && a->rumble == b->rumble && a->music_choice == b->music_choice &&
                 a->help == b->help && a->depth == b->depth && a->best_stage == b->best_stage && !memcmp(a->setup, b->setup, 2) &&
-                !memcmp(a->own_setup, b->own_setup, sizeof a->own_setup);
+                !memcmp(a->own_setup, b->own_setup, sizeof a->own_setup) && a->old_textures == b->old_textures &&
+                a->old_models == b->old_models && a->old_walls == b->old_walls && a->old_motion == b->old_motion;
     for (int i = 0; i < MENU_SCORES; i++)
         same &= a->scores[i].score == b->scores[i].score && !strcmp(a->scores[i].name, b->scores[i].name) &&
                 a->scores[i].stage == b->scores[i].stage && a->scores[i].ship == b->scores[i].ship;
     return same;
+}
+
+static void seal(uint8_t *data)
+{
+    uint32_t crc = ~0u;
+    for (int i = 0; i < 508; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++)
+            crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0);
+    }
+    for (int i = 0; i < 4; i++)
+        data[508 + i] = (uint8_t)(~crc >> 8 * i);
+}
+
+/* A save written by the program before there were looks, version 1: everything in it counts, and the look is the new one. */
+static void old_saves(int f, const n2o_menu *first)
+{
+    static const uint8_t k_old[124] = {
+        0x4E, 0x32, 0x4F, 0x53, 0x01, 0x00, 0x74, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x03, 0x04, 0x05, 0x07, 0x1F, 0x03, 0x01,
+        0x00, 0x09, 0x00, 0x08, 0x05, 0x02, 0x11, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xE2, 0x01, 0x00, 0x10, 0x04, 0x4F, 0x4C,
+        0x44, 0x58, 0x1B, 0x00, 0x00, 0x00, 0x00, 0x50, 0x44, 0x00, 0x70, 0x17, 0x00, 0x00, 0x00, 0x00, 0x49, 0x52, 0x41, 0x88,
+        0x13, 0x00, 0x00, 0x00, 0x00, 0x4E, 0x49, 0x4B, 0xA0, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x50, 0x41, 0x54, 0xB8, 0x0B, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xD0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE8, 0x03, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t k_sum[4] = { 0x04, 0x6F, 0x2C, 0x47 };
+    static n2o_menu back;
+    uint8_t *data = files[f].data;
+    memset(data, 0, 512);
+    memcpy(data, k_old, sizeof k_old);
+    memcpy(data + 508, k_sum, sizeof k_sum);
+    files[f].size = 512;
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && back.best_stage == 17 && back.music_volume == 7 && back.depth == 8 && back.ship_count == 5 && back.ship[0] == 3);
+    CHECK(back.scores[0].score == 123456 && !strcmp(back.scores[0].name, "OLD") && back.own_setup[0][11] == 11 && back.setup[1] == 2 && !back.rumble);
+    CHECK(!back.old_textures && !back.old_models && !back.old_walls && !back.old_motion);
+    back.old_textures = 1;                  /* and goes on as one of this version */
+    CHECK(n2o_save_write(&back, NULL) && data[4] == 2);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && back.old_textures && back.best_stage == 17);
+
+    /* What lies behind the fields of a version 1 is not a look; a version with another's size is damaged; the next version
+     * is left alone. */
+    memcpy(data, k_old, sizeof k_old);
+    memset(data + 124, 1, 4);
+    seal(data);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && !back.old_textures && !back.old_motion);
+    data[6] = 120;
+    seal(data);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, first));
+    data[4] = 3;
+    seal(data);
+    const uint8_t mark = data[8] = 0xAB;
+    seal(data);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_NEWER && same_saved(&back, first) && files[f].data[8] == mark);
 }
 
 static void saving(void)
@@ -892,6 +996,7 @@ static void saving(void)
     changed.best_stage = 17;
     changed.setup[1] = 5;
     changed.own_setup[1][3] = 6;
+    changed.old_models = changed.old_motion = 1;
     CHECK(n2o_score_insert(&changed, 1234567) == 1);
     strcpy(changed.scores[0].name, "XYZ");
     changed.scores[0].stage = 29;
@@ -900,8 +1005,9 @@ static void saving(void)
     CHECK(f >= 0 && files[f].size == 512);
     /* The layout itself, so that no compiler or later change moves it. */
     const uint8_t *d = files[f].data;
-    CHECK(!memcmp(d, "N2OS\1\0\164\0", 8) && d[8] == 2 && d[12] == N2O_EASY && d[26] == 17 && d[27] == 0);
+    CHECK(!memcmp(d, "N2OS\2\0\170\0", 8) && d[8] == 2 && d[12] == N2O_EASY && d[26] == 17 && d[27] == 0);
     CHECK(d[52] == 0x87 && d[53] == 0xD6 && d[54] == 0x12 && d[55] == 0 && d[56] == 29 && !memcmp(d + 58, "XYZ", 3));
+    CHECK(d[124] == 0 && d[125] == 1 && d[126] == 0 && d[127] == 1 && !d[128]);
     n2o_menu_init(&back, &pack);
     CHECK(back.save_problem == N2O_SAVE_GOOD && same_saved(&back, &changed) && back.buttons[1][9] == 0);
 
@@ -940,10 +1046,12 @@ static void saving(void)
     wild.music_volume = 255;
     wild.scores[3].score = 9000000;
     wild.scores[2].name[1] = '%';
+    wild.old_walls = 200;
     CHECK(n2o_save_write(&wild, NULL));
     n2o_menu_init(&back, &pack);
     CHECK(back.save_problem == N2O_SAVE_GOOD && back.options.lens == 0 && back.best_stage == 30 && back.setup[0] == 0 && back.ship[0] == 0);
-    CHECK(back.music_volume == 31 && back.scores[3].score <= back.scores[2].score && !back.scores[2].name[1]);
+    CHECK(back.music_volume == 31 && back.scores[3].score <= back.scores[2].score && !back.scores[2].name[1] && back.old_walls == 1);
+    old_saves(f, &first);
     printf("ok    menu save       round trip, 316 wrong bits, wrong sizes, nonsense\n");
 }
 

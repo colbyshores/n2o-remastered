@@ -36,7 +36,7 @@ typedef enum {                              /* 80090624, numbers of 8006761C */
     N2O_PAGE_LOAD_SETUP = 0x12, N2O_PAGE_SOUND = 0x13, N2O_PAGE_FEATURES = 0x14, N2O_PAGE_KILL_BONUS = 0x15,
     N2O_PAGE_ENTER_BONUS = 0x16, N2O_PAGE_NAME = 0x17, N2O_PAGE_HIGH_SCORES = 0x18, N2O_PAGE_TO_MAIN = 0x19,
     N2O_PAGE_COMPLETE = 0x1A, N2O_PAGE_SAVE_SCORES = 0x1B, N2O_PAGE_FADE_OUT = 0x1D, N2O_PAGE_FADE_IN = 0x1E,
-    N2O_PAGE_TITLE = 0x40, N2O_PAGE_PAUSED = 0x41, N2O_PAGE_PORT = 0x42, N2O_PAGE_NONE = 0xFF      /* new: outside the original's page switch */
+    N2O_PAGE_TITLE = 0x40, N2O_PAGE_PAUSED = 0x41, N2O_PAGE_PORT = 0x42, N2O_PAGE_LOOK = 0x43, N2O_PAGE_NONE = 0xFF      /* new: outside the original's page switch */
 } n2o_page;
 
 typedef struct n2o_score_line { char name[12]; int32_t score; uint8_t stage, ship, unused[2]; } n2o_score_line;
@@ -89,6 +89,7 @@ typedef struct n2o_menu {
     uint16_t hold;                          /* 420 steps Select and Start have been held */
     uint16_t pad_held[2], pad_pressed[2];   /* the raw controller, for START and SELECT */
     uint32_t clock;                         /* steps since the program began */
+    uint8_t old_textures, old_models, old_walls, old_motion;    /* 1: the original's look, SPEC.md 5.8; app.c follows them */
 } n2o_menu;
 
 typedef enum { N2O_PAUSE_PLAIN, N2O_PAUSE_QUIT_ASK, N2O_PAUSE_QUIT_SURE, N2O_PAUSE_PANEL } n2o_pause_mode;

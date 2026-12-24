@@ -1,4 +1,5 @@
 /* The 3DS platform layer: memory split, services, files, pad, clock, log, and the apt loop. */
+#include "n2o/bench.h"
 #include "n2o/math.h"
 #include "n2o/platform.h"
 #include "hw_loop.h"
@@ -249,13 +250,13 @@ static n2o_pad read_pad(bool extra_buttons)
 }
 
 /* ---- test settings ----
- * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture as in
- * n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
+ * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, bench
+ * as in n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
 static bool test_hold;
 
 static void read_test_config(n2o_config* config)
 {
-    static char script[128], capture[128];
+    static char script[128], capture[128], lod[64], look[8];
     char line[192];
     FILE* file = fopen(SD_DIR "n2o_test.cfg", "r");
     if (!file)
@@ -273,6 +274,9 @@ static void read_test_config(n2o_config* config)
         else if (!strcmp(line, "hold")) test_hold = atoi(value) != 0;
         else if (!strcmp(line, "script") && *value) { snprintf(script, sizeof script, "%s", value); config->script_path = script; }
         else if (!strcmp(line, "capture") && *value) { snprintf(capture, sizeof capture, "%s", value); config->capture_path = capture; }
+        else if (!strcmp(line, "lod") && *value) { snprintf(lod, sizeof lod, "%s", value); config->lod = lod; }
+        else if (!strcmp(line, "look") && *value) { snprintf(look, sizeof look, "%s", value); config->look = look; }
+        else if (!strcmp(line, "bench")) config->bench = atoi(value);
         else if (*value) plat_log("test: unknown setting %s", line);
     }
     fclose(file);
@@ -289,6 +293,8 @@ static uint64_t hw_deadline;
 static bool hw_time_is_up(void)
 {
     const uint64_t now = svcGetSystemTick();
+    if (N2O_HW_BENCH)                           /* it ends by itself */
+        return false;
     if (!hw_deadline)                           /* from the first frame, so loading does not count */
         hw_deadline = now + (uint64_t)N2O_HW_SECONDS * SYSCLOCK_ARM11;
     return now >= hw_deadline;
@@ -297,14 +303,48 @@ static bool hw_time_is_up(void)
 static bool hw_time_is_up(void) { return false; }
 #endif
 
+/* ---- the experiment with detailed insects (n2o/bench.h) ----
+ * `make HW=1 HW_BENCH=1`, or bench=1 in the test settings. The result goes to the log and to bench.txt. */
+#ifndef N2O_HW_BENCH
+#define N2O_HW_BENCH 0
+#endif
+#ifndef N2O_HW_BUILD
+#define N2O_HW_BUILD "not-a-hardware-build"
+#endif
+static FILE* bench_file;
+static void bench_line(const char* text)
+{
+    plat_log("%s", text);
+    if (bench_file)
+        fprintf(bench_file, "%s\n", text);
+}
+
+static bool bench_result(bool new_model)
+{
+    bench_file = fopen(SD_DIR "bench.txt", "w");
+    bench_line(new_model ? "bench: New 3DS, 804 MHz" : "bench: Old 3DS, 268 MHz");
+    const bool all = n2o_bench_report(bench_line);
+    bench_line(all ? "RESULT COMPLETE " N2O_HW_BUILD : "RESULT INCOMPLETE " N2O_HW_BUILD);
+    if (bench_file)
+        fclose(bench_file);
+    bench_file = NULL;
+    return all;
+}
+
 /* ---- the loop ---- */
 
 typedef struct { uint64_t since, last, cpu, worst; uint32_t frames; } frame_stats;
 
-static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_totals* sum)
+static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_totals* sum, bool bench)
 {
     rd_c3d_totals t;
     rd_c3d_stats(&t);
+    if (bench) {
+        n2o_bench_add(&(n2o_bench_sample){ .cpu_us = (uint32_t)ticks_to_us(end - start - t.wait_ticks), .gpu_us = t.gpu_us,
+            .frame_us = s->last ? (uint32_t)ticks_to_us(start - s->last) : 0, .linear_kb = linearSpaceFree() / 1024u, .dropped = t.dropped });
+        s->last = start;
+        return;
+    }
     if (s->last && start - s->last > s->worst)
         s->worst = start - s->last;
     s->last = start;
@@ -332,16 +372,18 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
     memset(sum, 0, sizeof *sum);
 }
 
-static void run(bool extra_buttons)
+static void run(bool extra_buttons, bool bench)
 {
     frame_stats stats = { .since = svcGetSystemTick() };
     rd_c3d_totals sum = { 0 };
     while (aptMainLoop()) {
         C3D_FrameSync();        /* start every frame at a vblank: the core's clock then steps evenly */
         const uint64_t start = svcGetSystemTick();
+        if (bench)
+            rd_c3d_force_stereo(n2o_bench_stereo());
         const n2o_pad pads[2] = { read_pad(extra_buttons) };
         const bool more = n2o_app_frame(pads);
-        count_frame(&stats, start, svcGetSystemTick(), &sum);
+        count_frame(&stats, start, svcGetSystemTick(), &sum, bench);
         if (!more || hw_time_is_up())
             break;
     }
@@ -405,14 +447,20 @@ int main(void)
     read_test_config(&config);
 #ifdef N2O_HW_SECONDS
     config.start_level = N2O_HW_LEVEL;
+    config.bench = N2O_HW_BENCH;
+    config.lod = N2O_HW_LOD[0] ? N2O_HW_LOD : NULL;
+    plat_log("hw: chain of detailed insects %s", config.lod ? config.lod : "of the target");
     plat_log("hw: build %s, %d seconds, level %d, stereo %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,
              N2O_HW_STEREO ? "forced" : "by the slider");
 #endif
 
+    bool complete = true;
     const bool started = n2o_app_init(&config);
     if (started) {
         plat_log("ready: linear %lu KB free", (unsigned long)linearSpaceFree() / 1024);
-        run(extra_buttons);
+        run(extra_buttons, config.bench != 0);
+        if (config.bench)
+            complete = bench_result(new_model);
     } else {
         show_failure();
     }
@@ -426,8 +474,9 @@ int main(void)
     gfxExit();
     plat_log("exit: %s", started ? "clean" : "failed to start");
 #ifdef N2O_HW_SECONDS
-    plat_log("RESULT COMPLETE %s", N2O_HW_BUILD);
+    plat_log("RESULT %s %s", complete && (started || !N2O_HW_BENCH) ? "COMPLETE" : "INCOMPLETE", N2O_HW_BUILD);
 #endif
+    (void)complete;
     if (log_file)
         fclose(log_file);
     log_file = NULL;

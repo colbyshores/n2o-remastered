@@ -3,6 +3,7 @@
 #define N2O_GAME_VIEW_H
 
 #include "n2o/game/state.h"
+#include "n2o/look.h"
 #include "n2o/render.h"
 #include "n2o/tube.h"
 
@@ -24,6 +25,12 @@ typedef struct n2o_art n2o_art;
 bool n2o_art_load(const n2o_pack *pack);                    /* once */
 bool n2o_art_level(const n2o_game *g);                      /* after n2o_level_load, between frames */
 void n2o_art_free(void);
+/* Changes the look, between frames; what it needs is loaded and the rest freed. Walls take effect with the next
+ * n2o_art_level. True: that is needed now. Before n2o_art_load it only says what to load. */
+bool n2o_art_look(const n2o_look *look);
+/* What the pack does not have, so that the other set is shown whatever the player chose. */
+enum { N2O_LOOK_NO_OLD_TEXTURES = 1, N2O_LOOK_NO_DETAILED_MODELS = 2 };
+unsigned n2o_look_missing(void);
 
 /* Effects live in the view, fed by each step's events, never in the game. */
 void n2o_view_reset(void);                                  /* new level: forget them */

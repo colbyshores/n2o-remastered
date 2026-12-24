@@ -161,6 +161,18 @@ class Tree(unittest.TestCase):
             path.write_text(bad)
             self.assertIn("F1", self.new_rules(), bad)
 
+    def test_G1_shader_outputs(self):
+        for tree in gates.PORT_TREES:
+            (self.root / tree).unlink(missing_ok=True)
+        path = self.root / "n2o_3ds/a.v.pica"
+        path.parent.mkdir()
+        head = ".out pos position\n.out uv texcoord0\n.proc main\n"
+        path.write_text(head + "\tdp4 pos.x, a, b\n\tdp4 pos.y, a, b\n\tmov pos.zw, b\n\tmov uv, b ; mov uv.x, c\n")
+        self.assertEqual(self.new_rules(), set())
+        for bad in ("\tmov pos, a\n\tmov uv.xy, b\n", "\tmov pos, a\n\tmov uv, b\n\tmov uv.x, c\n", "\tmov pos, a\n"):
+            path.write_text(head + bad)
+            self.assertIn("G1", self.new_rules(), bad)
+
     def test_H0_corpus_names_a_ghost(self):
         path = self.root / gates.CORPUS
         data = json.loads(path.read_text(encoding="utf-8"))
