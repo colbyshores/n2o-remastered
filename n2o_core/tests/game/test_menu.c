@@ -376,7 +376,7 @@ static void to_main(void)
 
 static void option_page(int line, n2o_page page, const char *name)
 {
-    wheel_to(1, 7, line);
+    wheel_to(1, 8, line);
     press(N2O_PAD_CROSS);
     ON(page);
     look(name);
@@ -721,13 +721,27 @@ static void update_note(void)
     n2o_test_update = (n2o_update){ N2O_UPDATE_NONE, 0 };
 }
 
+/* The last line of the options ends the program. */
+static void quit_line(void)
+{
+    to_main();
+    wheel_to(0, 8, 5);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_OPTIONS);
+    wheel_to(1, 8, 7);
+    look("options, quit");
+    CHECK(n2o_menu_running(&menu));
+    press(N2O_PAD_CROSS);
+    CHECK(!n2o_menu_running(&menu));
+}
+
 static void credits(void)
 {
     to_main();
     wheel_to(0, 8, 5);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_OPTIONS);
-    wheel_to(1, 7, 4);
+    wheel_to(1, 8, 4);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_CREDITS);
     int steps = 0;
@@ -1552,6 +1566,7 @@ int main(void)
     option_pages();
     cheat_game();
     update_note();
+    quit_line();
     network_page();
     controller();
     credits();

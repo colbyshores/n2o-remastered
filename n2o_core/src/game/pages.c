@@ -12,13 +12,13 @@
 
 /* ---------------------------------------------------------------- the wheel */
 
-enum { WHEEL_MOVE = 10, WHEEL_CAUGHT = 0x45, WHEEL_GAP = 512, MAIN_LINES = 8, OPTION_LINES = 7 };
+enum { WHEEL_MOVE = 10, WHEEL_CAUGHT = 0x45, WHEEL_GAP = 512, MAIN_LINES = 8, OPTION_LINES = 8 };
 /* Main menu 800904E8 and options 800905E4, without the set-ups on the memory card and the television's edges; the
  * credits have moved to the options, for the network. The wheel
  * keeps the original's eight places; it turns past the empty ones. 0: words of the port's own.
  * The cheats were behind the page of codes. */
 static const uint16_t k_main[MAIN_LINES] = { 122, 123, 124, 125, 126, 127, 173, 0 };
-static const uint16_t k_options[OPTION_LINES] = { 128, 133, 134, 130, 340, 0, 0 };
+static const uint16_t k_options[OPTION_LINES] = { 128, 133, 134, 130, 340, 0, 0, 0 };
 
 int n2o_wheel_line(const n2o_menu *m, int which, int lines)
 {
@@ -63,7 +63,7 @@ static void wheel_build(const n2o_menu *m, const menu_ink *ink, int which, const
             int light = (angle + 0x800) & 0xFFF;
             light = (light > 0x7FF ? 0xFFF - light : light) >> 4;       /* 0-127, brightest at the right */
             const uint32_t c = (uint32_t)(light / 2 + 28);
-            const char *text = line[i] ? n2o_text(line[i]) : !which ? "Network game" : i == OPTION_LINES - 1 ? "Cheats" : "Port options";
+            const char *text = line[i] ? n2o_text(line[i]) : !which ? "Network game" : i == OPTION_LINES - 1 ? "Quit N2O" : i == OPTION_LINES - 2 ? "Cheats" : "Port options";
             n2o_ink_box(ink, text, 64.0f * wheel_wave(angle + 1024), 112.0f - 64.0f * wheel_wave(angle), i == chosen ? 0x808080 : c * 2 | c << 8 | c << 16);
         }
     n2o_ink_arrow(ink, ARROW_UP, 64.0f, 98.0f);
@@ -102,12 +102,16 @@ static void main_step(n2o_menu *m, const menu_keys *k)
 
 static void options_step(n2o_menu *m, const menu_keys *k)
 {
-    static const uint8_t k_to[OPTION_LINES] = { N2O_PAGE_MAIN, N2O_PAGE_SOUND, N2O_PAGE_FEATURES, N2O_PAGE_CONTROLS, N2O_PAGE_CREDITS, N2O_PAGE_PORT, N2O_PAGE_CHEATS };
+    static const uint8_t k_to[OPTION_LINES] = { N2O_PAGE_MAIN, N2O_PAGE_SOUND, N2O_PAGE_FEATURES, N2O_PAGE_CONTROLS, N2O_PAGE_CREDITS, N2O_PAGE_PORT, N2O_PAGE_CHEATS, N2O_PAGE_NONE };
     n2o_wheel_step(m, 1, OPTION_LINES, (k->held[0] & KEY_UP) != 0, (k->held[0] & KEY_DOWN) != 0);
     m->row = (int16_t)n2o_wheel_line(m, 1, OPTION_LINES);
     if (keys_any(k) & KEY_BACK)
         n2o_menu_go(m, N2O_PAGE_MAIN, SOUND_BACK);
-    else if ((keys_any(k) & KEY_YES) && m->row >= 0)
+    else if ((keys_any(k) & KEY_YES) && m->row == OPTION_LINES - 1) {
+        n2o_save_write(m, NULL);            /* the program ends: to the HOME Menu on a 3DS */
+        n2o_sound_menu(SOUND_BACK);
+        m->ended = 1;
+    } else if ((keys_any(k) & KEY_YES) && m->row >= 0)
         n2o_menu_go(m, (n2o_page)k_to[m->row], SOUND_BACK);
 }
 

@@ -40,7 +40,9 @@ from cgfx.txob import TextureFormat                                         # no
 
 # ---------------------------------------------------------------- the picture. The camera is the menu's: pycgfx/banner-camera.gltf
 CAMERA_Y, CAMERA_Z, FIELD, ASPECT = 1.0, 44.786, 0.523599, 400 / 240
-LOGO_Z, LOGO_WIDE, LOGO_TOP = -7.0, 0.58, 0.075       # depth; of the picture's width; from its top. Behind the beetle
+# On a New 3DS the menu cut the logo off above 0.16 of the picture (its own bar lies there). The logo was 0.54 high from 0.075;
+# a third smaller it is 0.36, from 0.20 to 0.56, which keeps it clear of that and of the beetle. Owner's photo, 2026-12-24.
+LOGO_Z, LOGO_WIDE, LOGO_TOP = -7.0, 0.58 * 0.67, 0.20       # depth; of the picture's width; from its top. Behind the beetle
 BEETLE = 8                                          # model number: 4 yellow, 8 red, 9 blue
 BEETLE_LONG = 17.5                                  # head to tail; the camera sees 40 x 24 there
 BEETLE_AT = 0.745                                   # height of its middle in the picture, from the top
