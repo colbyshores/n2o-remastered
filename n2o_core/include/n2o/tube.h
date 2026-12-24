@@ -47,7 +47,7 @@ typedef struct {
     int shape;                               /* the cross-section whose outline changes; -1: none */
     int bend_first, bend_end;                /* segments whose rings turn against each other; equal: none */
     uint16_t wave;                           /* bit i: point i of every ring wobbles */
-    bool lit;                                /* light goes beside the mesh (rd_mesh_light), also if nothing moves; detail 1 or 2 */
+    bool lit;                                /* light goes beside the mesh (rd_mesh_light), also if nothing moves */
 } n2o_tube_motion;
 #define N2O_TUBE_NO_VERTEX 0xFFFFu           /* an open panel */
 #define N2O_TUBE_BLOCK 4                     /* bent segments that share a draw, from bend_first on */
@@ -55,13 +55,14 @@ typedef struct {
 typedef struct {
     const n2o_level* level;                  /* must stay as it was while the tube is in use */
     n2o_tube_motion motion;
-    int detail;                              /* at most 2 when it moves or is `lit` */
+    int detail;                              /* at most 2 when it moves */
     n2o_outline outline[16];                 /* of the shapes as loaded */
     n2o_mesh mesh[N2O_TUBE_MAX_MESHES];
     n2o_vec3 origin[N2O_SEGMENTS_MAX / N2O_TUBE_CHUNK];     /* vertices are relative to their chunk's */
     n2o_tube_range range[N2O_TUBE_MAX_RANGES];
     int range_count;
-    uint16_t vertex[N2O_SEGMENTS_MAX][N2O_TUBE_SIDES];      /* a tube that moves or is `lit`, all in mesh[0]: the first of each panel's */
+    uint16_t vertex[N2O_SEGMENTS_MAX][N2O_TUBE_SIDES];      /* a tube that moves or is `lit`: the first of each panel's */
+    uint8_t mesh_of[N2O_SEGMENTS_MAX];                      /* and which mesh[] a segment is in */
 } n2o_tube;
 
 /* walls[]: tile number -> texture and rectangle; handles[] are indexed by n2o_image_ref.texture. detail 1, 2 or 4; 1 is

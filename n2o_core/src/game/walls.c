@@ -1,14 +1,10 @@
-/* Module 6: the walls. They are one mesh (tube.c), and light on them lies beside it, one value for each vertex. Only on
- * Linux's finest walls it is drawn over them with the same pictures, added or taken away, so that the result is the
- * original's: picture x (faded colour + light). Panels that
- * move are one mesh too, moved in the vertex shader (render.h): here is worked out by how much, and their light goes into
- * the mesh itself. With n2o_walls_by_cpu, for tests, they are made anew each frame instead, light included. */
+/* Module 6: the walls. They are one mesh (tube.c), and light on them lies beside it, one value for each vertex, so that the
+ * result is the original's: picture x (faded colour + light). Those that move are moved by the vertex shader. */
 #include "view_local.h"
 
 #include <string.h>
 
 enum { RINGS = N2O_TUBE_VIEW + 1 + VIEW_BEHIND, SIDES = N2O_TUBE_SIDES };
-#define LIGHT_LIFT 0.988f                   /* the lit copy hangs this close to the axis, clear of the wall itself */
 #define LEAST 1.5f                          /* light too weak to be seen */
 
 /* Light at ring r (0 = the first that is drawn, c->behind before the camera's own) and point i. */
@@ -526,8 +522,6 @@ typedef struct { float at[PLACES + 1][3]; } point_row;                          
 typedef struct { uint8_t at[PLACES + 1][4]; } color_row;
 
 static float cut_shape[16][PLACES][2];      /* the outlines at those places, x right and y down */
-static float still[N2O_SEGMENTS_MAX + 1][2][PLACES][3];     /* a tube that does not move: rows for light, by chunk origin */
-static bool all_still;
 
 /* What the vertex shader needs of this moment, for each view; read until the end of the frame. */
 enum { BENT_SEGMENTS = 40, BENT_ROWS = BENT_SEGMENTS * 2 + 1 + N2O_WALL_ROWS };
@@ -560,11 +554,11 @@ static void find_bent_rows(const view_ctx *c)
     }
 }
 
-static void place_row(const n2o_level *l, int k, float half, const n2o_frame *f, float lift, float out[][3])
+static void place_row(const n2o_level *l, int k, float half, const n2o_frame *f, float out[][3])
 {
     const int next = k + 1 < l->segments ? k + 1 : 0;
     const float (*a)[2] = cut_shape[l->segment[k].shapes & 15], (*b)[2] = cut_shape[l->segment[next].shapes & 15];
-    const float s0 = n2o_ring_scale(&l->segment[k]), scale = (s0 + (n2o_ring_scale(&l->segment[next]) - s0) * half) * lift;
+    const float s0 = n2o_ring_scale(&l->segment[k]), scale = (s0 + (n2o_ring_scale(&l->segment[next]) - s0) * half);
     for (int i = 0; i < PLACES; i++) {
         const float x = (a[i][0] + (b[i][0] - a[i][0]) * half) * scale, y = (a[i][1] + (b[i][1] - a[i][1]) * half) * scale;
         out[i][0] = f->pos.x + f->right.x * x - f->up.x * y;
@@ -577,7 +571,6 @@ static void place_row(const n2o_level *l, int k, float half, const n2o_frame *f,
 void n2o_walls_level(void)
 {
     n2o_art *a = &n2o_the_art;
-    const n2o_level *l = a->tube.level;
     for (int s = 0; s < 16; s++)
         flatten(&a->tube.outline[s]);
     for (int s = 0; s < 16; s++)
@@ -585,43 +578,14 @@ void n2o_walls_level(void)
     const n2o_tube_motion *m = &a->tube.motion;
     if (m->shape >= 0)
         memcpy(loaded_shape, cut_shape[m->shape], sizeof loaded_shape);
-    all_still = true;
-    for (int k = 0; k < l->segments; k++)
-        all_still = all_still && !m->moves[k];
-    for (int k = 0; all_still && !m->lit && k <= l->segments; k++)
-        for (int half = 0; half < (k < l->segments ? 2 : 1); half++) {
-            n2o_frame f = half ? n2o_level_frame(l, k, 0.5f) : l->frame[k];
-            f.pos = n2o_sub(f.pos, a->tube.origin[(k < l->segments ? k : k - 1) / N2O_TUBE_CHUNK]);
-            place_row(l, k < l->segments ? k : 0, (float)half * 0.5f, &f, LIGHT_LIFT, still[k][half]);
-        }
 }
 
 /* Ring `ring`, counted on from the camera's lap, or half a segment past it. */
-static void find_row(const view_ctx *c, int ring, int half, float lift, point_row *out)
+static void find_row(const view_ctx *c, int ring, int half, point_row *out)
 {
     const n2o_level *l = &c->now->data->level;
-    const int k = ring < l->segments ? ring : ring - l->segments;
-    if (all_still) {
-        const n2o_vec3 origin = n2o_the_art.tube.origin[k / N2O_TUBE_CHUNK];
-        const float (*from)[3] = still[k][half];
-        if (ring < l->segments) {
-            const n2o_vec3 by = n2o_sub(origin, c->origin);
-            for (int i = 0; i < PLACES; i++) {
-                out->at[i][0] = from[i][0] + by.x;
-                out->at[i][1] = from[i][1] + by.y;
-                out->at[i][2] = from[i][2] + by.z;
-            }
-        } else
-            for (int i = 0; i < PLACES; i++) {
-                const n2o_vec3 p = n2o_sub(n2o_mat_point(&l->lap, n2o_add(origin, n2o_v3(from[i][0], from[i][1], from[i][2]))), c->origin);
-                out->at[i][0] = p.x;
-                out->at[i][1] = p.y;
-                out->at[i][2] = p.z;
-            }
-    } else {
-        const n2o_frame f = n2o_ctx_path(c, ((float)ring + (float)half * 0.5f) * (float)N2O_SEGMENT);
-        place_row(l, k, (float)half * 0.5f, &f, lift, out->at);
-    }
+    const n2o_frame f = n2o_ctx_path(c, ((float)ring + (float)half * 0.5f) * (float)N2O_SEGMENT);
+    place_row(l, ring < l->segments ? ring : ring - l->segments, (float)half * 0.5f, &f, out->at);
     memcpy(out->at[PLACES], out->at[0], sizeof out->at[0]);
 }
 
@@ -640,10 +604,8 @@ static void add_wave(point_row *row, const n2o_vec3 *a, const n2o_vec3 *b)
     }
 }
 
-/* ---- colours of a ring: as they are with light, and what light adds and takes. 128 in the fourth: solid. */
-typedef struct { color_row now, more, less; } tint;
-
-static void find_tint(const view_ctx *c, int r, int k, bool whole, tint *out)
+/* The colours of a ring with light. */
+static void find_tint(const view_ctx *c, int r, int k, color_row *out)
 {
     const n2o_panel *p = c->now->data->level.panel[k];
     /* rings behind the camera are as dark as its own */
@@ -651,22 +613,14 @@ static void find_tint(const view_ctx *c, int r, int k, bool whole, tint *out)
     for (int i = 0; i < SIDES; i++) {
         const float by = p[i].flags & N2O_PANEL_BRIGHT ? 1.0f : fade;
         for (int n = 0; n < 3; n++) {
-            const float base = (float)p[i].color[n] * by;
-            float lit = base * light.times[r][i][n] + light.add[r][i][n];
-            lit = lit > 255.0f ? 255.0f : lit;
-            if (whole)
-                out->now.at[i * 2][n] = (uint8_t)lit;
-            out->more.at[i * 2][n] = lit > base + LEAST ? (uint8_t)(lit - base) : 0;
-            out->less.at[i * 2][n] = lit < base - LEAST ? (uint8_t)(base - lit) : 0;
+            const float lit = (float)p[i].color[n] * by * light.times[r][i][n] + light.add[r][i][n];
+            out->at[i * 2][n] = (uint8_t)(lit > 255.0f ? 255.0f : lit);
         }
     }
-    color_row *rows[3] = { &out->more, &out->less, &out->now };
-    for (int m = 0; m < (whole ? 3 : 2); m++) {
-        memcpy(rows[m]->at[PLACES], rows[m]->at[0], 3);
-        for (int i = 1; i < PLACES; i += 2)
-            for (int n = 0; n < 3; n++)
-                rows[m]->at[i][n] = (uint8_t)((rows[m]->at[i - 1][n] + rows[m]->at[i + 1][n]) >> 1);
-    }
+    memcpy(out->at[PLACES], out->at[0], 3);
+    for (int i = 1; i < PLACES; i += 2)
+        for (int n = 0; n < 3; n++)
+            out->at[i][n] = (uint8_t)((out->at[i - 1][n] + out->at[i + 1][n]) >> 1);
 }
 
 static void mean_colors(const color_row *a, const color_row *b, color_row *out)
@@ -676,18 +630,12 @@ static void mean_colors(const color_row *a, const color_row *b, color_row *out)
             out->at[i][n] = (uint8_t)((a->at[i][n] + b->at[i][n]) >> 1);
 }
 
-static bool any_light(const color_row *a, const color_row *b, int i)
-{
-    const uint8_t *p = a->at[i], *q = a->at[i + 2], *v = b->at[i], *w = b->at[i + 2];
-    return (p[0] | p[1] | p[2] | q[0] | q[1] | q[2] | v[0] | v[1] | v[2] | w[0] | w[1] | w[2]) != 0;
-}
-
 /* Panel i of segment k, cut `n` x n, out of n + 1 rows of points and colours. */
-static void make_panel(const view_ctx *c, int k, int i, const point_row *const rows[3], const color_row *const colors[3], n2o_blend blend, int n)
+static void make_panel(const view_ctx *c, int k, int i, const point_row *const rows[3], const color_row *const colors[3], int n)
 {
     const n2o_panel *panel = &c->now->data->level.panel[k][i];
     const n2o_image_ref *ref = &n2o_the_art.wall[n2o_tile_now(panel->tile, c->now->tile_phase)];
-    n2o_vertex *v = n2o_shape_grid(n, ref->texture < ART_TEXTURES ? n2o_the_art.texture[ref->texture] : 0, blend);
+    n2o_vertex *v = n2o_shape_grid(n, ref->texture < ART_TEXTURES ? n2o_the_art.texture[ref->texture] : 0, N2O_BLEND_OPAQUE);
     if (!v)
         return;
     const int apart = n == 2 ? 1 : 2;
@@ -717,7 +665,7 @@ static void find_waves(const view_ctx *c, float phase, n2o_vec3 out[RINGS][SIDES
     const bool floor_only = g->tube_mode == N2O_TUBE_LIQUID_FLOOR;
     for (int r = 0; r < RINGS; r++) {
         point_row row;
-        find_row(c, light.first + r, 0, 1.0f, &row);
+        find_row(c, light.first + r, 0, &row);
         for (int i = 0; i < SIDES; i++)
             out[r][i] = floor_only && (i < 1 || i > 5) ? n2o_v3(0.0f, 0.0f, 0.0f)
                       : wobble(c, n2o_v3(row.at[i * 2][0], row.at[i * 2][1], row.at[i * 2][2]), phase);
@@ -738,71 +686,42 @@ static void add_fine_wave(const view_ctx *c, float phase, point_row *row)
     }
 }
 
-/* Light on a tube still in all its parts, laid over it; with n2o_walls_by_cpu also the panels that move, whole. */
+/* n2o_walls_by_cpu: every panel anew, whole. */
 static void make_rows(view_ctx *c)
 {
     const n2o_game *g = c->now;
-    const n2o_art *a = &n2o_the_art;
-    const int cut = a->tube.detail > 2 ? 2 : a->tube.detail;
+    const int cut = n2o_the_art.tube.detail > 2 ? 2 : n2o_the_art.tube.detail;
     const bool water = g->tube_mode == N2O_TUBE_WATER || g->tube_mode == N2O_TUBE_LIQUID_FLOOR;
-    static tint tints[RINGS];
-    static n2o_vec3 waves[RINGS][SIDES];
-    static point_row points[3];
-    static color_row between[3];
     const bool fine = water && n2o_walls_by_cpu == 2, shared = water && !fine;
     const float phase = n2o_mix16(c->before->play_steps, g->play_steps, c->t, 4);
+    static n2o_vec3 waves[RINGS][SIDES];
+    static point_row points[3];
+    static color_row tints[2], between;
     if (shared)
         find_waves(c, phase, waves);
-    int tinted = -1, placed = -1;           /* the last ring whose colours are known, and whose points are in points[cut] */
-    float lifted = 0.0f;
     for (int r = 0; r < N2O_TUBE_VIEW + c->behind; r++) {
-        const int k = (light.first + r) % g->segments, next = (k + 1) % g->segments;
-        const bool moving = a->tube.motion.moves[k] != 0;
-        if (!moving && !light.any[r] && !light.any[r + 1])
-            continue;
-        if (tinted < r)
-            find_tint(c, r, k, !all_still, &tints[r]);
-        find_tint(c, r + 1, next, !all_still, &tints[r + 1]);
-        tinted = r + 1;
-
-        const float lift = moving ? 1.0f : LIGHT_LIFT;
-        if (placed == r && lifted == lift)
+        const int k = (light.first + r) % g->segments;
+        if (r) {
             points[0] = points[cut];
-        else {
-            find_row(c, light.first + r, 0, lift, &points[0]);
-            if (shared)
-                add_wave(&points[0], waves[r], NULL);
+            tints[0] = tints[1];
         }
-        if (cut == 2) {
-            find_row(c, light.first + r, 1, lift, &points[1]);
+        for (int i = r ? 1 : 0; i <= cut; i++) {
+            const bool half = i == 1 && cut == 2;
+            find_row(c, light.first + r + (i == cut), half, &points[i]);
             if (shared)
-                add_wave(&points[1], waves[r], waves[r + 1]);
+                add_wave(&points[i], waves[r + (i == cut)], half ? waves[r + 1] : NULL);
+            else if (fine)
+                add_fine_wave(c, phase, &points[i]);
         }
-        find_row(c, light.first + r + 1, 0, lift, &points[cut]);
-        if (shared)
-            add_wave(&points[cut], waves[r + 1], NULL);
-        for (int i = placed == r && lifted == lift ? 1 : 0; fine && i <= cut; i++)
-            add_fine_wave(c, phase, &points[i]);
-        placed = r + 1;
-        lifted = lift;
-
+        if (!r)
+            find_tint(c, r, k, &tints[0]);
+        find_tint(c, r + 1, (k + 1) % g->segments, &tints[1]);
+        mean_colors(&tints[0], &tints[1], &between);
         const point_row *const rows[3] = { &points[0], &points[1], &points[2] };
-        const tint *t0 = &tints[r], *t1 = &tints[r + 1];
-        const color_row *ends[3][2] = { { &t0->more, &t1->more }, { &t0->less, &t1->less }, { &t0->now, &t1->now } };
-        static const n2o_blend k_blend[3] = { N2O_BLEND_ADD, N2O_BLEND_SUB, N2O_BLEND_OPAQUE };
-        for (int layer = moving ? 2 : 0; layer < (moving ? 3 : 2); layer++) {
-            const color_row *near_end = ends[layer][0], *far_end = ends[layer][1];
-            const color_row *const colors[3] = { near_end, cut == 2 ? &between[layer] : far_end, far_end };
-            bool ready = cut != 2;
-            for (int i = 0; i < SIDES; i++) {
-                if (g->data->level.panel[k][i].flags & N2O_PANEL_OPEN || (!moving && !any_light(near_end, far_end, i * 2)))
-                    continue;
-                if (!ready)
-                    mean_colors(near_end, far_end, &between[layer]);
-                ready = true;
-                make_panel(c, k, i, rows, colors, k_blend[layer], cut);
-            }
-        }
+        const color_row *const colors[3] = { &tints[0], cut == 2 ? &between : &tints[1], &tints[1] };
+        for (int i = 0; i < SIDES; i++)
+            if (!(g->data->level.panel[k][i].flags & N2O_PANEL_OPEN))
+                make_panel(c, k, i, rows, colors, cut);
     }
 }
 
@@ -838,6 +757,18 @@ static uint32_t find_glow(const view_ctx *c, int r, int k, glow_row *out)
     return lit;
 }
 
+/* Between four corners, however finely the panel is cut. */
+static void light_panel(int detail, const int16_t a[4], const int16_t b[4], const int16_t c[4], const int16_t d[4], int16_t (*to)[4])
+{
+    const float step = 1.0f / (float)detail;
+    for (int row = 0; row <= detail; row++)
+        for (int column = 0; column <= detail; column++, to++)
+            for (int n = 0; n < 4; n++) {
+                const float u = (float)column * step, v = (float)row * step;
+                to[0][n] = (int16_t)n2o_lerp(n2o_lerp((float)a[n], (float)b[n], u), n2o_lerp((float)c[n], (float)d[n], u), v);
+            }
+}
+
 static void light_mesh(const view_ctx *c)
 {
     const n2o_tube *t = &n2o_the_art.tube;
@@ -855,13 +786,18 @@ static void light_mesh(const view_ctx *c)
             next ^= 1;
         }
         const uint32_t lit = near_lit | far_lit;
-        const uint16_t *first = t->vertex[(k ? k : c->now->segments) - 1];      /* the panels before ring k */
+        const int before = (k ? k : c->now->segments) - 1;                      /* the panels before ring k */
+        const uint16_t *first = t->vertex[before];
         for (int i = 0; r && lit && i < SIDES; i++) {
             if (!(lit >> i & 3u) || first[i] == N2O_TUBE_NO_VERTEX)
                 continue;
-            int16_t (*to)[4] = rd_mesh_light(t->mesh[0], c->view, first[i], (uint32_t)((t->detail + 1) * (t->detail + 1)));
+            int16_t (*to)[4] = rd_mesh_light(t->mesh[t->mesh_of[before]], c->view, first[i], (uint32_t)((t->detail + 1) * (t->detail + 1)));
             if (!to)
                 return;
+            if (t->detail > 2) {
+                light_panel(t->detail, near_row->at[2 * i], near_row->at[2 * i + 2], far_row->at[2 * i], far_row->at[2 * i + 2], to);
+                continue;
+            }
             const int apart = 2 / t->detail;
             const int16_t (*a)[4] = &near_row->at[2 * i], (*b)[4] = &far_row->at[2 * i];
             for (int j = 0; j <= t->detail; j++, a += apart, b += apart, to++) {

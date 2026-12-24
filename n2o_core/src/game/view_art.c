@@ -382,8 +382,9 @@ static bool find_motion(const n2o_game *g, n2o_tube_motion *m)
     if (water && !m->skip)                  /* 800407E8: with a liquid floor only points 1 to 5 */
         m->wave = g->tube_mode == N2O_TUBE_WATER ? 0xFFFF : 0x003E;
     for (int k = 0; k < g->segments; k++) {
-        m->moves[k] = n2o_walls_by_cpu == 3 || water || (s[k].shapes & 15) == m->shape || s[k].shapes >> 4 == m->shape || (k >= m->bend_first && k < m->bend_end);
-        any |= m->moves[k];
+        const bool own = water || (s[k].shapes & 15) == m->shape || s[k].shapes >> 4 == m->shape || (k >= m->bend_first && k < m->bend_end);
+        m->moves[k] = own || m->skip;
+        any |= own;
     }
     return any;
 }
@@ -412,7 +413,7 @@ bool n2o_art_level(const n2o_game *g)
         detail = g->split ? 1 : 2;          /* the shader knows 32 places of an outline (render.h); split: as it always was */
     if (a->look.walls)
         detail = 1;
-    motion.lit = detail <= 2 && !motion.skip;   /* a finer tube, on Linux, gets its light laid over it */
+    motion.lit = !motion.skip;
     a->level_ready = n2o_tube_build_detail(&a->tube, l, a->wall, a->texture, detail, &motion);
     n2o_lod_forget();
     if (!a->level_ready)

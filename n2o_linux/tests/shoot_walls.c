@@ -1,6 +1,5 @@
 /* The five tunnels that move by themselves, and some that do not, drawn twice, offscreen: moved by the vertex shader, as the game does, and made
- * anew by the CPU each frame, as it did before (n2o_walls_by_cpu); on still ones every
- * panel is made anew with its light in it, as the original did. The same play, so the same light on the walls.
+ * anew by the CPU each frame, as it did before (n2o_walls_by_cpu). The same play, so the same light on the walls.
  *
  *   shoot_walls DATA_DIR check              fails when the two differ by more than rounding explains
  *   shoot_walls DATA_DIR OUT_DIR [STAGE]    every moment as OUT_DIR/STAGE-LOOK-MOMENT.ppm: shader, CPU, difference x 8 */
@@ -175,14 +174,15 @@ int main(int argc, char **argv)
         for (int kind = 0; kind < 3; kind++) {                              /* rounded, flat, split screen */
             const int stage = k_stage[s].stage;
             const bool wave = k_stage[s].what[0] == 'w' || k_stage[s].what[0] == 'l';
-            if ((only && only != stage) || (checking && kind == 2 && stage > 15) || (kind == 2 && !strcmp(k_stage[s].what, "still")))      /* whole: coarser when split */
+            /* Still walls are cut 2x2 in split screen too: twice that is more than the CPU's walls have room for. */
+            const bool too_many = kind == 2 && !strcmp(k_stage[s].what, "still");
+            if ((only && only != stage) || (checking && ((kind == 2 && stage > 15) || too_many)))
                 continue;
             const n2o_look look = { .walls = kind == 1 };
             n2o_art_look(&look);
             static const char *const k_kind[3] = { "new", "original", "split" };
             /* A wobble worked out at every vertex differs from one shared between the original's points, where panels are cut. */
-            const bool still = !strcmp(k_stage[s].what, "still");
-            result results[2] = { { .what = still ? "whole" : "CPU", .by_cpu = still ? 3 : 1 }, { .what = "fine CPU", .by_cpu = 2 } };
+            result results[2] = { { .what = "CPU", .by_cpu = 1 }, { .what = "fine CPU", .by_cpu = 2 } };
             const int first = wave && checking ? 1 : 0, count = wave ? 2 - first : 1;
             play(stage, k_kind[kind], kind == 2 ? N2O_TWO_SPLIT : N2O_ONE_PLAYER, checking ? NULL : argv[2], results + first, count);
             for (int i = first; i < first + count; i++) {

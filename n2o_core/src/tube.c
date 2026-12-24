@@ -95,7 +95,7 @@ static n2o_frame row_frame(const n2o_level* l, int k, int step, int detail)
 
 static float mix(float a, float b, float t) { return t <= 0.0f ? a : t >= 1.0f ? b : a + (b - a) * t; }
 
-/* The original darkens the points of a panel, each by its own flag. Linux's finest tubes are drawn by whole panels instead. */
+/* The original darkens the points of a panel, each by its own flag. A tube without light is drawn by whole panels. */
 static bool by_point(const n2o_tube* t, int k) { return t->motion.lit || t->motion.moves[k]; }
 static bool bright_panel(const n2o_tube* t, int k, int i) { return t->level->panel[k][i].flags & N2O_PANEL_BRIGHT && !by_point(t, k); }
 static float darkens(const n2o_tube* t, int k, int moved, int i)
@@ -136,8 +136,10 @@ static void add_panel(builder* b, int k, int i, n2o_vec3 origin, const n2o_frame
     const float scale[2] = { n2o_ring_scale(&l->segment[k]), n2o_ring_scale(&l->segment[next]) };
     const int flip = panel->flip & 3;                /* mirrors: bit 0 left-right, bit 1 near-far */
     const uint32_t base = b->nv;
-    if (b->moving)
+    if (b->moving) {
         b->tube->vertex[k][i] = (uint16_t)base;
+        b->tube->mesh_of[k] = (uint8_t)b->meshes;
+    }
     for (int r = 0; r <= detail; r++) {
         const float v = (float)r / (float)detail, s = mix(scale[0], scale[1], v);
         const n2o_frame* f = bent ? &k_own : &frames[r];
@@ -246,8 +248,9 @@ bool n2o_tube_build_detail(n2o_tube* tube, const n2o_level* level, const n2o_ima
     tube->motion.shape = -1;
     if (motion)
         tube->motion = *motion;
-    const bool moving = !tube->motion.skip && (tube->motion.lit || tube->motion.shape >= 0 || tube->motion.wave || tube->motion.bend_first < tube->motion.bend_end);
-    const int most_detail = moving ? 2 : N2O_TUBE_MAX_DETAIL;
+    const bool moves = !tube->motion.skip && (tube->motion.shape >= 0 || tube->motion.wave || tube->motion.bend_first < tube->motion.bend_end);
+    const bool moving = moves || (tube->motion.lit && !tube->motion.skip);
+    const int most_detail = moves ? 2 : N2O_TUBE_MAX_DETAIL;
     tube->detail = detail < 1 ? 1 : detail > most_detail ? most_detail : detail;
     for (int s = 0; s < 16; s++) {
         float shape[16][2];

@@ -356,16 +356,14 @@ choice is made on a console, never from the emulator.
   before, at exactly those places, so nothing is approximated.
 - *Swing:* the vertices of the 33 segments that bend are kept in the axes of their own
   row. Uniforms place nine rows, so one draw covers four segments.
-- *Light* is not a layer over the walls: the mesh has a second vertex buffer with what
-  light adds or takes, and only lit panels are written each frame. The sum is the
-  original's, to the rounding. Still tunnels do the same. Only Linux's 4x4 walls keep
-  the older layer, which leaves clear texels unlit and hangs a little off the wall.
-- *Fading* is by point, as in the original, except on Linux's 4x4 walls: they do it by
-  whole panels, which differs beside bright signs.
+- *Light* is not a layer over the walls: every tunnel's mesh has a second vertex buffer
+  with what light adds or takes, and only lit panels are written each frame. The sum is
+  the original's, to the rounding. A layer, as before, left clear texels unlit.
+- *Fading* is by point, as in the original.
 - A whole panel (1x1) is cut from near i + 1 to far i, as the PS1 cuts the quad that
   the original sends (`0x80041664` to `0x800416D4`).
 
-They are cut 2x2 on every target (1x1 in split screen). `n2o_walls_by_cpu` brings the
+Those that move are cut 2x2 on every target (1x1 in split screen). `n2o_walls_by_cpu` brings the
 old way back for tests; `n2o_linux/tests/shoot_walls.c` compares the two. Old 3DS,
 stereo, five seconds of each stage without the first (`HW_TOUR=360`), ms per frame:
 
