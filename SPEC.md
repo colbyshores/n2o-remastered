@@ -269,8 +269,14 @@ An emulator run proves none of these.
 still draws the last one, so dynamic vertices have two buffers and the renderer
 waits for the GPU only before it records commands. Taking turns gave 31 to 33 ms
 in the scenes of §5.7; overlapping gives 16.7. Citro3D has one command buffer, so
-recording itself (about 1.5 to 3 ms per eye) cannot overlap. Still to be measured:
-whole stages, late stages, moving tunnels and music with many effects.
+recording itself (about 1.5 to 3 ms per eye) cannot overlap.
+
+**All 30 stages, measured 2026-12-23** on the Old 3DS appliance (268 MHz, stereo,
+default settings, music and effects on, `HW_TOUR=360`: the computer flies, five
+seconds of each stage from about its 17th second): 22 stages never missed a vblank. Six
+missed one to four (8, 13, 17, 21, 27, 28: 59 to 60 fps). Stages 26 and 30 averaged
+54 fps, with up to 16.8 ms of CPU. GPU time was at most 10.9 ms. Not covered: whole
+stages, bosses, bonus stages, special weapons, a person playing.
 
 ### 5.6 Smooth tunnels (settled 2026-12-23)
 
@@ -597,8 +603,8 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
 
 ### 9.1 Known gaps, 2026-12-23
 
-- On a console only the title, and the openings of stages 6 and 12, have run
-  (§5.5, §5.7). 2x2 walls held 60 fps there. A screen with every object slot
+- On a console, five seconds of every stage have run (§5.5). Stages 26 and 30
+  still drop to 54 fps in stereo. A screen with every object slot
   taken, an artificial worst case, took about 52 ms in stereo.
 - Moving tunnels, starfield, split screen and bonus stages were not compared side
   by side with the original.
