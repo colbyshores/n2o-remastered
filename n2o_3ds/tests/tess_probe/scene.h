@@ -56,6 +56,10 @@ typedef struct {
 
 typedef struct { n2o_view view; n2o_vec3 origin, eye, right, up, fwd; int segment; float fraction, phase, h; } tess_camera;
 
+/* All the arms' shaders are ONE binary, arms.shbin, in this order (the Makefile's ARMS). That is not for tidiness: once a
+ * geometry shader has run, a console's GPU stops at the first draw of a plain program from another binary (ladder.c). */
+enum { STAGE_GAME, STAGE_WAVE, STAGE_PATCH2, STAGE_PATCH4, STAGE_WAVE2, STAGE_PATCH2_CUT, STAGE_WAVE2_CUT, STAGE_PATCH4_CUT };
+
 #define TESS_MAX_DRAWS 160
 typedef struct { n2o_draw draw[TESS_MAX_DRAWS]; uint32_t count, vertices, indices; } tess_list;
 /* tess_list.vertices: vertices the GPU has to shade at least once; indices: what is submitted. */

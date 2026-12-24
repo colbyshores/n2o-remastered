@@ -7,11 +7,7 @@
 #include <string.h>
 #include <tex3ds.h>
 
-#include "game_shbin.h"
-#include "patch2_shbin.h"
-#include "patch4_shbin.h"
-#include "wave_shbin.h"
-#include "wave2_shbin.h"
+#include "arms_shbin.h"
 
 #define COMMAND_BYTES (1024u * 1024u)
 #define TRANSFER_FLAGS (GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8))
@@ -20,9 +16,10 @@ enum { P_GAME, P_PATCH2, P_PATCH4, P_WAVE, P_WAVE2, P_COUNT };
 enum { U_MV, U_PROJ, U_ORIGIN, U_TINT, U_TUBEFADE, U_RING, U_INTUBE, U_LIT, U_FADED, U_BULGE, U_WAVEMUL, U_WAVEADD, U_WAVEAMP,
        U_FARCOL, U_COUNT };
 
-typedef struct { DVLB_s* dvlb; shaderProgram_s program; int at[U_COUNT]; } program;
+typedef struct { const DVLB_s* dvlb; shaderProgram_s program; int corners, at[U_COUNT]; } program;     /* corners: of one primitive */
 
 static struct {
+    DVLB_s* arms;                           /* the binary of all of them */
     program programs[P_COUNT];
     C3D_RenderTarget* target[2];
     C3D_AttrInfo plain, corner;
@@ -31,19 +28,25 @@ static struct {
     uint16_t* rebuilt_indices;
     u8* capture;
     float peak;
+#ifdef TESS_LADDER
+    const program* last;                    /* what the frame before was drawn with */
+    int leave;                              /* DR_LEAVE_* */
+#endif
 } dr;
 
 void* tess_alloc(size_t bytes) { return linearSpaceFree() > bytes + 65536u ? linearAlloc(bytes) : NULL; }
 void tess_free(void* memory) { linearFree(memory); }
 
 /* `registers`: how many make one panel for the geometry shader; 0: there is none. */
-static bool load_program(program* p, const void* code, u32 size, int registers, const char* name)
+static bool load_stages(program* p, DVLB_s* dvlb, int vertex, int geometry, int registers, const char* name)
 {
     static const char* const k_names[U_COUNT] = { "mv", "proj", "origin", "tint", "tubefade", "ring", "intube", "lit", "faded",
                                                   "bulge", "wavemul", "waveadd", "waveamp", "farcol" };
-    p->dvlb = DVLB_ParseFile((u32*)(uintptr_t)code, size);
-    if (!p->dvlb || R_FAILED(shaderProgramInit(&p->program)) || R_FAILED(shaderProgramSetVsh(&p->program, &p->dvlb->DVLE[0])) ||
-        (registers && (p->dvlb->numDVLE < 2 || R_FAILED(shaderProgramSetGsh(&p->program, &p->dvlb->DVLE[1], (u8)registers))))) {
+    p->dvlb = dvlb;
+    p->corners = registers / 4;
+    if (!dvlb || R_FAILED(shaderProgramInit(&p->program)) || (int)dvlb->numDVLE <= (registers ? geometry : vertex) ||
+        R_FAILED(shaderProgramSetVsh(&p->program, &dvlb->DVLE[vertex])) ||
+        (registers && R_FAILED(shaderProgramSetGsh(&p->program, &dvlb->DVLE[geometry], (u8)registers)))) {
         plat_log("shader %s did not load", name);
         return false;
     }
@@ -67,12 +70,13 @@ bool dr_init(void)
             return false;
         C3D_RenderTargetSetOutput(dr.target[eye], GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, TRANSFER_FLAGS);
     }
+    dr.arms = DVLB_ParseFile((u32*)(uintptr_t)arms_shbin, arms_shbin_size);
     program* p = dr.programs;
-    if (!load_program(&p[P_GAME], game_shbin, game_shbin_size, 0, "n2o") ||
-        !load_program(&p[P_PATCH2], patch2_shbin, patch2_shbin_size, 16, "patch2") ||
-        !load_program(&p[P_PATCH4], patch4_shbin, patch4_shbin_size, 16, "patch4") ||
-        !load_program(&p[P_WAVE], wave_shbin, wave_shbin_size, 0, "wave") ||
-        !load_program(&p[P_WAVE2], wave2_shbin, wave2_shbin_size, 16, "wave2"))
+    if (!load_stages(&p[P_GAME], dr.arms, STAGE_GAME, 0, 0, "n2o") ||
+        !load_stages(&p[P_PATCH2], dr.arms, STAGE_PATCH2, STAGE_PATCH2_CUT, 16, "patch2") ||
+        !load_stages(&p[P_PATCH4], dr.arms, STAGE_PATCH4, STAGE_PATCH4_CUT, 16, "patch4") ||
+        !load_stages(&p[P_WAVE], dr.arms, STAGE_WAVE, 0, 0, "wave") ||
+        !load_stages(&p[P_WAVE2], dr.arms, STAGE_WAVE2, STAGE_WAVE2_CUT, 16, "wave2"))
         return false;
     AttrInfo_Init(&dr.plain);
     AttrInfo_AddLoader(&dr.plain, 0, GPU_FLOAT, 3);
@@ -87,10 +91,13 @@ bool dr_init(void)
     return dr.rebuilt_vertices && dr.rebuilt_indices && dr.capture;
 }
 
-void dr_exit(bool gpu_alive)
+void dr_exit(void) { C3D_Fini(); }
+
+void dr_abandon(void)
 {
-    if (gpu_alive)
-        C3D_Fini();
+    svcBreak(USERBREAK_PANIC);
+    for (;;)
+        svcSleepThread(1000000000);
 }
 
 /* render_c3d.c, rd_texture_create. */
@@ -147,9 +154,9 @@ static int program_of(tess_arm arm)
 
 static void set(int at, const float v[4]) { C3D_FVUnifSet(GPU_VERTEX_SHADER, at, v[0], v[1], v[2], v[3]); }
 
-static void walls(const tess_scene* s, tess_arm arm, const tess_camera* c, const tess_list* list, float disparity)
+/* `corner_limit`: at most so many corners a draw, for the ladder; 0: all. */
+static void walls(const tess_scene* s, const program* p, int corner_limit, const tess_camera* c, const tess_list* list, float disparity)
 {
-    const program* p = &dr.programs[program_of(arm)];
     const bool corners = p->program.geometryShader != NULL;
     const n2o_draw* model_of = NULL;
     const void* mesh_now = NULL;
@@ -196,23 +203,58 @@ static void walls(const tess_scene* s, tess_arm arm, const tess_camera* c, const
             else
                 BufInfo_Add(buffers, vertices, sizeof(n2o_vertex), 4, 0x3210);
         }
-        if (corners)
-            C3D_DrawArrays(GPU_GEOMETRY_PRIM, (int)d->first_index, (int)d->index_count);
+        if (corners) {
+            int count = corner_limit && corner_limit < (int)d->index_count ? corner_limit : (int)d->index_count;
+            count -= count % p->corners;
+            if (count)
+                C3D_DrawArrays(GPU_GEOMETRY_PRIM, (int)d->first_index, count);
+#ifdef TESS_LADDER
+            if (dr.leave & DR_LEAVE_PRIMITIVE)
+                for (int n = 0; n < 2; n++)
+                    GPUCMD_AddMaskedWrite(GPUREG_PRIMITIVE_CONFIG, 0x8, 0);
+#endif
+        }
         else
             C3D_DrawElements(GPU_TRIANGLES, (int)d->index_count, C3D_UNSIGNED_SHORT, indices + d->first_index);
     }
 }
 
-/* On a console a program without a geometry shader hangs the GPU when it follows one with it in the same command list
- * (measured by mdk-sdl's gstest). A frame here has one program only, and every frame is a list of its own. */
-void dr_walls(const tess_scene* s, tess_arm arm, const tess_camera* c, const tess_list* list, bool stereo, float slider, u32 clear)
+/* Going back from a geometry shader to a plain program needs two things on a console, or the GPU stops: a new command list
+ * (measured by mdk-sdl's gstest; here every frame is one and has one program only) and no new shader code (ladder.c). */
+#ifdef TESS_LADDER
+/* libctru's GPU_SendShaderCode and GPU_SendOperandDescriptors for the geometry port, which it keeps to itself. */
+static void send_to_geometry_unit(const DVLB_s* b)
+{
+    GPUCMD_AddWrite(GPUREG_GSH_CODETRANSFER_CONFIG, 0);
+    for (u32 i = 0; i < b->DVLP.codeSize; i += 0x80)
+        GPUCMD_AddWrites(GPUREG_GSH_CODETRANSFER_DATA, b->DVLP.codeData + i, b->DVLP.codeSize - i < 0x80 ? b->DVLP.codeSize - i : 0x80);
+    GPUCMD_AddWrite(GPUREG_GSH_CODETRANSFER_END, 1);
+    GPUCMD_AddWrite(GPUREG_GSH_OPDESCS_CONFIG, 0);
+    GPUCMD_AddWrites(GPUREG_GSH_OPDESCS_DATA, b->DVLP.opcdescData, b->DVLP.opdescSize);
+}
+#endif
+
+static void draw_with(program* p, int corner_limit, const tess_scene* s, tess_arm arm, const tess_camera* c, const tess_list* list,
+                      bool stereo, float slider, u32 clear)
 {
     if (arm == ARM_F || arm == ARM_F_FINE) {
         tess_rebuild_copy(dr.rebuilt_vertices, dr.rebuilt_indices);
         GSPGPU_FlushDataCache(dr.rebuilt_vertices, list->vertices * sizeof(n2o_vertex));
         GSPGPU_FlushDataCache(dr.rebuilt_indices, list->indices * sizeof(uint16_t));
     }
-    program* p = &dr.programs[program_of(arm)];
+#ifdef TESS_LADDER
+    if (dr.last && dr.last->program.geometryShader && !p->program.geometryShader) {
+        if (dr.leave & DR_LEAVE_CODE) {
+            send_to_geometry_unit(p->dvlb);
+            C3D_FrameSplit(0);
+        }
+        if (dr.leave & DR_LEAVE_SETTLE) {
+            shaderProgramConfigure(&p->program, true, false);
+            C3D_FrameSplit(0);
+        }
+    }
+    dr.last = p;
+#endif
     C3D_BindProgram(&p->program);
     /* The fourth vertex unit is the geometry unit in between and forgets its uniforms. Here every one that a program
      * reads is set again in every frame, and binding sends its constants. */
@@ -234,9 +276,32 @@ void dr_walls(const tess_scene* s, tess_arm arm, const tess_camera* c, const tes
     for (int eye = 0; eye < (stereo ? 2 : 1); eye++) {
         C3D_RenderTargetClear(dr.target[eye], C3D_CLEAR_ALL, clear, 0);
         C3D_FrameDrawOn(dr.target[eye]);
-        walls(s, arm, c, list, !stereo ? 0.0f : eye ? disparity : -disparity);
+        walls(s, p, corner_limit, c, list, !stereo ? 0.0f : eye ? disparity : -disparity);
     }
 }
+
+void dr_walls(const tess_scene* s, tess_arm arm, const tess_camera* c, const tess_list* list, bool stereo, float slider, u32 clear)
+{
+    draw_with(&dr.programs[program_of(arm)], 0, s, arm, c, list, stereo, slider, clear);
+}
+
+#ifdef TESS_LADDER
+static program s_ladder[16];
+
+DVLB_s* dr_ladder_arms(void) { return dr.arms; }
+
+bool dr_ladder_load(int at, DVLB_s* dvlb, int vertex, int geometry, int registers, const char* name)
+{
+    return load_stages(&s_ladder[at], dvlb, vertex, geometry, registers, name);
+}
+
+void dr_ladder_walls(int at, int corner_limit, const tess_scene* s, const tess_camera* c, const tess_list* list)
+{
+    draw_with(&s_ladder[at], corner_limit, s, ARM_D, c, list, false, 0.0f, 0x000000FF);
+}
+
+void dr_ladder_leave(int how) { dr.leave = how; }
+#endif
 
 void dr_end(void)
 {

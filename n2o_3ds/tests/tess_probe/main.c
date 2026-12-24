@@ -177,7 +177,10 @@ static u32 hash_of(const u8* p)
 static bool picture(const tess_scene* s, tess_arm arm, int n, u32 clear, u8* out)
 {
     static tess_list list;
-    return frame(s, arm, false, 0.0f, n, clear, &list, NULL) && dr_capture(0, out);
+    if (!frame(s, arm, false, 0.0f, n, clear, &list, NULL))
+        return false;
+    s_hung = !dr_capture(0, out);           /* it waits for the frame, so this is where a stopped GPU shows first */
+    return !s_hung;
 }
 
 static int holes(const u8* p)
@@ -212,7 +215,8 @@ static void compare(const char* name, tess_arm arm, tess_arm with, int n)
 static bool check_pictures(void)
 {
     static const struct { uint8_t scene, arm, with; } k_pair[] = {
-        { SCENE_ROUND, ARM_B, ARM_A }, { SCENE_ROUND, ARM_C, ARM_B }, { SCENE_ROUND, ARM_D, ARM_B }, { SCENE_ROUND, ARM_E, ARM_C },
+        { SCENE_ROUND, ARM_B, ARM_B }, { SCENE_ROUND, ARM_B, ARM_A }, { SCENE_ROUND, ARM_C, ARM_B }, { SCENE_ROUND, ARM_D, ARM_B },
+        { SCENE_ROUND, ARM_D, ARM_D }, { SCENE_ROUND, ARM_B, ARM_B }, { SCENE_ROUND, ARM_E, ARM_C },
         { SCENE_SQUARE, ARM_B, ARM_A }, { SCENE_SQUARE, ARM_D, ARM_B }, { SCENE_SQUARE, ARM_E, ARM_C },
         { SCENE_MOVING, ARM_D, ARM_B }, { SCENE_MOVING, ARM_E, ARM_C }, { SCENE_MOVING, ARM_H, ARM_F },
         { SCENE_MOVING, ARM_G, ARM_F_FINE }, { SCENE_MOVING, ARM_G, ARM_F }, { SCENE_MOVING, ARM_F, ARM_B },
@@ -220,6 +224,10 @@ static bool check_pictures(void)
     static const int k_frame[CHECKS] = { 0, 17, 41 };
     plat_log("pictures, left eye, mono; differences of 0..255 colour values. B vs A and F vs B show how large a real change is;");
     plat_log("F* is F with the wave worked out at every vertex, which is what G draws. E vs C: E's quarter points are a parabola's.");
+    plat_log("An arm against itself is the noise: a console does not repeat every pixel, with or without a geometry shader.");
+    /* Thrown away: the first frame of a run came out different on a console in two runs of ladder.c, the second did not. */
+    if (!picture(s_scene[SCENE_ROUND], ARM_B, 0, 0x000000FF, s_picture[0]))
+        return false;
     for (size_t i = 0; i < sizeof k_pair / sizeof k_pair[0]; i++) {
         const tess_scene* s = s_scene[k_pair[i].scene];
         const tess_arm arm = (tess_arm)k_pair[i].arm, with = (tess_arm)k_pair[i].with;
@@ -256,7 +264,11 @@ static bool check_pictures(void)
             ok = frame(s_scene[SCENE_MOVING], (tess_arm)arm, true, 1.0f, n, 0x000000FF, list, NULL);
     }
     free(list);
-    return ok && dr_begin() && (dr_end(), true);
+    if (ok && (s_hung = !dr_begin()))
+        ok = false;
+    if (ok)
+        dr_end();
+    return ok;
 }
 
 /* ---- the measurement ---- */
@@ -688,6 +700,11 @@ int main(void)
     if (s_result)
         fclose(s_result);
     s_result = NULL;
+    if (s_hung) {
+        if (s_log)
+            fclose(s_log);
+        dr_abandon();
+    }
 
     if (testing && hold && ok) {
         only_log("test: holding");
@@ -703,7 +720,12 @@ int main(void)
     }
     if (s_new)
         osSetSpeedupEnable(false);
-    dr_exit(!s_hung);
+    if (s_hung) {                           /* by hand, or while holding */
+        if (s_log)
+            fclose(s_log);
+        dr_abandon();
+    }
+    dr_exit();
     only_log(ok ? "exit: ok" : "exit: failed");
     if (s_log)
         fclose(s_log);

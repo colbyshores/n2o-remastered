@@ -315,11 +315,22 @@ choice is made on a console, never from the emulator.
   breathe, morph their outline or swing (6, 10, 11). Their static mesh is not
   enough. Do the movement in the vertex shader where it is a simple wave;
   otherwise rebuild only the rings in view through the dynamic buffer.
-- **Open: the PICA200's geometry shader.** It could subdivide on the GPU, saving
-  memory and, for the moving tunnels, the CPU's rebuild. On paper it repeats fixed
-  work every frame per eye and takes a vertex unit from §5.2. That was reasoned,
-  not measured, and this game is light, so `n2o_3ds/tests/tess_probe` compares
-  both on a console, and the measurement decides.
+- **The PICA200's geometry shader: measured, not used.** `n2o_3ds/tests/tess_probe`
+  on the Old 3DS appliance, 2026-12-23 (268 MHz, 256 textures, walls only, stereo,
+  both eyes; GPU / CPU ms, error under 0.01 on the GPU):
+
+  | Walls | Still tunnel | Wobbling tunnel (3) |
+  |---|---|---|
+  | 2x2 mesh | 4.49 / 0.52 | does not move |
+  | 2x2 by the geometry shader | 4.32 / 0.51 | 4.19 / 0.66 |
+  | 4x4 mesh | 6.10 / 0.51 | does not move |
+  | 4x4 by the geometry shader | 5.50 / 0.52 | not made |
+  | 2x2 rebuilt by the CPU (the game today) | | 4.09 / **6.43** |
+  | 2x2 moved in the vertex shader | | 4.32 / **0.66** |
+
+  It works and is faster, but by 0.17 ms at 2x2, too little for its restriction
+  (AGENTS.md G2). **Still tunnels keep the mesh. Moving tunnels move in the vertex
+  shader**, which gives the CPU 5.8 ms back.
 
 Tests: the curve passes through every ring; edges match between panels; hard
 corners survive; the 1x1 setting reproduces the original mesh exactly.

@@ -60,11 +60,12 @@ static float from24(uint32_t v)
     return a.f;
 }
 
-static bool load(shader* s, const char* dir, const char* name)
+/* A program of arms.shbin: its vertex stage and its geometry stage, or -1. */
+static bool load(shader* s, const char* dir, int vertex, int geometry)
 {
     static uint8_t d[65536];
     char path[512];
-    snprintf(path, sizeof path, "%s/%s.shbin", dir, name);
+    snprintf(path, sizeof path, "%s/arms.shbin", dir);
     FILE* f = fopen(path, "rb");
     const size_t size = f ? fread(d, 1, sizeof d, f) : 0;
     if (f)
@@ -74,15 +75,22 @@ static bool load(shader* s, const char* dir, const char* name)
         printf("%s is not a shader\n", path);
         return false;
     }
-    s->stages = (int)word(d + 4);
-    const uint8_t* p = d + 8 + 4 * s->stages;
+    const int all = (int)word(d + 4), wanted[2] = { vertex, geometry };
+    s->stages = geometry < 0 ? 1 : 2;
+    const uint8_t* p = d + 8 + 4 * all;
+    if (vertex >= all || geometry >= all || word(p + 12) > sizeof s->code / 4 || word(p + 20) > sizeof s->desc / 4)
+        return false;
     s->words = (int)word(p + 12);
     for (int i = 0; i < s->words; i++)
         s->code[i] = word(p + word(p + 8) + 4 * i);
     for (uint32_t i = 0; i < word(p + 20); i++)
         s->desc[i] = word(p + word(p + 16) + 8 * i);
-    for (int g = 0; g < s->stages && g < 2; g++) {
-        const uint8_t* e = d + word(d + 8 + 4 * g);
+    for (int g = 0; g < s->stages; g++) {
+        const uint8_t* e = d + word(d + 8 + 4 * wanted[g]);
+        if (e[6] != g || (!g && word(e + 12) > 512)) {      /* libctru sends no more than that to a vertex unit */
+            printf("arms.shbin is not in the order of scene.h, or a vertex shader lies too far back in it\n");
+            return false;
+        }
         s->stage[g].entry = (int)word(e + 8);
         for (uint32_t i = 0; i < word(e + 28); i++) {
             const uint8_t* c = e + word(e + 24) + 20 * i;
@@ -492,8 +500,9 @@ int main(int argc, char** argv)
     const size_t size = f ? fread(file, 1, sizeof file, f) : 0;
     if (f)
         fclose(f);
-    if (!n2o_pack_open(&pack, file, size) || !load(&game, argv[2], "game") || !load(&patch2, argv[2], "patch2") ||
-        !load(&patch4, argv[2], "patch4") || !load(&wave, argv[2], "wave") || !load(&wave2, argv[2], "wave2"))
+    if (!n2o_pack_open(&pack, file, size) || !load(&game, argv[2], STAGE_GAME, -1) || !load(&wave, argv[2], STAGE_WAVE, -1) ||
+        !load(&patch2, argv[2], STAGE_PATCH2, STAGE_PATCH2_CUT) || !load(&patch4, argv[2], STAGE_PATCH4, STAGE_PATCH4_CUT) ||
+        !load(&wave2, argv[2], STAGE_WAVE2, STAGE_WAVE2_CUT))
         return 2;
     for (int i = 0; i < SCENE_COUNT; i++)
         if (!tess_scene_load(&scenes[i], (tess_scene_id)i, &pack))

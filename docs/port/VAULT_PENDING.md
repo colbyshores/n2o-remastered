@@ -36,8 +36,17 @@ Close the files, then `svcBreak(USERBREAK_PANIC)`; the crash handler brings the 
 ## 4. Correct `30-architecture/patterns/3ds-citra-mandarine-no-geometry-shader-use-cpu-quads.md`
 
 Mandarine r1.2.1 does run PICA200 geometry shaders: N2O's subdivision probe draws there, and matches the mesh version.
-What it draws says nothing about the console, where the same shaders stopped the GPU (cause under investigation,
-`n2o_3ds/tests/tess_probe`).
+
+## 4b. New: `30-architecture/patterns/pica200-after-a-geometry-shader-stay-in-one-shader-binary.md`
+
+**Finding** (Old 3DS, N2O `n2o_3ds/tests/tess_probe`, `make ladder`, four runs). After a geometry shader has run, drawing
+with a plain program from another shader binary hangs the GPU, also with a finished command list between them. A plain
+program from the same binary, in a new command list, is safe (five switches, correct picture). The emulator shows nothing.
+**Inferred:** the trigger is new program code being sent for the plain program. **Unknown:** why. citro3d issues 53 and 56
+describe the same symptom. Put vertex shaders first in the shared binary: libctru sends only the first 512 instructions to
+the vertex units.
+**Speed:** cutting panels 2x2 by geometry shader saved 0.17 of 4.49 ms in stereo against a finished mesh; 4x4 saved 0.6 of
+6.10. Moving a wobbling tunnel in the vertex shader instead of on the CPU took 0.66 ms of CPU instead of 6.43.
 
 ## 5. New: `30-architecture/patterns/detail-is-cheap-draws-are-not-on-old-3ds.md`
 

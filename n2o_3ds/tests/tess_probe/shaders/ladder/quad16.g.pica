@@ -1,0 +1,30 @@
+; Four corners in (stride 16), two triangles out: the second replaces one vertex of the first.
+
+.gsh point c0
+.out o_pos position
+.out o_col color
+.out o_uv texcoord0
+.entry quad16
+.proc quad16
+	setemit 0
+	mov o_pos, v0
+	mov o_col, v2
+	mov o_uv, v3
+	emit
+	setemit 1
+	mov o_pos, v4
+	mov o_col, v6
+	mov o_uv, v7
+	emit
+	setemit 2, prim
+	mov o_pos, v8
+	mov o_col, v10
+	mov o_uv, v11
+	emit
+	setemit 0, prim
+	mov o_pos, v12
+	mov o_col, v14
+	mov o_uv, v11             ; picasso refuses v15
+	emit
+	end
+.end

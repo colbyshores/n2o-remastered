@@ -4,6 +4,7 @@
 #   make AUTORUN=1                .../tess_probe_auto/...: for the hardware loop. Checks, times and leaves by itself, both
 #                                 eyes drawn even with the 3D slider down; no buttons, no settings file
 #   make [AUTORUN=1] cia          ... .cia
+#   make ladder [STEPS=0,1,..]    .../tess_probe_auto/n2o_tess_ladder.3dsx: which geometry shader stops a console (ladder.c)
 #   make check                    the shaders run on this PC only (host_check.c); every build does that first
 #   make clean                    both
 #
@@ -29,7 +30,7 @@ MAKEROM ?= $(ROOT)/../forsaken/tools/makerom
 HOSTCC  ?= cc
 NAME    := $(OUT)/n2o_tess_probe
 
-SHADERS := game patch2 patch4 wave wave2
+SHADERS := arms
 CORE_SRC := $(addprefix $(CORE)/src/,math.c pack.c tube.c) $(addprefix $(CORE)/src/game/,level.c path.c lane.c tables.c)
 SRC     := $(HERE)/main.c $(HERE)/draw.c $(HERE)/scene.c $(ROOT)/n2o_3ds/src/hw_loop.c $(CORE_SRC)
 HEADERS := $(wildcard $(HERE)/*.h $(CORE)/include/n2o/*.h $(CORE)/include/n2o/game/*.h $(ROOT)/n2o_3ds/src/hw_loop.h)
@@ -43,7 +44,7 @@ SHBIN   := $(SHADERS:%=$(OUT)/%.shbin)
 SHOBJ   := $(SHADERS:%=$(OUT)/%_shbin.o)
 
 all: $(NAME).3dsx
-.PHONY: all cia check clean FORCE
+.PHONY: all cia ladder check clean FORCE
 .DELETE_ON_ERROR:
 .SUFFIXES:
 
@@ -51,20 +52,24 @@ $(OUT)/romfs/tess.pak: $(PACK) $(HERE)/make_pack.py
 	@mkdir -p $(@D)
 	python3 $(HERE)/make_pack.py $(PACK) $@ 12 0 3        # the levels of scene.c, k_scene
 
-# The arms that draw a finished mesh use the game's own shader, whatever it is now.
-$(OUT)/game.shbin: $(ROOT)/n2o_3ds/shaders/n2o.v.pica
+# Every arm's shader in one binary, in the order of scene.h: a console needs that (ladder.c), and vertex shaders must come
+# first, as only the first 512 instructions reach a vertex unit. The arms that draw a finished mesh use the game's own
+# shader, whatever it is now. Procedure names must differ within a binary, so each file gets its own.
+ARMS := game.v wave.v patch2.v patch4.v wave2.v patch2.g wave2.g patch4.g
+name_it = sed -e '/^\.entry/d' -e 's/^\.proc \(main\|cut\)$$/.entry $(1)\n.proc $(1)/' $< > $@
+$(OUT)/arms/game.v.pica: $(ROOT)/n2o_3ds/shaders/n2o.v.pica
 	@mkdir -p $(@D)
-	picasso -o $@ $<
-$(OUT)/wave.shbin: $(HERE)/shaders/wave.v.pica
+	$(call name_it,game_v)
+$(OUT)/arms/patch4.g.pica: $(OUT)/patch4.g.pica
 	@mkdir -p $(@D)
-	picasso -o $@ $<
-$(OUT)/patch2.shbin $(OUT)/wave2.shbin: $(OUT)/%.shbin: $(HERE)/shaders/%.v.pica $(HERE)/shaders/%.g.pica
+	$(call name_it,patch4_g)
+$(OUT)/arms/%.pica: $(HERE)/shaders/%.pica
 	@mkdir -p $(@D)
-	picasso -o $@ $^
+	$(call name_it,$(subst .,_,$*))
 $(OUT)/patch4.g.pica: $(HERE)/make_patch4.py
 	@mkdir -p $(@D)
 	python3 $< > $@
-$(OUT)/patch4.shbin: $(HERE)/shaders/patch4.v.pica $(OUT)/patch4.g.pica
+$(OUT)/arms.shbin: $(ARMS:%=$(OUT)/arms/%.pica)
 	picasso -o $@ $^
 $(OUT)/%_shbin.o: $(OUT)/%.shbin
 	cd $(OUT) && bin2s -a 4 -H $*_shbin.h $*.shbin > $*_shbin.s
@@ -93,6 +98,21 @@ $(NAME).smdh: $(HERE)/Makefile
 	smdhtool --create "N2O tessellation probe" "Geometry shader against load-time mesh" "n2o_remix" $(DEVKITPRO)/libctru/default_icon.png $@
 
 $(NAME).3dsx: $(NAME).elf $(NAME).smdh $(OUT)/romfs/tess.pak
+	3dsxtool $< $@ --smdh=$(NAME).smdh --romfs=$(OUT)/romfs
+
+# The ladder, always for the hardware loop. LADDER is the order ladder.c counts in: vertex shaders, then geometry shaders.
+LADDER_OUT := $(BASE)_auto
+LADDER     := ladder/whole.v patch2.v ladder/pass12.g ladder/pass16.g ladder/quad16.g ladder/whole.g patch2.g     # and the game's shader last
+STEPS      ?= 0,1,2,3,4,5,6,7,8,20,21,22,23,24,25,26,27
+ladder:
+	$(MAKE) -f $(HERE)/Makefile AUTORUN=1 $(LADDER_OUT)/n2o_tess_ladder.3dsx
+$(LADDER_OUT)/ladder.shbin: $(LADDER:%=$(HERE)/shaders/%.pica) $(LADDER_OUT)/arms/game.v.pica
+	@mkdir -p $(@D)
+	picasso -o $@ $^
+$(LADDER_OUT)/n2o_tess_ladder.elf: $(HERE)/ladder.c $(SRC) $(HEADERS) $(SHOBJ) $(LADDER_OUT)/ladder_shbin.o $(OUT)/build_id.h $(HERE)/Makefile
+	arm-none-eabi-gcc $(CFLAGS) -DTESS_LADDER -DSTEPS=$(STEPS) $(LDFLAGS) $(filter-out $(HERE)/main.c,$(filter %.c %.o,$^)) -lcitro3d -lctru -lm -o $@
+	@sed 's/.*"\(.*\)"/build id \1/' $(OUT)/build_id.h
+$(LADDER_OUT)/n2o_tess_ladder.3dsx: $(LADDER_OUT)/n2o_tess_ladder.elf $(NAME).smdh $(OUT)/romfs/tess.pak
 	3dsxtool $< $@ --smdh=$(NAME).smdh --romfs=$(OUT)/romfs
 
 cia: $(NAME).cia

@@ -397,6 +397,13 @@ Every lane of every declared output, used or not, on every path. Otherwise a rea
 3DS hangs on the first draw while the emulator shows a perfect picture. Compute
 in a temporary register and end with one `mov`. This cost our first hardware run.
 
+### G2 — Switch shader binaries with care after a geometry shader (review)
+
+Once a geometry shader has run, the next program without one must come from the
+same shader binary and start a new command list. Otherwise a real 3DS hangs; the
+emulator shows nothing. Shown on a console; why is unknown. The game uses no
+geometry shader.
+
 ### 11.1 Facts to know before starting
 
 - **The disc is `disc/n2o.cue`**, the USA release (SLUS-00637), made by
