@@ -376,7 +376,7 @@ static void to_main(void)
 
 static void option_page(int line, n2o_page page, const char *name)
 {
-    wheel_to(1, 6, line);
+    wheel_to(1, 7, line);
     press(N2O_PAD_CROSS);
     ON(page);
     look(name);
@@ -428,6 +428,56 @@ static void looks(void)
 #undef LOOKS
 }
 
+/* Every switch alone, all off at once, and what of them is kept. The ship that was found stays without its cheat. */
+static void cheat_page(void)
+{
+    enum { SWITCHES = 8 };
+    const uint8_t *const at[SWITCHES] = { &menu.options.cheat_lives, &menu.options.cheat_weapons, &menu.options.cheat_firewalls, &menu.options.cheat_no_reset,
+                                          &menu.options.cheat_levels, &menu.options.cheat_bonus, &menu.options.cheat_water, &menu.cheat_ship };
+    static n2o_menu back;
+    option_page(6, N2O_PAGE_CHEATS, "cheats");
+    for (int row = 0; row < SWITCHES; row++) {
+        CHECK(menu.row == row);
+        for (int i = 0; i < SWITCHES; i++)
+            CHECK(*at[i] == (i < row));     /* off at first, and only the one that is meant changes */
+        press(N2O_PAD_RIGHT);
+        CHECK(*at[row] == 1);
+        press(N2O_PAD_LEFT);
+        CHECK(*at[row] == 0);
+        press(N2O_PAD_LEFT);
+        look("cheats");
+        press(N2O_PAD_DOWN);
+    }
+    CHECK(menu.ship_count == 5 && !menu.fifth_found);
+    menu.ship[0] = 4;
+    menu.start_stage = 20;
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+    CHECK(has("settings.json", "\"infinite_lives\": true") && has("saves.json", "\"fifth_ship\": false"));
+    n2o_menu_init(&back, &pack);
+    CHECK(back.options.cheat_lives && back.options.cheat_weapons && back.options.cheat_firewalls && back.options.cheat_no_reset && back.options.cheat_levels &&
+          back.options.cheat_bonus && back.options.cheat_water && back.cheat_ship && back.ship_count == 5 && back.ship[0] == 4 && !back.fifth_found);
+    option_page(6, N2O_PAGE_CHEATS, "cheats");
+    press(N2O_PAD_UP);
+    CHECK(menu.row == SWITCHES);
+    look("cheats, off");
+    press(N2O_PAD_RIGHT);
+    CHECK(*at[0] == 1);
+    press(N2O_PAD_CROSS);
+    for (int i = 0; i < SWITCHES; i++)
+        CHECK(!*at[i]);
+    CHECK(menu.ship_count == 4 && menu.ship[0] == 0 && menu.start_stage == 0);
+    menu.fifth_found = 1;
+    press(N2O_PAD_UP);                      /* on and off again: what was found stays */
+    press(N2O_PAD_RIGHT);
+    press(N2O_PAD_RIGHT);
+    CHECK(!menu.cheat_ship && menu.ship_count == 5);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.ship_count == 5 && back.fifth_found && !back.cheat_ship && !back.options.cheat_lives);
+}
+
 static void option_pages(void)
 {
     to_main();
@@ -469,6 +519,7 @@ static void option_pages(void)
     press(N2O_PAD_TRIANGLE);
     ON(N2O_PAGE_OPTIONS);
 
+    cheat_page();
     option_page(5, N2O_PAGE_PORT, "port options");
     press(N2O_PAD_DOWN);
     press(N2O_PAD_DOWN);
@@ -626,7 +677,7 @@ static void credits(void)
     wheel_to(0, 8, 5);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_OPTIONS);
-    wheel_to(1, 6, 4);
+    wheel_to(1, 7, 4);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_CREDITS);
     int steps = 0;
@@ -875,6 +926,25 @@ static void no_place(void)
     CHECK(n2o_menu_shown(&menu) == N2O_PAGE_TITLE && game.state == N2O_STATE_TITLE);
     idle(60);
     ON(N2O_PAGE_TITLE);
+}
+
+/* The switches reach the game, and the secret of the first level is noticed with the cheat for its ship on, too. */
+static void cheat_game(void)
+{
+    to_main();
+    menu.options.cheat_lives = menu.options.cheat_water = menu.cheat_ship = 1;
+    menu.ship_count = 5;
+    menu.ship[0] = 4;
+    wheel_to(0, 8, 0);
+    press(N2O_PAD_CROSS);
+    look("ship of the cheat");
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    begin_play(300);
+    CHECK(game.options.cheat_lives && game.options.cheat_water && !game.options.cheat_weapons && game.player[0].ship == 4 && !menu.fifth_found);
+    game.ship_count = 5;
+    frame(0, 0);
+    CHECK(menu.fifth_found && menu.ship_count == 5);
 }
 
 static void last_level(void)
@@ -1128,6 +1198,7 @@ static void saving(void)
     changed.options.roll_locked = changed.options.random_eggs = 1;
     changed.difficulty = N2O_EASY;
     changed.ship_count = 5;
+    changed.fifth_found = 1;
     changed.ship[1] = 4;
     changed.music_volume = 3;
     changed.effect_volume = 0;
@@ -1360,6 +1431,7 @@ int main(void)
     boxes();
     saving();
     option_pages();
+    cheat_game();
     network_page();
     controller();
     credits();

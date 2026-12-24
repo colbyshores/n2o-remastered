@@ -115,7 +115,7 @@ static void apply_choices(const n2o_menu *m, n2o_game *g)
     g->options = m->options;
     g->difficulty = m->difficulty;
     g->hi_score = m->scores[0].score;
-    g->ship_count = m->ship_count;
+    g->ship_count = m->fifth_found ? 5 : 4; /* without the cheat, so that the secret is still noticed */
     g->help_code = m->help && !m->net.role ? 0 : -1;    /* help stops the game, which is not for one of two to do */
     for (int who = 0; who < 2; who++)
         g->player[who].ship = m->ship[who];
@@ -326,8 +326,10 @@ static bool over_without_place(const n2o_menu *m, const n2o_game *g)
 static void play_step(n2o_menu *m, n2o_game *g)
 {
     const uint16_t pressed = m->pad_pressed[0] | m->pad_pressed[1];
-    if (g->ship_count > m->ship_count)      /* the first level's secret */
-        m->ship_count = g->ship_count;
+    if (g->ship_count == 5 && !m->fifth_found) {        /* the first level's secret */
+        m->fifth_found = 1;
+        n2o_ships_count(m);
+    }
     const n2o_result result = n2o_play_result(g);
     if (!g->options.tutorial && (result == N2O_GAME_OVER || over_without_place(m, g)))
         n2o_menu_after_game(m, g);

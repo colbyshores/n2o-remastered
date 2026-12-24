@@ -32,7 +32,7 @@ typedef enum {                              /* 80090624, numbers of 8006761C */
     N2O_PAGE_MAIN = 0x00, N2O_PAGE_OPTIONS = 0x01, N2O_PAGE_CREDITS = 0x02, N2O_PAGE_ONE_PLAYER = 0x03,
     N2O_PAGE_START_LEVEL = 0x04, N2O_PAGE_SHIP = 0x05, N2O_PAGE_START_LEVEL_2 = 0x06, N2O_PAGE_NEXT_LEVEL = 0x07,
     N2O_PAGE_CONTROLS = 0x08, N2O_PAGE_CENTRE = 0x09, N2O_PAGE_SAVE_SETUP = 0x0A, N2O_PAGE_LEVEL_BONUS = 0x0B,
-    N2O_PAGE_LEVEL_BONUS_2 = 0x0C, N2O_PAGE_SHIP_2 = 0x0D, N2O_PAGE_CODES = 0x0F, N2O_PAGE_SAVE = 0x10, N2O_PAGE_LOAD = 0x11,
+    N2O_PAGE_LEVEL_BONUS_2 = 0x0C, N2O_PAGE_SHIP_2 = 0x0D, N2O_PAGE_CHEATS = 0x0F, N2O_PAGE_SAVE = 0x10, N2O_PAGE_LOAD = 0x11,
     N2O_PAGE_LOAD_SETUP = 0x12, N2O_PAGE_SOUND = 0x13, N2O_PAGE_FEATURES = 0x14, N2O_PAGE_KILL_BONUS = 0x15,
     N2O_PAGE_ENTER_BONUS = 0x16, N2O_PAGE_NAME = 0x17, N2O_PAGE_HIGH_SCORES = 0x18, N2O_PAGE_TO_MAIN = 0x19,
     N2O_PAGE_COMPLETE = 0x1A, N2O_PAGE_SAVE_SCORES = 0x1B, N2O_PAGE_FADE_OUT = 0x1D, N2O_PAGE_FADE_IN = 0x1E,
@@ -95,7 +95,7 @@ typedef struct n2o_menu {
     uint8_t ambient_volume;                 /* 8008E888 0-31 like the other two: engine and wind */
     uint8_t music_choice;                   /* 8008E88E 0 in order, 1 random, 2-11 that CD track */
     uint8_t help;                           /* 1: help popups in play */
-    uint8_t ship_count;                     /* 4, or 5 once the secret is found */
+    uint8_t ship_count;                     /* 4, or 5 with the secret found or its cheat on: n2o_ships_count */
     uint8_t save_problem;                   /* n2o_save_state of the last reading, for the title */
     uint8_t ended;                          /* the player asked to leave the program */
     uint8_t reading;                        /* 80090634 bit per player who has not finished with this page */
@@ -127,6 +127,7 @@ typedef struct n2o_menu {
     uint8_t paint[2][4];                    /* 800909EC three colours 0-63 and a pattern 0-15, bit 7 of that: chosen, else the disc's */
     n2o_saved_game saved[N2O_SAVED_GAMES];
     uint8_t asking;                         /* the pages of saved games: 0 choosing, 1 "no" and 2 "yes" to the question, 3 done */
+    uint8_t fifth_found, cheat_ship;        /* the first level's secret, kept; and the switch that does without it. The other cheats are in `options` */
     uint8_t paint_take[2], paint_row[2], paint_held[2];         /* 80091394 80090D84 80091230 what is being chosen on the page of ships */
 } n2o_menu;
 

@@ -210,6 +210,55 @@ static void port_build(const n2o_menu *m, const menu_ink *ink)
     n2o_ink_footer(ink, n2o_text(900), m->row >= PORT_LOOK ? n2o_text(902) : NULL);
 }
 
+/* ---------------------------------------------------------------- cheats: what the original's codes did (8006761C, page 0xF), as switches */
+
+typedef enum { CHEAT_LIVES, CHEAT_WEAPONS, CHEAT_FIREWALLS, CHEAT_CHAIN, CHEAT_LEVELS, CHEAT_BONUS, CHEAT_WATER, CHEAT_SHIP, CHEAT_NONE, CHEAT_ROWS } cheat_row;
+
+static uint8_t *cheat_of(n2o_menu *m, int row)
+{
+    n2o_options *o = &m->options;
+    uint8_t *const at[CHEAT_NONE] = { &o->cheat_lives, &o->cheat_weapons, &o->cheat_firewalls, &o->cheat_no_reset, &o->cheat_levels, &o->cheat_bonus, &o->cheat_water, &m->cheat_ship };
+    return at[row];
+}
+
+void n2o_ships_count(n2o_menu *m)
+{
+    m->ship_count = m->fifth_found || m->cheat_ship ? 5 : 4;
+    for (int who = 0; who < 2; who++)
+        if (m->ship[who] >= m->ship_count)
+            m->ship[who] = 0;
+}
+
+static void cheats_step(n2o_menu *m, const menu_keys *k)
+{
+    row_step(m, keys_any(k), CHEAT_ROWS);
+    const int by = turned(m, k, false);
+    if (m->row == CHEAT_NONE ? !(keys_any(k) & KEY_YES) : !by)
+        return;
+    if (m->row == CHEAT_NONE)
+        for (int row = 0; row < CHEAT_NONE; row++)
+            *cheat_of(m, row) = 0;
+    else
+        *cheat_of(m, m->row) ^= 1;
+    n2o_ships_count(m);
+    if (m->start_stage >= m->best_stage && !m->options.cheat_levels)
+        m->start_stage = (int16_t)(m->best_stage - 1);
+    n2o_sound_menu(SOUND_CHANGE);
+}
+
+static void cheats_build(const n2o_menu *m, const menu_ink *ink)
+{
+    static const char *const k_name[CHEAT_ROWS] = { "Infinite lives", "Infinite weapons", "Infinite firewalls", "Keep chain", "All levels", "Bonus levels", "Underwater", "Speedcore", "Disable cheats" };
+    n2o_ink_heading(ink, "Cheats");
+    for (int row = 0; row < CHEAT_ROWS; row++) {
+        const float y = 48.0f + 17.0f * (float)row;
+        const bool on = row != CHEAT_NONE && *cheat_of((n2o_menu *)(uintptr_t)m, row);
+        n2o_ink_right(ink, k_name[row], -12.0f, y, name_color(row == m->row));
+        n2o_ink_left(ink, row == CHEAT_NONE ? "press %" : on ? "on" : "off", 0.0f, y, row == CHEAT_NONE || on ? 0x4040C0 : 0x606070);
+    }
+    n2o_ink_footer(ink, n2o_text(900), m->row == CHEAT_NONE ? n2o_text(902) : NULL);
+}
+
 /* ---------------------------------------------------------------- the look: new, or as the original (SPEC.md 5.8) */
 
 typedef enum { LOOK_ALL, LOOK_TEXTURES, LOOK_MODELS, LOOK_WALLS, LOOK_MOTION, LOOK_ROWS } look_row;
@@ -420,7 +469,7 @@ bool n2o_option_step(n2o_menu *m, int page, const menu_keys *k)
         controls_step(m, k);
         return true;
     }
-    if (page != N2O_PAGE_SOUND && page != N2O_PAGE_FEATURES && page != N2O_PAGE_PORT && page != N2O_PAGE_LOOK)
+    if (page != N2O_PAGE_SOUND && page != N2O_PAGE_FEATURES && page != N2O_PAGE_PORT && page != N2O_PAGE_LOOK && page != N2O_PAGE_CHEATS)
         return false;
     if (m->page_timer == 1)
         m->row = 0;
@@ -432,6 +481,8 @@ bool n2o_option_step(n2o_menu *m, int page, const menu_keys *k)
         features_step(m, k);
     else if (page == N2O_PAGE_LOOK)
         look_step(m, k);
+    else if (page == N2O_PAGE_CHEATS)
+        cheats_step(m, k);
     else
         port_step(m, k);
     return true;
@@ -445,6 +496,7 @@ bool n2o_option_build(const n2o_menu *m, int page, n2o_scene *out)
     case N2O_PAGE_FEATURES: features_build(m, &ink); return true;
     case N2O_PAGE_PORT: port_build(m, &ink); return true;
     case N2O_PAGE_LOOK: look_build(m, &ink); return true;
+    case N2O_PAGE_CHEATS: cheats_build(m, &ink); return true;
     case N2O_PAGE_CONTROLS: controls_build(m, &ink); return true;
     default: return false;
     }

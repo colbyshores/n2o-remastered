@@ -47,7 +47,7 @@ static float strength_of(const n2o_menu *m, int page)
     case N2O_PAGE_ONE_PLAYER: case N2O_PAGE_SHIP: case N2O_PAGE_LEVEL_BONUS: case N2O_PAGE_LEVEL_BONUS_2: return 64.0f;
     case N2O_PAGE_START_LEVEL: case N2O_PAGE_START_LEVEL_2: case N2O_PAGE_NEXT_LEVEL: case N2O_PAGE_NAME: return 96.0f;
     case N2O_PAGE_KILL_BONUS: return 48.0f;
-    case N2O_PAGE_SOUND: case N2O_PAGE_PORT: case N2O_PAGE_LOOK: return 32.0f;
+    case N2O_PAGE_SOUND: case N2O_PAGE_PORT: case N2O_PAGE_LOOK: case N2O_PAGE_CHEATS: return 32.0f;
     case N2O_PAGE_COMPLETE: return wave((float)m->spin, 128.0f);                 /* 8006A750 */
     default: return 128.0f;
     }

@@ -43,6 +43,7 @@ void n2o_pause_step(n2o_menu *m, n2o_game *g, const menu_keys *k);
 void n2o_pause_build(const n2o_menu *m, n2o_scene *out);
 void n2o_pause_end(n2o_menu *m, n2o_game *g);                                    /* play goes on */
 n2o_signs n2o_signs_shown(const n2o_menu *m);                                  /* the player's choice, or the controller's own */
+void n2o_ships_count(n2o_menu *m);                                              /* how many there are to choose from */
 void n2o_setup_apply(n2o_menu *m, int who);                                      /* 800607C4: the set-up's buttons */
 
 /* 80064590: the place 1-8 that `score` takes in the table, 0 if none; the lines below move down. */

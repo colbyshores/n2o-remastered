@@ -750,9 +750,9 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
   - In a network game each player sees his own paint; the other ship has the disc's.
   - Pages of the options have no pictures of loudspeakers and no big letters; the
     title does not show the last game's scores; there is no turning memory card.
-  - Codes are gone on the owner's wish (2026-12-24), and with them the page for them and the only way to the
-    original's cheats. Saved games replace them: `saved.c`, `save.c`, README. The credits moved to the
-    options, because the wheel of the main menu has eight places.
+  - Codes are gone on the owner's wish (2026-12-24). Saved games replace those for levels: `saved.c`, `save.c`,
+    README. Those for cheats are switches on a page of the options (`options.c`), off by default and saved.
+    The credits moved to the options, because the wheel of the main menu has eight places.
   - The backdrop does not turn when a row of a page is chosen. The stars of a bonus award
     stand under the text of the page before the bonus stage, not beside the score.
   - The wings of light of a dead fly lean with the wall instead of with the angle of

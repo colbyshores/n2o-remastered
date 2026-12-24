@@ -174,12 +174,18 @@ place of a button counts, not its letter: the lowest of the four confirms, the h
 beside it in front of the screen and the far end behind it; *classic* keeps nearly everything behind the glass.
 The console's slider works on top of both.
 
+**Cheats.** Options, Cheats has what the original hid behind its codes, as switches: infinite lives, weapons and
+firewalls (weapons and firewalls still have to be collected first), keep the kill chain after a crash, start from any
+level, a bonus stage after any level that ends with at least one award, tubes under water, and the fifth ship,
+Speedcore. They are off at first, are saved, and count from the next game on; the last line switches all of them off.
+As in the original, scores and levels reached with cheats count. In a network game the host's cheats count.
+
 **Saved games.** There are no level codes. The game saves by itself after every level, as "auto", and the page
 before the next level offers eight slots more; Load saved game in the main menu brings one back. Two files hold
 everything, in `sdmc:/3ds/n2o/` on a 3DS and `~/.local/share/n2o_remix/n2o/` on Linux; the folder is made when
 it is missing:
 
-- `settings.json`: every option, the controllers, the paint and the last network address
+- `settings.json`: every option, the cheats, the controllers, the paint and the last network address
 - `saves.json`: the open levels, the high scores and the saved games
 
 They are plain text and may be changed by hand. A value that makes no sense is passed over, and a file that

@@ -74,6 +74,14 @@ static void settings(table *t, n2o_menu *m, other *o)
     ADD_WORD(m->options.random_eggs, k_eggs, "game.hatching_order");
     ADD_WORD(m->options.selectable, k_weapons, "game.bonus_weapons");
     ADD_TRUTH(m->help, "game.help");
+    ADD_TRUTH(m->options.cheat_lives, "cheats.infinite_lives");
+    ADD_TRUTH(m->options.cheat_weapons, "cheats.infinite_weapons");
+    ADD_TRUTH(m->options.cheat_firewalls, "cheats.infinite_firewalls");
+    ADD_TRUTH(m->options.cheat_no_reset, "cheats.keep_chain");
+    ADD_TRUTH(m->options.cheat_levels, "cheats.all_levels");
+    ADD_TRUTH(m->options.cheat_bonus, "cheats.bonus_levels");
+    ADD_TRUTH(m->options.cheat_water, "cheats.underwater");
+    ADD_TRUTH(m->cheat_ship, "cheats.speedcore");
     ADD_WORD(m->signs, k_signs, "controllers.button_signs");
     ADD_TRUTH(m->rumble, "controllers.rumble");
     for (int who = 0; who < 2; who++) {
@@ -204,7 +212,8 @@ static void tidy(n2o_menu *m)
     m->options.random_eggs = m->options.random_eggs != 0;
     m->options.selectable = m->options.selectable != 0;
     m->difficulty = at_most(m->difficulty, N2O_EASY, 0);
-    m->ship_count = m->ship_count == 5 ? 5 : 4;
+    m->fifth_found = m->ship_count == 5;    /* so far only what the files say was found */
+    n2o_ships_count(m);
     m->music_volume = at_most(m->music_volume, MENU_VOLUME_MAX, MENU_VOLUME_MAX);
     m->effect_volume = at_most(m->effect_volume, MENU_VOLUME_MAX, MENU_VOLUME_MAX);
     m->ambient_volume = at_most(m->ambient_volume, MENU_VOLUME_MAX, MENU_VOLUME_MAX);
@@ -219,7 +228,6 @@ static void tidy(n2o_menu *m)
     m->depth = at_most(m->depth, MENU_DEPTH_MAX, MENU_DEPTH_MAX / 2);
     m->best_stage = m->best_stage < 1 ? 1 : m->best_stage > MENU_STAGES ? MENU_STAGES : m->best_stage;
     for (int who = 0; who < 2; who++) {
-        m->ship[who] = at_most(m->ship[who], (uint8_t)(m->ship_count - 1), 0);
         m->setup[who] = at_most(m->setup[who], MENU_SETUPS - 1, 0);
         for (int b = 0; b < 12; b++)
             m->own_setup[who][b] = at_most(m->own_setup[who][b] & 15, 11, 0);
@@ -242,7 +250,7 @@ static void to_other(const n2o_menu *m, other *o)
     const uint8_t *a = m->net.address;
     memset(o, 0, sizeof *o);
     snprintf(o->address, sizeof o->address, "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
-    o->fifth_ship = m->ship_count == 5;
+    o->fifth_ship = m->fifth_found;
     for (int i = 0; i < MENU_SCORES; i++)
         o->level[i] = (uint8_t)(m->scores[i].stage < MENU_STAGES ? m->scores[i].stage + 1 : 1);
     for (int who = 0; who < 2; who++) {
