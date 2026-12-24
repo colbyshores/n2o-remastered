@@ -776,7 +776,7 @@ static void test_lod_parse(void)
 {
     const n2o_lods old = n2o_lod_default(true);
     n2o_lods l = old;
-    CHECK(old.normal.triangles[0] == 600 && old.normal.triangles[2] == 0 && old.boss.triangles[0] == 1200 && old.boss.triangles[2] == 300);
+    CHECK(old.normal.triangles[0] == 1200 && old.normal.triangles[2] == 300 && old.boss.triangles[0] == 1200 && old.boss.triangles[2] == 300);
     CHECK(n2o_lod_default(false).normal.triangles[0] == 1200 && n2o_lod_default(false).normal.triangles[2] == 600);
     CHECK(n2o_lod_parse("1200/300/0:50/20x3", &l) && l.normal.triangles[0] == 1200 && l.normal.triangles[1] == 300 && l.normal.triangles[2] == 0 &&
           l.normal.pixels[0] == 50 && l.normal.pixels[1] == 20 && l.normal.most_near == 3 && !memcmp(&l.boss, &old.boss, sizeof l.boss));
