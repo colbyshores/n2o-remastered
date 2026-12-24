@@ -379,6 +379,8 @@ static void test_moments(void)
 
 static void test_object_jumps(void)
 {
+    const n2o_look original_models = { .models = 1 }, usual = { 0 };             /* model_place knows its mesh */
+    n2o_art_look(&original_models);
     begin(0, N2O_ONE_PLAYER);
     clear_objects();
     put(40, N2O_T_MUSHROOM, 0x1D, 0x830, 3000, now.floor_lane);
@@ -408,6 +410,7 @@ static void test_object_jumps(void)
     const float share = between(model_place(), right);
     build(0.0f);
     CHECK(share > 0.5f && share < between(model_place(), right) && between(model_place(), right) < 120.0f);
+    n2o_art_look(&usual);
 }
 
 /* Frames at 120 and at 30 a second, through a whole lap: the eye moves on evenly, over the seam too. */

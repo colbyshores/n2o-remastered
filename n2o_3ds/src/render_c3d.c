@@ -1,6 +1,7 @@
 /* render.h on Citro3D. The core's draw lists are kept by pointer and drawn once per eye at
  * rd_frame_end; vertices are transformed, lit and faded in shaders/n2o.v.pica. */
 #include "n2o/platform.h"
+#include "n2o/prof.h"
 #include "n2o/render.h"
 #include "port_3ds.h"
 
@@ -629,13 +630,14 @@ static bool record_draw(const draw_pass* pass, const n2o_draw* d)
     if (bound.kind != mesh->kind) {
         bound.kind = mesh->kind;
         set_flag(rd.u.moving, &bound.moving, mesh->kind == HANDLES);
-        set_flag(rd.u.walls, &bound.walls, mesh->kind == WALLS);
         C3D_SetAttrInfo(&rd.attributes[mesh->kind]);
     }
-    if (mesh->kind != PLAIN)
-        set_handles(d, mesh->kind == WALLS ? N2O_WALL_PLACES : N2O_MAX_HANDLES);
+    const bool walls = mesh->kind == WALLS && (d->handle_count || d->rows);     /* the others stand still or only wave */
+    set_flag(rd.u.walls, &bound.walls, walls);
+    if (mesh->kind == HANDLES || walls)
+        set_handles(d, walls ? N2O_WALL_PLACES : N2O_MAX_HANDLES);
     set_flag(rd.u.glowing, &bound.glowing, mesh == rd.lit_mesh && !d->light);
-    if (mesh->kind == WALLS) {
+    if (walls) {
         set_flag(rd.u.bent, &bound.bent, d->rows != NULL);
         if (d->rows)
             set_rows(d->rows);
@@ -732,6 +734,7 @@ void rd_frame_begin(const float clear_color[3])
 /* Citro3D has one command buffer, so recording has to wait until the GPU has finished the last frame. */
 static void begin_recording(void)
 {
+    n2o_prof(N2O_PROF_RECORD);
     const u64 before = svcGetSystemTick();
 #ifdef N2O_HW_SECONDS                           /* unattended: say that the GPU is stuck instead of waiting forever */
     static uint32_t begun;
@@ -748,6 +751,7 @@ static void begin_recording(void)
     C3D_FrameBegin(0);
 #endif
     rd.totals.wait_ticks += svcGetSystemTick() - before;
+    n2o_prof(N2O_PROF_WAIT);
     rd.totals.gpu_us += (uint32_t)(C3D_GetDrawingTime() * 1000.0f);
 }
 

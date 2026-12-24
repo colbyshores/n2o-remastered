@@ -42,6 +42,11 @@ HW_BENCH   ?= 0
 HW_LOD     ?=
 # HW_TOUR=360 flies through all stages from HW_LEVEL on and shows that many steps of each, about six minutes for all.
 HW_TOUR    ?= 0
+# PROFILE=1 also logs where the CPU's time goes (n2o/prof.h).
+PROFILE    ?= 0
+ifeq ($(PROFILE),1)
+CFLAGS += -DN2O_PROFILE
+endif
 HW_BUILD   ?= $(shell date +%Y%m%d-%H%M%S)
 CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) \
           -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_TOUR=$(HW_TOUR) -DN2O_HW_LOD='"$(HW_LOD)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'

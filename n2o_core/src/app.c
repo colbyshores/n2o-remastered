@@ -8,6 +8,7 @@
 #include "n2o/game/rules.h"
 #include "n2o/game/sound.h"
 #include "n2o/platform.h"
+#include "n2o/prof.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -268,8 +269,11 @@ static void pilot_step(void)
     memcpy(&app.before, &app.now, offsetof(n2o_game, events));
     if (n2o_play_result(&app.now) == 0)
         in[0].held = in[0].pressed = n2o_pilot(&app.now, 0);
+    n2o_prof(N2O_PROF_OTHER);
     n2o_step(&app.now, in);
+    n2o_prof(N2O_PROF_STEP);
     n2o_view_events(&app.now);
+    n2o_prof(N2O_PROF_EVENTS);
 }
 
 static bool tour_step(void)
@@ -290,6 +294,7 @@ static bool tour_step(void)
     app.tour_left--;
     pilot_step();
     n2o_sound_step(&app.now, app.now.events, app.now.event_count);
+    n2o_prof(N2O_PROF_SOUND);
     return true;
 }
 
@@ -341,9 +346,12 @@ static void play_draw(float t)
     }
     if (app.has_menu)
         n2o_menu_build(&app.menu, s);
+    n2o_prof(N2O_PROF_HUD);
     n2o_scene_flush(s);
     n2o_scene_draw(s);
+    n2o_prof(N2O_PROF_FLUSH);
     rd_frame_end();
+    n2o_prof(N2O_PROF_RECORD);
 }
 
 static void set_lods(void)

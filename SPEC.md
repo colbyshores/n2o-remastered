@@ -356,11 +356,14 @@ choice is made on a console, never from the emulator.
   before, at exactly those places, so nothing is approximated.
 - *Swing:* the vertices of the 33 segments that bend are kept in the axes of their own
   row. Uniforms place nine rows, so one draw covers four segments.
-- *Light* is not a layer over these walls: the mesh has a second vertex buffer with
-  what light adds or takes, and only lit panels are written each frame. The sum is
-  the original's, to the rounding. Still tunnels keep the layer, a little off the wall.
-- *Fading* is by point where a tunnel moves, as in the original. Still tunnels do it by
+- *Light* is not a layer over the walls: the mesh has a second vertex buffer with what
+  light adds or takes, and only lit panels are written each frame. The sum is the
+  original's, to the rounding. Still tunnels do the same. Only Linux's 4x4 walls keep
+  the older layer, which leaves clear texels unlit and hangs a little off the wall.
+- *Fading* is by point, as in the original, except on Linux's 4x4 walls: they do it by
   whole panels, which differs beside bright signs.
+- A whole panel (1x1) is cut from near i + 1 to far i, as the PS1 cuts the quad that
+  the original sends (`0x80041664` to `0x800416D4`).
 
 They are cut 2x2 on every target (1x1 in split screen). `n2o_walls_by_cpu` brings the
 old way back for tests; `n2o_linux/tests/shoot_walls.c` compares the two. Old 3DS,
@@ -668,9 +671,6 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
   (§5.5). Stage 30, and others during a burst of effects, drop below 60 fps in
   stereo. A screen with every object slot
   taken, an artificial worst case, took about 52 ms in stereo.
-- With the original walls, lit panels that stand still can lack part of their light.
-  Seen in tunnel 11 before its light moved into the mesh; still tunnels draw it the
-  same way. Probably the layer, cut along the other diagonal, lies partly behind the wall.
 - Moving tunnels, starfield, split screen and bonus stages were not compared side
   by side with the original.
 - Flying messages use the small font, not the original's dot letters. Player 2's

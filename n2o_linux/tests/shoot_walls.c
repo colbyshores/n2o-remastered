@@ -1,5 +1,6 @@
-/* The five tunnels that move by themselves, drawn twice, offscreen: moved by the vertex shader, as the game does, and made
- * anew by the CPU each frame, as it did before (n2o_walls_by_cpu). The same play, so the same light on the walls.
+/* The five tunnels that move by themselves, and some that do not, drawn twice, offscreen: moved by the vertex shader, as the game does, and made
+ * anew by the CPU each frame, as it did before (n2o_walls_by_cpu); on still ones every
+ * panel is made anew with its light in it, as the original did. The same play, so the same light on the walls.
  *
  *   shoot_walls DATA_DIR check              fails when the two differ by more than rounding explains
  *   shoot_walls DATA_DIR OUT_DIR [STAGE]    every moment as OUT_DIR/STAGE-LOOK-MOMENT.ppm: shader, CPU, difference x 8 */
@@ -165,7 +166,8 @@ int main(int argc, char **argv)
     }
     static const struct { uint8_t stage; const char *what; } k_stage[] = {
         { 4, "water" }, { 7, "breathes" }, { 10, "liquid floor" }, { 11, "morphs" }, { 12, "swings" },
-        { 19, "water" }, { 22, "breathes" }, { 25, "liquid floor" }, { 26, "morphs" }, { 27, "swings" } };
+        { 19, "water" }, { 22, "breathes" }, { 25, "liquid floor" }, { 26, "morphs" }, { 27, "swings" },
+        { 1, "still" }, { 6, "still" }, { 13, "still" }, { 28, "still" }, { 30, "still" } };
     const int only = argc > 3 ? atoi(argv[3]) : 0;
     int wrong = 0;
     printf("stage             walls     against       mean  >8 of 255  >32 (worst moment)  largest\n");
@@ -173,13 +175,14 @@ int main(int argc, char **argv)
         for (int kind = 0; kind < 3; kind++) {                              /* rounded, flat, split screen */
             const int stage = k_stage[s].stage;
             const bool wave = k_stage[s].what[0] == 'w' || k_stage[s].what[0] == 'l';
-            if ((only && only != stage) || (checking && kind == 2 && stage > 15))
+            if ((only && only != stage) || (checking && kind == 2 && stage > 15) || (kind == 2 && !strcmp(k_stage[s].what, "still")))      /* whole: coarser when split */
                 continue;
             const n2o_look look = { .walls = kind == 1 };
             n2o_art_look(&look);
             static const char *const k_kind[3] = { "new", "original", "split" };
             /* A wobble worked out at every vertex differs from one shared between the original's points, where panels are cut. */
-            result results[2] = { { .what = "CPU", .by_cpu = 1 }, { .what = "fine CPU", .by_cpu = 2 } };
+            const bool still = !strcmp(k_stage[s].what, "still");
+            result results[2] = { { .what = still ? "whole" : "CPU", .by_cpu = still ? 3 : 1 }, { .what = "fine CPU", .by_cpu = 2 } };
             const int first = wave && checking ? 1 : 0, count = wave ? 2 - first : 1;
             play(stage, k_kind[kind], kind == 2 ? N2O_TWO_SPLIT : N2O_ONE_PLAYER, checking ? NULL : argv[2], results + first, count);
             for (int i = first; i < first + count; i++) {
@@ -187,7 +190,7 @@ int main(int argc, char **argv)
                 /* What is left is rounding. Two cases have more: split, the walls of the CPU take so many vertices that some
                  * effects are missing beside them; and in the tunnel that swings some segments stand still, where the CPU's
                  * light is a layer that hangs a little off the wall. */
-                const bool loose = kind == 2 || k_stage[s].what[0] == 's';
+                const bool loose = kind == 2 || !strcmp(k_stage[s].what, "swings");
                 const bool bad = checking && (d->mean > 1.0f || d->over32 > W * H / (loose ? 25 : 1000));
                 printf("%2d %-14s %-9s %-10s %4d.%02d %6d.%02d%% %5d.%02d%% %18d%s\n", stage, k_stage[s].what, k_kind[kind], results[i].what,
                        HUNDREDTHS(d->mean), HUNDREDTHS(100.0f * (float)d->over8 / (float)(W * H)),

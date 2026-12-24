@@ -56,7 +56,8 @@ enum { ART_FOR_IMAGES = 1, ART_FOR_LEVEL = 2, ART_FOR_MODELS = 4 };
 extern int n2o_wall_detail;
 /* Tests: walls that move are made anew by the CPU each frame, light included, as the port did before the vertex shader
  * moved them. The picture to compare with; from the next n2o_art_level on. 1: just as it was. 2: with the wobble worked out
- * at every vertex, as the shader does, instead of at the original's points and shared between them. */
+ * at every vertex, as the shader does, instead of at the original's points and shared between them. 3: all walls, also those
+ * that stand still. */
 extern int n2o_walls_by_cpu;
 
 /* ---------------------------------------------------------------- moving parts of models: view_anim.c */

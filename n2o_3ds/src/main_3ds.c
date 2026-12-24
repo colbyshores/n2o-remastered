@@ -2,6 +2,7 @@
 #include "n2o/bench.h"
 #include "n2o/math.h"
 #include "n2o/platform.h"
+#include "n2o/prof.h"
 #include "hw_loop.h"
 #include "port_3ds.h"
 
@@ -335,6 +336,49 @@ static bool bench_result(bool new_model)
 
 /* ---- the loop ---- */
 
+#ifdef N2O_PROFILE
+static struct { uint64_t mark; uint32_t frame[N2O_PROF_PHASES], sum[N2O_PROF_PHASES], worst[N2O_PROF_PHASES], worst_all; } prof;
+
+void n2o_prof(n2o_prof_phase phase)
+{
+    const uint64_t now = svcGetSystemTick();
+    prof.frame[phase] += (uint32_t)(now - prof.mark);
+    prof.mark = now;
+}
+
+static void prof_begin(void) { prof.mark = svcGetSystemTick(); }
+
+static void prof_frame(void)
+{
+    uint32_t all = 0;
+    for (int i = 0; i < N2O_PROF_PHASES; i++) {
+        prof.sum[i] += prof.frame[i];
+        all += i == N2O_PROF_WAIT ? 0 : prof.frame[i];
+    }
+    if (all > prof.worst_all) {
+        prof.worst_all = all;
+        memcpy(prof.worst, prof.frame, sizeof prof.worst);
+    }
+    memset(prof.frame, 0, sizeof prof.frame);
+}
+
+static void prof_report(uint32_t frames)
+{
+    static const char* const k_name[N2O_PROF_PHASES] = { "other", "step", "events", "sound", "ships", "objects", "effects", "walls", "hud", "flush", "wait", "record" };
+    char text[400];
+    int at = 0;
+    for (int i = 0; i < N2O_PROF_PHASES; i++)
+        at += snprintf(text + at, sizeof text - (size_t)at, " %s %lu/%lu", k_name[i], (unsigned long)ticks_to_us(prof.sum[i] / frames), (unsigned long)ticks_to_us(prof.worst[i]));
+    log_quiet("prof: us, mean/worst frame:%s", text);
+    memset(prof.sum, 0, sizeof prof.sum);
+    prof.worst_all = 0;
+}
+#else
+static void prof_begin(void) { }
+static void prof_frame(void) { }
+static void prof_report(uint32_t frames) { (void)frames; }
+#endif
+
 typedef struct { uint64_t since, last, cpu, worst; uint32_t frames; } frame_stats;
 
 static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_totals* sum, bool bench)
@@ -370,6 +414,7 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
               gpu / 1000, gpu % 1000 / 10, (unsigned long)t.eyes, sum->draws / n, sum->vertices / n,
               (unsigned long)sum->dropped, (unsigned long)sum->command_words_peak, (unsigned long)t.command_words,
               (unsigned long)sum->dynamic_vertices_peak, (unsigned long)linearSpaceFree() / 1024);
+    prof_report((uint32_t)n);
     *s = (frame_stats){ .since = start, .last = start };
     memset(sum, 0, sizeof *sum);
 }
@@ -384,7 +429,9 @@ static void run(bool extra_buttons, bool bench)
         if (bench)
             rd_c3d_force_stereo(n2o_bench_stereo());
         const n2o_pad pads[2] = { read_pad(extra_buttons) };
+        prof_begin();
         const bool more = n2o_app_frame(pads);
+        prof_frame();
         count_frame(&stats, start, svcGetSystemTick(), &sum, bench);
         if (!more || hw_time_is_up())
             break;

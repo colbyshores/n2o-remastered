@@ -68,7 +68,7 @@ typedef struct {
     n2o_tube* tube;
     const n2o_image_ref* walls;
     n2o_vertex* vertices;           /* or, for a tube that moves: */
-    n2o_wall_vertex* moving;
+    n2o_wall_vertex* moving;        /* or is lit in place */
     uint16_t* indices;
     uint32_t nv, ni, max_vertices;
     int meshes;
@@ -95,11 +95,12 @@ static n2o_frame row_frame(const n2o_level* l, int k, int step, int detail)
 
 static float mix(float a, float b, float t) { return t <= 0.0f ? a : t >= 1.0f ? b : a + (b - a) * t; }
 
-/* The original darkens the points of a panel, each by its own flag. Still tubes are drawn by whole panels instead. */
-static bool bright_panel(const n2o_tube* t, int k, int i) { return t->level->panel[k][i].flags & N2O_PANEL_BRIGHT && !t->motion.moves[k]; }
+/* The original darkens the points of a panel, each by its own flag. Linux's finest tubes are drawn by whole panels instead. */
+static bool by_point(const n2o_tube* t, int k) { return t->motion.lit || t->motion.moves[k]; }
+static bool bright_panel(const n2o_tube* t, int k, int i) { return t->level->panel[k][i].flags & N2O_PANEL_BRIGHT && !by_point(t, k); }
 static float darkens(const n2o_tube* t, int k, int moved, int i)
 {
-    return t->motion.moves[moved] && t->level->panel[k][i].flags & N2O_PANEL_BRIGHT ? 0.0f : 128.0f;
+    return by_point(t, moved) && t->level->panel[k][i].flags & N2O_PANEL_BRIGHT ? 0.0f : 128.0f;
 }
 
 static bool bends(const n2o_tube* t, int k) { return k >= t->motion.bend_first && k < t->motion.bend_end; }
@@ -173,8 +174,8 @@ static void add_panel(builder* b, int k, int i, n2o_vec3 origin, const n2o_frame
     for (uint32_t r = 0; r < (uint32_t)detail; r++)
         for (uint32_t c = 0; c < (uint32_t)detail; c++) {
             const uint32_t a = base + r * row + c;
-            /* A whole panel that moves has always been cut along the other diagonal. */
-            const bool other = detail == 1 && motion->moves[k];
+            /* A whole panel is cut as the PS1 cuts a quad of near i, near i + 1, far i, far i + 1 (80041664 to 800416D4). */
+            const bool other = detail == 1;
             const uint32_t quad[6] = { a, a + 1, other ? a + row : a + row + 1, other ? a + 1 : a, a + row + 1, a + row };
             for (int n = 0; n < 6; n++)
                 b->indices[b->ni++] = (uint16_t)quad[n];
@@ -245,7 +246,7 @@ bool n2o_tube_build_detail(n2o_tube* tube, const n2o_level* level, const n2o_ima
     tube->motion.shape = -1;
     if (motion)
         tube->motion = *motion;
-    const bool moving = !tube->motion.skip && (tube->motion.shape >= 0 || tube->motion.wave || tube->motion.bend_first < tube->motion.bend_end);
+    const bool moving = !tube->motion.skip && (tube->motion.lit || tube->motion.shape >= 0 || tube->motion.wave || tube->motion.bend_first < tube->motion.bend_end);
     const int most_detail = moving ? 2 : N2O_TUBE_MAX_DETAIL;
     tube->detail = detail < 1 ? 1 : detail > most_detail ? most_detail : detail;
     for (int s = 0; s < 16; s++) {

@@ -1,5 +1,6 @@
-/* Module 6: the walls. What stands still is one mesh (tube.c). Light that falls on it is drawn over it with the same
- * pictures, added or taken away, so that the result is the original's: picture x (faded colour + light). Panels that
+/* Module 6: the walls. They are one mesh (tube.c), and light on them lies beside it, one value for each vertex. Only on
+ * Linux's finest walls it is drawn over them with the same pictures, added or taken away, so that the result is the
+ * original's: picture x (faded colour + light). Panels that
  * move are one mesh too, moved in the vertex shader (render.h): here is worked out by how much, and their light goes into
  * the mesh itself. With n2o_walls_by_cpu, for tests, they are made anew each frame instead, light included. */
 #include "view_local.h"
@@ -587,7 +588,7 @@ void n2o_walls_level(void)
     all_still = true;
     for (int k = 0; k < l->segments; k++)
         all_still = all_still && !m->moves[k];
-    for (int k = 0; all_still && k <= l->segments; k++)
+    for (int k = 0; all_still && !m->lit && k <= l->segments; k++)
         for (int half = 0; half < (k < l->segments ? 2 : 1); half++) {
             n2o_frame f = half ? n2o_level_frame(l, k, 0.5f) : l->frame[k];
             f.pos = n2o_sub(f.pos, a->tube.origin[(k < l->segments ? k : k - 1) / N2O_TUBE_CHUNK]);
@@ -805,7 +806,7 @@ static void make_rows(view_ctx *c)
     }
 }
 
-/* ---- light on a tube that moves: how much brighter or darker each vertex of a lit panel is, beside its mesh */
+/* ---- light beside the mesh: how much brighter or darker each vertex of a lit panel is, beside its mesh */
 
 typedef struct { int16_t at[PLACES + 2][4]; } glow_row;     /* N2O_LIGHT_ONE is 255. Round the wall, then the first again */
 
@@ -884,10 +885,10 @@ void n2o_draw_walls(view_ctx *c)
         light_rainbow((float)g->life_flash[c->view] + 1.0f - c->t);
     light_pulse(c);
     n2o_shapes_walls();
-    if (all_still || n2o_the_art.tube.motion.skip)
-        make_rows(c);
-    else
+    if (n2o_the_art.tube.motion.lit)
         light_mesh(c);
+    else
+        make_rows(c);
 
     n2o_tube_place place = { .origin = c->origin, .view = c->view, .outline = c->shapes_move && !n2o_the_art.tube.motion.skip ? moves[c->view] : NULL };
     n2o_mat34 bent;

@@ -1,4 +1,5 @@
 /* Module 6: one view of the game between two of its steps: the camera, its lights, and the order of the parts. */
+#include "n2o/prof.h"
 #include "view_local.h"
 
 #include <string.h>
@@ -221,11 +222,16 @@ void n2o_view_build(const n2o_game *before, const n2o_game *now, float t, int vi
     n2o_light_begin(&c);
     n2o_draw_ship(&c, 0);                   /* first: n2o_ship_lit */
     n2o_draw_ship(&c, 1);
+    n2o_prof(N2O_PROF_SHIPS);
     n2o_draw_objects(&c);
+    n2o_prof(N2O_PROF_OBJECTS);
     n2o_draw_effects(&c);
+    n2o_prof(N2O_PROF_EFFECTS);
     n2o_draw_walls(&c);
+    n2o_prof(N2O_PROF_WALLS);
     n2o_draw_stars(&c);
     n2o_shapes_end(&c);
+    n2o_prof(N2O_PROF_FLUSH);
 }
 
 /* Half of the screen for each player when it is split, else all of it. */
