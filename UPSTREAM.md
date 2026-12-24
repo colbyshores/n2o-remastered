@@ -10,6 +10,7 @@ Changes made here since then are ordinary commits in this repo; `git log -- <fol
 | `psxrecomp/lib/recomp-net/` | https://github.com/RetroPortingToolKit/recomp-net | `b5a73793ca08d6a31b2b10c7337a5e45c230ec00` | MIT (`psxrecomp/lib/recomp-net/LICENSE`) |
 | `psxrecomp/lib/retcomm-rbengine/` | https://github.com/RetroPortingToolKit/rbengine | `28a2a472986a7d692d0378a22e756b0936413507` | MIT |
 | `recomp-ui/` | https://github.com/RetroPortingToolKit/recomp-ui | `042e21dd4945f92538c12ac69f9cecac629c3c15` | MIT |
+| `third_party/enet/` (native port) | https://github.com/lsalzman/enet | tag v1.3.18, `2662c0de09e36f2a2030ccc2c528a3e4c9e8138a`; only the files the port uses, never edited (`PINNED.txt`) | MIT (`third_party/enet/LICENSE`) |
 
 ## Taking an upstream update
 

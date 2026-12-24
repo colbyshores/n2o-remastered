@@ -1,0 +1,6 @@
+ENet 1.3.18, https://github.com/lsalzman/enet, tag v1.3.18, commit 2662c0de09e36f2a2030ccc2c528a3e4c9e8138a.
+Fetched 2026-12-24. License: MIT (LICENSE). Used by both targets of the native port (SPEC.md 8.2).
+
+The files here are byte for byte those of that commit; SHA256SUMS lists them and `tools/build_port.sh test` checks it.
+Left out because the port does not use them: win32.c, the build systems, docs and project files.
+unix.c is for Linux only: the 3DS has its own socket layer, n2o_3ds/src/net_3ds.c. Do not edit anything here.
