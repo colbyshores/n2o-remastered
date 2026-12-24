@@ -427,6 +427,11 @@ clock, stereo setting and scene with every number.
 - Transform and lighting run in the vertex shader. No per-vertex CPU work except
   the dynamic effects buffer.
 - Size the command buffer for both eyes. Overflow is a silent panic.
+- The CPU builds a frame while the GPU draws the last one. Anything the GPU reads
+  and the CPU rewrites every frame needs two copies; wait for the GPU only before
+  recording commands. This took stereo from 30 to 60 fps.
+- Models drawn over the picture share the world's depth buffer: give them a near
+  plane just in front of them, or a close wall covers them.
 - Textures are square ETC1 or ETC1A4 with mips down to 8x8; 256 on Old 3DS, 512
   on New. Non-square ETC1 mips are misread by the hardware, not the emulator.
 - Stereo is off-axis, converged near the ship, flat for HUD, off at slider zero.
@@ -469,6 +474,9 @@ against emulator is the closest we get (`SPEC.md` §8.4).
 - `n2o_3ds/tools/hwrun.sh FILE.3dsx --id BUILD` pushes a build, waits, and fetches
   the result. It refuses builds that cannot end by themselves, and any console
   but the appliance.
+- After the GPU has hung, a program cannot leave normally: it waits for the GPU
+  for ever and the loader never returns. Close the result files, then
+  `svcBreak(USERBREAK_PANIC)`.
 - If a run gives no result, look before you reboot: the console's debugger
   (ports 4000 to 4002, `gdb-multiarch`, attach to `3dsx_app`, then detach) shows
   where every thread waits. Never read GPU registers while the GPU hangs.

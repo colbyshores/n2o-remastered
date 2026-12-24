@@ -1,5 +1,6 @@
 /* The core's life cycle: start, one frame, end. A frame runs the game's steps that are due, 60 a second and never a
  * doubled one, then draws the moment between the last two (SPEC.md 4.2). */
+#include "game/rules_local.h"
 #include "game/view_local.h"
 #include "n2o/audio.h"
 #include "n2o/bench.h"
@@ -18,6 +19,7 @@
 #define PACK "n2o.pak"
 #define SCRIPT_LINES 256
 #define LOOK_WAIT 20                        /* steps without a change on the page of looks before the new one is loaded */
+#define TOUR_SKIP 900                       /* steps of each stage of a tour that nobody sees: its opening is empty */
 #define FLY_SPEED 92                        /* units per step of the fly-through */
 
 /* What a frame number of a script holds down until the next line. */
@@ -46,6 +48,7 @@ static struct {
     n2o_look look, look_asked;              /* shown; chosen, since step look_since */
     int look_since;
     int stereo_depth;                       /* the menu's setting, as last given to the renderer */
+    int tour_stages, tour_left;             /* begun; steps still to show of this one */
     int bonus;                              /* a script starts in the bonus version of its level, flown by player 1 or 2 */
     script_line script[SCRIPT_LINES];
     int script_count;
@@ -257,6 +260,39 @@ static bool play_step(const n2o_pad pads[2])
     return follow_level();
 }
 
+/* ---- a tour of the stages, for measuring and to see that each can be drawn */
+
+static void pilot_step(void)
+{
+    n2o_input in[2] = { { 0 } };
+    memcpy(&app.before, &app.now, offsetof(n2o_game, events));
+    if (n2o_play_result(&app.now) == 0)
+        in[0].held = in[0].pressed = n2o_pilot(&app.now, 0);
+    n2o_step(&app.now, in);
+    n2o_view_events(&app.now);
+}
+
+static bool tour_step(void)
+{
+    if (!app.tour_left) {
+        const int first = app.config.start_level > 0 ? app.config.start_level : 0, stage = first + app.tour_stages;
+        if (stage >= N2O_LEVELS)
+            return false;
+        if (app.tour_stages++ && !(n2o_play_start(&app.now, stage, app.players) && follow_level()))
+            return false;
+        app.now.help_code = -1;
+        for (int i = 0; i < TOUR_SKIP; i++)
+            pilot_step();
+        plat_log("tour: stage %d, result %d, %d alive, %d killed", stage + 1, (int)n2o_play_result(&app.now), (int)app.now.alive, (int)app.now.kills);
+        app.tour_left = app.config.tour;
+        app.last_step = plat_time_ns();
+    }
+    app.tour_left--;
+    pilot_step();
+    n2o_sound_step(&app.now, app.now.events, app.now.event_count);
+    return true;
+}
+
 /* ---- the look the player chose */
 
 static n2o_look chosen_look(void)
@@ -418,7 +454,7 @@ bool n2o_app_frame(const n2o_pad pads[2])
             pad[0].held |= scripted(app.steps);
         if (app.fly)
             fly_step();
-        else if (!play_step(pad))
+        else if (!(app.config.tour ? tour_step() : play_step(pad)))
             return false;
         app.held = pad[0].held;
     }

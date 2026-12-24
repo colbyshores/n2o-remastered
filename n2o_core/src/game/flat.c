@@ -3,9 +3,11 @@
 #include "n2o/game/menu.h"
 #include "view_local.h"
 
+#include <math.h>
 #include <string.h>
 
 enum { VERTICES = 4096, INDICES = VERTICES / 4 * 6, MODEL_DRAWS = 24, FLAT_MESH = 0 };
+#define MODEL_Z 600.0f
 
 static struct {
     n2o_vertex vertex[VERTICES];
@@ -14,11 +16,13 @@ static struct {
     n2o_draw model[MODEL_DRAWS];
     uint32_t models, before_models;         /* how much of the flat list lies under them */
     n2o_view view;
+    float reach;                            /* how far they come towards the eye from MODEL_Z */
 } flat;
 
 void n2o_flat_begin(void)
 {
     flat.vertices = flat.indices = flat.models = flat.before_models = 0;
+    flat.reach = 0.0f;
 }
 
 static uint8_t byte_of(float v) { return (uint8_t)n2o_clamp(v, 0.0f, 255.0f); }
@@ -135,7 +139,7 @@ void n2o_flat_model(n2o_scene *out, int model, float x, float y, float size, flo
     const art_model *m = &n2o_the_art.model[model];
     if (!flat.models)
         flat.before_models = out->flat_count;
-    const float z = 600.0f, scale = m->radius > 0.0f ? size * z / 320.0f / m->radius : 1.0f;
+    const float z = MODEL_Z, scale = m->radius > 0.0f ? size * z / 320.0f / m->radius : 1.0f;
     n2o_frame f = { { (x - 160.0f) * z / 320.0f, (120.0f - y) * z / 320.0f, z }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
     f = n2o_turn_x(n2o_turn_y_axis(f, spin * (4096.0f / N2O_TAU)), -150.0f);     /* seen a little from above: 8005F5E4 */
     const n2o_mat34 matrix = n2o_mat_basis(n2o_scale(f.right, scale), n2o_scale(f.up, scale), n2o_scale(f.fwd, scale), f.pos);
@@ -149,7 +153,10 @@ void n2o_flat_model(n2o_scene *out, int model, float x, float y, float size, flo
             .first_index = range->first_index, .index_count = range->index_count, .blend = range->blend,
             .flags = (uint8_t)(range->flags & ~N2O_DRAW_FADE), .color = { 1.0f, 1.0f, 1.0f, 1.0f }, .model = matrix };
     }
-    flat.view = (n2o_view){ .view = n2o_mat_identity(), .tan_half_fov_y = 0.375f, .z_near = 100.0f, .z_far = 2000.0f,
+    /* The world's depths are still there and nothing of it may cover these. Depth here is about z_near / z, so a near
+     * plane just before the models puts them in front of all that is more than a little past the world's own. */
+    flat.reach = fmaxf(flat.reach, 1.25f * size * z / 320.0f);      /* a little more than the largest one's radius */
+    flat.view = (n2o_view){ .view = n2o_mat_identity(), .tan_half_fov_y = 0.375f, .z_near = z - flat.reach, .z_far = 1.0e5f,
         .light_dir = { { 0.0f, 1.0f, -0.5f }, { 0.0f, -1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } },
         .light_color = { { 2.0f, 2.0f, 2.0f }, { 0.25f, 0.0f, 0.0f }, { 0.0f, 0.25f, 0.0f } }, .ambient = { 60.0f / 256.0f, 0.0f, 0.0f },
         .fade_a = 0.0f, .fade_b = 0.0f, .convergence = 600.0f };

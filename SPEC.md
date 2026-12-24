@@ -265,6 +265,13 @@ source textures at higher resolution, in a desktop format.
 
 An emulator run proves none of these.
 
+**How stereo reaches 60 on the Old 3DS:** the core builds a frame while the GPU
+still draws the last one, so dynamic vertices have two buffers and the renderer
+waits for the GPU only before it records commands. Taking turns gave 31 to 33 ms
+in the scenes of §5.7; overlapping gives 16.7. Citro3D has one command buffer, so
+recording itself (about 1.5 to 3 ms per eye) cannot overlap. Still to be measured:
+whole stages, late stages, moving tunnels and music with many effects.
+
 ### 5.6 Smooth tunnels (settled 2026-12-23)
 
 The original tunnel is 192 or 256 straight sections of 512 units, each turned a
@@ -327,6 +334,22 @@ point (owner, 2026-12-23):
 | New 3DS | 600 | 300 | original mesh |
 | Bosses on either, drawn at double size | 1,200 | 600 | 300 |
 | Linux | 1,200, or 12,000 if the pilot shows a visible gain | 1,200 | 600 |
+
+**Measured 2026-12-23** on the Old 3DS appliance (268 MHz, stereo at the baked-in
+depth, 256 textures, 2x2 walls, HD insects for 5 models, the opening of stages 6
+and 12, `HW_BENCH=1`). GPU ms for both eyes, CPU ms, and every chain ran at 60 fps
+with a worst frame of 16.8 ms:
+
+| Chain | Stage 6 GPU | CPU | Stage 12 GPU | CPU |
+|---|---|---|---|---|
+| original meshes | 7.9 | 13.4 | 7.4 | 15.1 |
+| 600/300/original (default) | 7.9 | 13.0 | 7.5 | 15.0 |
+| 1200/600/300 | 7.9 | 12.7 | 7.9 | 14.2 |
+| 1200 always | 8.2 | 12.6 | 8.4 | 14.2 |
+
+Detail costs next to nothing; the CPU is the limit, and it pays per draw. A
+detailed insect needs fewer draws than an original one, so a chain that never
+falls back to the original meshes is the cheapest for the CPU.
 
 An insect is about 40 pixels wide on the 3DS screen, so 1,200 triangles would be
 two or three pixels each.
@@ -574,7 +597,9 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
 
 ### 9.1 Known gaps, 2026-12-23
 
-- Nothing has run on a console. Wall detail on the Old 3DS (§5.6) waits for that.
+- On a console only the title, and the openings of stages 6 and 12, have run
+  (§5.5, §5.7). 2x2 walls held 60 fps there. A screen with every object slot
+  taken, an artificial worst case, took about 52 ms in stereo.
 - Moving tunnels, starfield, split screen and bonus stages were not compared side
   by side with the original.
 - Flying messages use the small font, not the original's dot letters. Player 2's

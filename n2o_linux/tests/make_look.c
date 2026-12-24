@@ -1,5 +1,5 @@
 /* Adds made-up detailed models (hd/, hdtex/) and old textures (old/) to a converted pack, so that everything about the
- * looks can be tested before the real ones are made. Usage: make_look IN OUT LINUX_PACK [hd] [old]   (neither: both)
+ * looks can be tested whatever the pack has: real ones in it are left out. Usage: make_look IN OUT LINUX_PACK [hd] [old]   (neither: both)
  *
  * hd/NNN is the original mesh with its longest edges cut in two until it has 1200, 600 and 300 triangles, so it must look
  * like the original. old/NNN is tex/NNN at 64x64, taken from LINUX_PACK; its hard squares are easy to see. The pack's own
@@ -345,7 +345,8 @@ int main(int argc, char **argv)
         fail("not a pack");
     const bool hd = argc < 5 || !strcmp(argv[4], "hd"), old = argc < 5 || !strcmp(argv[4], "old");
     for (uint32_t i = 0; i < pack.count; i++)
-        if (!hd || strcmp(pack.entries[i].name, "images"))
+        if (!(hd && (!strcmp(pack.entries[i].name, "images") || !strncmp(pack.entries[i].name, "hd", 2))) &&
+            !(old && !strncmp(pack.entries[i].name, "old/", 4)))
             add(pack.entries[i].name, data + pack.entries[i].offset, pack.entries[i].size);
     if (hd)
         add_models(&pack);

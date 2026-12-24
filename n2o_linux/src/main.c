@@ -35,6 +35,7 @@ static const char k_usage[] =
     "  --script FILE     scripted input\n"
     "  --lod CHAINS      detailed insects near/middle/far, such as 1200/600/0:160/48x8 (n2o/look.h)\n"
     "  --look DIGITS     instead of the saved look: 0 new, 1 original, for textures, models, walls, motion\n"
+    "  --tour N          let the computer fly every stage from --level on, showing N steps of each, then quit\n"
     "  --bench N         compare chains of detailed insects over N pictures of each scene, then quit\n"
     "N2O_VALIDATION=1 in the environment turns on the Vulkan validation layer.\n";
 
@@ -85,6 +86,8 @@ static bool parse_options(int argc, char** argv, options* o)
             o->game.lod = value;
         else if (!strcmp(name, "--look"))
             o->game.look = value;
+        else if (!strcmp(name, "--tour"))
+            ok = ok && parse_int(value, 1, &o->game.tour);
         else if (!strcmp(name, "--bench"))
             ok = ok && parse_int(value, 1, &o->game.bench);
         else if (!strcmp(name, "--level"))

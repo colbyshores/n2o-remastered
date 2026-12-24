@@ -40,9 +40,11 @@ HW_STEREO  ?= 0
 # insects as n2o/look.h reads it, for example HW_LOD=600/300/0:48/20x8,1200/600/300.
 HW_BENCH   ?= 0
 HW_LOD     ?=
+# HW_TOUR=360 flies through all stages from HW_LEVEL on and shows that many steps of each, about six minutes for all.
+HW_TOUR    ?= 0
 HW_BUILD   ?= $(shell date +%Y%m%d-%H%M%S)
 CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) \
-          -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_LOD='"$(HW_LOD)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'
+          -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_TOUR=$(HW_TOUR) -DN2O_HW_LOD='"$(HW_LOD)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'
 else
 CFLAGS += -DN2O_HW_STEREO=0
 endif

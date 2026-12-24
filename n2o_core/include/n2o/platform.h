@@ -38,6 +38,7 @@ typedef struct {
     float fixed_dt;             /* 0: real clock; else seconds per rendered frame (tests) */
     const char* lod;            /* NULL: the target's own chain of detailed models; else as n2o_lod_parse (look.h) reads it */
     const char* look;           /* NULL: what the player chose; else four digits, 0 new and 1 original: textures, models, walls, motion */
+    int tour;                   /* 0, or steps to show of each stage from start_level on, flown by the computer, then quit (tests) */
     int bench;                  /* 0, or bench.h instead of the game: 1, or that many pictures of each scene */
 } n2o_config;
 

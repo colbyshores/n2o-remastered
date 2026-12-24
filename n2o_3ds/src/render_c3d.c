@@ -53,8 +53,10 @@ static struct {
     } u;
     gpu_mesh meshes[MAX_MESHES];            /* [0] unused */
     C3D_Tex textures[MAX_TEXTURES];         /* [0] unused; free when data is NULL */
-    n2o_vertex* dynamic_vertices;
-    uint16_t* dynamic_indices;
+    /* Two of each: the GPU draws the last frame from one while the core fills the other. */
+    n2o_vertex* dynamic_vertices[2];
+    uint16_t* dynamic_indices[2];
+    int filling;
     uint32_t dynamic_vertex_count, dynamic_index_count, dynamic_count;
     gpu_mesh dynamic[MAX_DYNAMIC];
     draw_pass passes[MAX_PASSES];
@@ -122,22 +124,25 @@ bool rd_init(void)
             AttrInfo_AddLoader(a, 4, GPU_UNSIGNED_BYTE, 4);
     }
 
-    rd.dynamic_vertices = linearAlloc(N2O_MAX_DYNAMIC_VERTICES * sizeof *rd.dynamic_vertices);
-    rd.dynamic_indices = linearAlloc(N2O_MAX_DYNAMIC_INDICES * sizeof *rd.dynamic_indices);
-    if (!rd.dynamic_vertices || !rd.dynamic_indices) {
-        plat_log("render: no linear memory for the dynamic mesh buffer");
-        return false;
+    for (int i = 0; i < 2; i++) {
+        rd.dynamic_vertices[i] = linearAlloc(N2O_MAX_DYNAMIC_VERTICES * sizeof *rd.dynamic_vertices[i]);
+        rd.dynamic_indices[i] = linearAlloc(N2O_MAX_DYNAMIC_INDICES * sizeof *rd.dynamic_indices[i]);
+        if (!rd.dynamic_vertices[i] || !rd.dynamic_indices[i]) {
+            plat_log("render: no linear memory for the dynamic mesh buffers");
+            return false;
+        }
     }
     plat_log("render: citro3d ready, %lu KB linear, %lu KB video memory free",
              (unsigned long)linearSpaceFree() / 1024u, (unsigned long)vramSpaceFree() / 1024u);
     return true;
 }
 
-/* The last frame may still be drawing from memory about to be freed. */
+/* The last frame may still be drawing from memory about to be freed. Citro3D is only inside a frame while
+ * rd_frame_end records, so this also works between rd_frame_begin and there. */
 static void wait_for_gpu(void)
 {
     /* After HOME -> Close the GPU belongs to the menu and this would never return. */
-    if (rd.gpu_busy && !rd.in_frame && !aptShouldClose()) {
+    if (rd.gpu_busy && !aptShouldClose()) {
         C3D_FrameBegin(0);
         C3D_FrameEnd(0);
     }
@@ -153,8 +158,10 @@ void rd_shutdown(void)
         rd_mesh_destroy((n2o_mesh)i);
     for (uint32_t i = 1; i < MAX_TEXTURES; i++)
         rd_texture_destroy((n2o_texture)i);
-    linearFree(rd.dynamic_vertices);
-    linearFree(rd.dynamic_indices);
+    for (int i = 0; i < 2; i++) {
+        linearFree(rd.dynamic_vertices[i]);
+        linearFree(rd.dynamic_indices[i]);
+    }
     if (rd.dvlb) {
         shaderProgramFree(&rd.program);
         DVLB_Free(rd.dvlb);
@@ -299,8 +306,8 @@ n2o_mesh rd_mesh_dynamic(const n2o_vertex* vertices, uint32_t vertex_count,
         index_count > N2O_MAX_DYNAMIC_INDICES - rd.dynamic_index_count)
         return 0;
     gpu_mesh* m = &rd.dynamic[rd.dynamic_count];
-    m->vertices = rd.dynamic_vertices + rd.dynamic_vertex_count;
-    m->indices = rd.dynamic_indices + rd.dynamic_index_count;
+    m->vertices = rd.dynamic_vertices[rd.filling] + rd.dynamic_vertex_count;
+    m->indices = rd.dynamic_indices[rd.filling] + rd.dynamic_index_count;
     m->index_count = index_count;
     m->moving = false;
     memcpy(m->vertices, vertices, vertex_count * sizeof *vertices);
@@ -566,7 +573,17 @@ static void record_eye(int eye, float disparity)
 
 static u32 color_byte(float v) { return (u32)(n2o_clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
+/* Nothing here waits for the GPU: the core builds this frame while the last one is still being drawn. */
 void rd_frame_begin(const float clear_color[3])
+{
+    rd.in_frame = true;
+    rd.clear_color = color_byte(clear_color[0]) << 24 | color_byte(clear_color[1]) << 16 |
+                     color_byte(clear_color[2]) << 8 | 0xFFu;
+    rd.pass_count = rd.dynamic_count = rd.dynamic_vertex_count = rd.dynamic_index_count = 0;
+}
+
+/* Citro3D has one command buffer, so recording has to wait until the GPU has finished the last frame. */
+static void begin_recording(void)
 {
     const u64 before = svcGetSystemTick();
 #ifdef N2O_HW_SECONDS                           /* unattended: say that the GPU is stuck instead of waiting forever */
@@ -581,14 +598,10 @@ void rd_frame_begin(const float clear_color[3])
         gspWaitForVBlank();
     }
 #else
-    C3D_FrameBegin(0);                          /* waits for the GPU, so the dynamic buffer is ours again */
+    C3D_FrameBegin(0);
 #endif
     rd.totals.wait_ticks += svcGetSystemTick() - before;
     rd.totals.gpu_us += (uint32_t)(C3D_GetDrawingTime() * 1000.0f);
-    rd.in_frame = true;
-    rd.clear_color = color_byte(clear_color[0]) << 24 | color_byte(clear_color[1]) << 16 |
-                     color_byte(clear_color[2]) << 8 | 0xFFu;
-    rd.pass_count = rd.dynamic_count = rd.dynamic_vertex_count = rd.dynamic_index_count = 0;
 }
 
 static void add_pass(const n2o_view* view, const n2o_draw* draws, uint32_t count)
@@ -630,9 +643,10 @@ void rd_frame_end(void)
         rd.stereo = stereo;
         gfxSet3D(stereo);
     }
+    begin_recording();
     if (rd.dynamic_count) {
-        GSPGPU_FlushDataCache(rd.dynamic_vertices, rd.dynamic_vertex_count * sizeof *rd.dynamic_vertices);
-        GSPGPU_FlushDataCache(rd.dynamic_indices, rd.dynamic_index_count * sizeof *rd.dynamic_indices);
+        GSPGPU_FlushDataCache(rd.dynamic_vertices[rd.filling], rd.dynamic_vertex_count * sizeof(n2o_vertex));
+        GSPGPU_FlushDataCache(rd.dynamic_indices[rd.filling], rd.dynamic_index_count * sizeof(uint16_t));
     }
     if (rd.dynamic_vertex_count > rd.totals.dynamic_vertices_peak)
         rd.totals.dynamic_vertices_peak = rd.dynamic_vertex_count;
@@ -658,6 +672,7 @@ void rd_frame_end(void)
     if (used > rd.totals.command_words_peak)
         rd.totals.command_words_peak = used;
     rd.in_frame = false;
+    rd.filling ^= 1;
     rd.gpu_busy = true;
 }
 

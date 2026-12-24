@@ -250,7 +250,7 @@ static n2o_pad read_pad(bool extra_buttons)
 }
 
 /* ---- test settings ----
- * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, bench
+ * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, tour, bench
  * as in n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
 static bool test_hold;
 
@@ -276,6 +276,7 @@ static void read_test_config(n2o_config* config)
         else if (!strcmp(line, "capture") && *value) { snprintf(capture, sizeof capture, "%s", value); config->capture_path = capture; }
         else if (!strcmp(line, "lod") && *value) { snprintf(lod, sizeof lod, "%s", value); config->lod = lod; }
         else if (!strcmp(line, "look") && *value) { snprintf(look, sizeof look, "%s", value); config->look = look; }
+        else if (!strcmp(line, "tour")) config->tour = atoi(value);
         else if (!strcmp(line, "bench")) config->bench = atoi(value);
         else if (*value) plat_log("test: unknown setting %s", line);
     }
@@ -293,7 +294,7 @@ static uint64_t hw_deadline;
 static bool hw_time_is_up(void)
 {
     const uint64_t now = svcGetSystemTick();
-    if (N2O_HW_BENCH)                           /* it ends by itself */
+    if (N2O_HW_BENCH || N2O_HW_TOUR)            /* they end by themselves */
         return false;
     if (!hw_deadline)                           /* from the first frame, so loading does not count */
         hw_deadline = now + (uint64_t)N2O_HW_SECONDS * SYSCLOCK_ARM11;
@@ -448,6 +449,7 @@ int main(void)
 #ifdef N2O_HW_SECONDS
     config.start_level = N2O_HW_LEVEL;
     config.bench = N2O_HW_BENCH;
+    config.tour = N2O_HW_TOUR;
     config.lod = N2O_HW_LOD[0] ? N2O_HW_LOD : NULL;
     plat_log("hw: chain of detailed insects %s", config.lod ? config.lod : "of the target");
     plat_log("hw: build %s, %d seconds, level %d, stereo %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,

@@ -744,6 +744,8 @@ static void test_hud(void)
 static void test_handles(void)
 {
     static const uint8_t k_moving[] = { 0x46, 0x75, 0x55, 0x4A, 0x4B, 0x54, 0x22, 0x04, 0x08, 0x09, 0x32, 0x33, 0x34, 0x4C, 0x4D, 0x4E, 0x48, 0x49, 0x7A };
+    const n2o_look original_models = { .models = 1 }, usual = { 0 };             /* the pack may have detailed ones */
+    n2o_art_look(&original_models);
     begin(0, N2O_ONE_PLAYER);
     clear_objects();
     build(1.0f);
@@ -765,6 +767,7 @@ static void test_handles(void)
     }
     CHECK(most == N2O_MAX_HANDLES);                                               /* the Colorado beetle's shell */
     clear_objects();
+    n2o_art_look(&usual);
 }
 
 /* ---------------------------------------------------------------- near, middle and far */
