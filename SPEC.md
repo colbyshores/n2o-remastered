@@ -612,6 +612,9 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
   ship has the same paint as player 1's. A few bursts and wall-light shapes are
   only close.
 - Start-level pages lack the tunnel preview. Menu backdrops are one tinted picture.
+- The game holds 320 images and 307 are used, so 13 more detailed insects can have a
+  picture of their own (`ART_IMAGES`).
+- The New 3DS pack (512) has only run in the emulator.
 - Kept from the original on purpose: the ants' 10,000 points are shown but not
   added, and a web award won with a special weapon loses its points.
 

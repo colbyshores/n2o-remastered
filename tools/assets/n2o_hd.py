@@ -5,8 +5,8 @@ The method is ../mdk-sdl/mdk_3ds/tools/build_hd_mod.py's: clear texels are fille
 neighbours, only tiling images wrap at the edges, and alpha goes through by itself. The upscaler's
 output is kept in build-assets/masters by content, so each image is upscaled once.
 
-usage: n2o_hd.py --disc disc/n2o.cue [--images 70,118] [--walls 13:12,0:3] [--name contact_sheet]
-       writes build-assets/<name>.png: original, one pass and two passes side by side
+usage: n2o_hd.py --disc disc/n2o.cue [--images 70,118] [--walls 13:12,0:3] [--name colour_sheet]
+       writes build-assets/<name>.png: original, upscaler alone and corrected, side by side
 """
 import argparse
 import contextlib
@@ -260,24 +260,23 @@ def soft_box(box, native, size):
     return np.outer(ramp(top, bottom, native[0], size[0]), ramp(left, right, native[1], size[1]))[..., None]
 
 
-def contact_sheet(tool, chosen, path, cell=360):
-    """chosen: [(label, rgb, alpha, wrap)]. Two blocks of original | one pass | two passes."""
-    results = two_passes(tool, {f"{i:02d}": (rgb, alpha, wrap) for i, (_, rgb, alpha, wrap) in enumerate(chosen)})
+def colour_sheet(scaler, chosen, path, cell=300):
+    """chosen: [(label, (rgb, alpha, wrap))]. Two blocks of original | upscaler alone | as in the 512 tier."""
     rows, block = -(-len(chosen) // 2), 3 * (cell + 6) + 18
     sheet = Image.new("RGB", (2 * block, rows * (cell + 24) + 6), (16, 16, 20))
     ink = ImageDraw.Draw(sheet)
     yy, xx = np.mgrid[0:cell, 0:cell]
     checker = np.where((xx // 16 + yy // 16) % 2, 96, 64)[..., None]
-    for i, (label, rgb, alpha, wrap) in enumerate(chosen):
+    for i, (label, image) in enumerate(chosen):
         x0, y0 = i % 2 * block + 6, i // 2 * (cell + 24) + 18
-        plain = np.dstack([rgb, alpha])
-        for column, (title, pixels) in enumerate(zip(("original", "one pass", "two passes"), (plain, *results[f"{i:02d}"]))):
-            method = Image.Resampling.NEAREST if column == 0 else Image.Resampling.LANCZOS
-            if column:                      # as the 512 texture would look
-                pixels = n2o_texture.resize(pixels, MASTER, MASTER, wrap)
+        alone = scaler.cache / f"{key_of(*image)}.png"
+        columns = [("original", np.dstack(image[:2])), ("in the pack", scaler.master(image, MASTER, MASTER))]
+        if alone.exists():
+            columns.insert(1, ("upscaler alone", np.asarray(Image.open(alone))))
+        for column, (title, pixels) in enumerate(columns):
+            method = Image.Resampling.LANCZOS if column else Image.Resampling.NEAREST
             shown = np.asarray(Image.fromarray(pixels).resize((cell, cell), method)).astype(np.float32)
-            a = shown[..., 3:] / 255
-            x = x0 + column * (cell + 6)
+            a, x = shown[..., 3:] / 255, x0 + column * (cell + 6)
             sheet.paste(Image.fromarray((shown[..., :3] * a + checker * (1 - a)).astype(np.uint8)), (x, y0))
             ink.text((x + 2, y0 - 13), f"{label}  {title}", fill=(225, 225, 225))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -285,32 +284,29 @@ def contact_sheet(tool, chosen, path, cell=360):
     print(path)
 
 
-# Image numbers of a varied set (creatures, ship, effects, fonts, pads, logos) and (level, panel) walls.
-SHEET_IMAGES = (0, 12, 22, 51, 60, 70, 76, 78, 79, 82, 89, 98, 100, 113, 116, 133, 141, 169)
-SHEET_WALLS = ((0, 0), (0, 3), (3, 1), (5, 7), (9, 4), (13, 12))
+# (level, tile) walls whose colours or grain the upscaler changed most, and a few images.
+SHEET_WALLS = ((0, 0), (0, 3), (0, 1), (7, 8), (10, 0), (13, 18), (20, 5), (6, 17))
+SHEET_IMAGES = (119, 41, 76, 113)
 
 
 def main():
     import n2o_convert                      # imported here: n2o_convert imports this module
-    import n2o_tim
-    import n2o_tubes
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--disc", type=Path, required=True)
     ap.add_argument("--images", help="image numbers instead of the standard set")
     ap.add_argument("--walls", help="level:tile pairs instead of the standard set")
-    ap.add_argument("--name", default="contact_sheet")
+    ap.add_argument("--name", default="colour_sheet")
     a = ap.parse_args()
     n2o_texture.be_nice()
-    tims = n2o_tim.parse_tims(n2o_tubes.read_disc_file(a.disc, "SHIP.TIM"))
-    numbers, walls = SHEET_IMAGES, SHEET_WALLS
+    numbers, tiles = SHEET_IMAGES, SHEET_WALLS
     if a.images or a.walls:
         numbers = [int(i) for i in a.images.split(",")] if a.images else []
-        walls = [tuple(map(int, w.split(":"))) for w in a.walls.split(",")] if a.walls else []
-    chosen = [(f"image {i}", *n2o_convert.visible(tims[i]), False) for i in numbers]
-    levels = n2o_tubes.unpack_levels(n2o_tubes.read_disc_file(a.disc, "PSXMAP.TRM"))
-    for level, panel in walls:
-        chosen.append((f"level {level} wall {panel}", *n2o_convert.wall_tiles(levels[level])[panel], True))
-    contact_sheet(install(n2o_convert.TOOLS), chosen, n2o_convert.WORK / f"{a.name}.png")
+        tiles = [tuple(map(int, w.split(":"))) for w in a.walls.split(",")] if a.walls else []
+    _, _, pictures, splits, _, walls = n2o_convert.read_art(a.disc)
+    chosen = [(f"level {level} tile {tile}", (*walls[level][tile], True)) for level, tile in tiles]
+    chosen += [(f"image {i}", (*pictures[i], False)) for i in numbers]
+    scaler = n2o_convert.upscaler(pictures, splits, walls, MASTER)
+    colour_sheet(scaler, chosen, n2o_convert.WORK / f"{a.name}.png")
 
 
 if __name__ == "__main__":

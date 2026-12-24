@@ -117,23 +117,31 @@ def missing_tiles(level, present):
     return sorted(frames - set(present))
 
 
-def convert(disc, target, size, quality="high", plain=False, detail=DETAIL, top=False):
-    """{entry name: bytes} for one target."""
+def read_art(disc):
+    """(images, models, pictures, splits, level blocks, wall tiles of each level)"""
     tims = n2o_tim.parse_tims(n2o_tubes.read_disc_file(disc, "SHIP.TIM"))
     objects = n2o_model.parse_tmd(n2o_tubes.read_disc_file(disc, "SHIP.TMD"))
-    pictures, splits = picture_list(tims, objects)
     levels = n2o_tubes.unpack_levels(n2o_tubes.read_disc_file(disc, "PSXMAP.TRM"))
-    walls = [wall_tiles(level) for level in levels]
-    scale = n2o_texture.enlarge
-    if not plain:
-        keep = [(*pictures[i], False) for i in n2o_hd.KEEP_PLAIN]
-        keep += [(*walls[level][tile], True) for level, tile in n2o_hd.KEEP_PLAIN_WALLS]
-        part = [((*pictures[i], False), box) for i, box in n2o_hd.KEEP_PART.items()]
-        cut = [((*pictures[i], False), (*pictures[whole], False)) for whole, pair in splits.items() for i in pair]
-        frames = [((*tile, True), (*tiles[n & ~3], True)) for tiles in walls for n, tile in tiles.items()
-                  if n >= FIRST_ANIMATED and n & ~3 in tiles]
-        scale = n2o_hd.Upscaler(TOOLS, MASTERS, size, keep, part, cut, frames)
-        scale.prepare([(*p, False) for p in pictures if p] + [(*p, True) for tiles in walls for p in tiles.values()])
+    return tims, objects, *picture_list(tims, objects), levels, [wall_tiles(level) for level in levels]
+
+
+def upscaler(pictures, splits, walls, size):
+    """The upscaler, with every image upscaled and told which ones need more care."""
+    keep = [(*pictures[i], False) for i in n2o_hd.KEEP_PLAIN]
+    keep += [(*walls[level][tile], True) for level, tile in n2o_hd.KEEP_PLAIN_WALLS]
+    part = [((*pictures[i], False), box) for i, box in n2o_hd.KEEP_PART.items()]
+    cut = [((*pictures[i], False), (*pictures[whole], False)) for whole, pair in splits.items() for i in pair]
+    frames = [((*tile, True), (*tiles[n & ~3], True)) for tiles in walls for n, tile in tiles.items()
+              if n >= FIRST_ANIMATED and n & ~3 in tiles]
+    scale = n2o_hd.Upscaler(TOOLS, MASTERS, size, keep, part, cut, frames)
+    scale.prepare([(*p, False) for p in pictures if p] + [(*p, True) for tiles in walls for p in tiles.values()])
+    return scale
+
+
+def convert(disc, target, size, quality="high", plain=False, detail=DETAIL, top=False):
+    """{entry name: bytes} for one target."""
+    tims, objects, pictures, splits, levels, walls = read_art(disc)
+    scale = n2o_texture.enlarge if plain else upscaler(pictures, splits, walls, size)
     textures = n2o_texture.Textures(size, scale)
     images = place(pictures, textures)
     entries = {}

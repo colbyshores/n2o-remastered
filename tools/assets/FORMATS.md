@@ -167,6 +167,13 @@ the content of the original. Then, for each pack:
    are the first one scrolled; in others, the texels that do not change come from the first one.
 4. The solid and the semi-transparent part of a picture (section 2) take their colours from the whole picture.
 
+`n2o_hd.py --disc disc/n2o.cue` draws `build-assets/colour_sheet.png`: original, upscaler alone, and corrected.
+`n2o_preview.py build-assets/linux/n2o.pak build-assets --look` draws `build-assets/look_sheet.png` from a finished pack.
+
+**Doubtful.** Here the upscaler makes something of a blur that was never there: images 18, 57, 150, 159, 165, 182, 192, 241
+and 293 (small glows and smoke), 229 and 301 (stripes with extra keys), level 6 tiles 12, 13 and 17 and level 16 tile 3
+(threads), level 19 tile 6 (a brick pattern) and tiles 252-254 (cracks), level 22 tile 6 (marks on the red parts).
+
 Finished pictures are kept in `build-assets/masters/finished-*`, a new folder whenever that code changes; old ones can be
 deleted.
 

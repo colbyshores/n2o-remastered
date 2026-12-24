@@ -67,7 +67,7 @@ build_disc() {
 assets_key() {
 	{ echo "$ART $HD_TOP"; cat tools/assets/n2o_*.py tools/assets/*.c tools/trm/*.py n2o_core/src/game/tables.py disc/n2o.cue
 	  stat -c '%s %Y' disc/*.bin
-	  find build-assets/hd/models build-assets/hd/textures -type f ! -name '*.part' -print0 2>/dev/null | sort -z |
+	  { find build-assets/hd/models build-assets/hd/textures -type f ! -name '*.part' -print0 2>/dev/null || true; } | sort -z |
 		xargs -0 -r sha256sum; } | sha256sum | cut -d' ' -f1
 }
 # A pack is replaced only by a finished one that passed its check, so other builds can go on using it.

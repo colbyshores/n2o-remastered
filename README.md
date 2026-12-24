@@ -146,11 +146,11 @@ a setting changes. A pack is replaced only once the new one is finished and chec
 sets the number of parallel jobs (default 4).
 
 **Art.** Each pack holds two sets of textures: the new look, upscaled with Real-ESRGAN, and the
-original look, the disc's own pixels. The
-upscaling needs a Vulkan GPU, downloads the upscaler once (about 45 MB, checked against a fixed
-hash) and takes long the first time, hours on a busy computer. Its results are kept in
-`build-assets/`, so later conversions only redo what changed. Images whose lettering it damages are only enlarged. Without
-such a GPU, `N2O_ART=plain` enlarges everything instead:
+original look, the disc's own pixels. The upscaling needs a Vulkan GPU, downloads the upscaler
+once (about 45 MB, checked against a fixed hash) and takes long the first time: a little over two
+hours on a busy computer. Its results are kept in `build-assets/`, so doing all three packs again
+took 12 minutes there, and nothing when nothing changed. Images whose lettering it damages are only
+enlarged. Without such a GPU, `N2O_ART=plain` enlarges everything instead:
 
 ```bash
 N2O_ART=plain tools/build_port.sh assets
