@@ -42,14 +42,12 @@ bool n2o_option_build(const n2o_menu *m, int page, n2o_scene *out);
 void n2o_pause_step(n2o_menu *m, n2o_game *g, const menu_keys *k);
 void n2o_pause_build(const n2o_menu *m, n2o_scene *out);
 void n2o_pause_end(n2o_menu *m, n2o_game *g);                                    /* play goes on */
+n2o_signs n2o_signs_shown(const n2o_menu *m);                                  /* the player's choice, or the controller's own */
 void n2o_setup_apply(n2o_menu *m, int who);                                      /* 800607C4: the set-up's buttons */
 
 /* 80064590: the place 1-8 that `score` takes in the table, 0 if none; the lines below move down. */
 int n2o_score_insert(n2o_menu *m, int32_t score);
 int n2o_score_rank(int32_t score);                                               /* 800618BC: number of its label */
-/* 8006761C, pages 7 and 15: the code that opens the levels up to `stage`, and what a code of 16 bits means. */
-uint16_t n2o_code_of(int stage);
-int n2o_code_find(uint16_t code);                                                /* 0-39, or -1 */
 int32_t n2o_kill_bonus(const uint8_t kills[21][2]);                              /* 80063E58 */
 /* 80063218, one step after agreeing: what is to be paid now. */
 typedef struct { int firewalls, coins; int32_t score; int sound; } menu_pay;
@@ -125,5 +123,14 @@ int n2o_sound_near(int32_t ahead, bool never_out);                              
 /* What n2o_sound_step would play for an event; false: silent, or no sound event. */
 typedef struct { int sfx; float volume, pan, pitch; bool follows; } sound_call;
 bool n2o_sound_of(const n2o_game *g, const n2o_event *e, sound_call *out);
+
+/* ---------------------------------------------------------------- saved.c, save_old.c */
+
+void n2o_saved_keep(n2o_menu *m, const n2o_game *g, int slot);                   /* a game before m->next_stage; 0: the game's own */
+void n2o_saved_enter(n2o_menu *m);
+void n2o_saved_step(n2o_menu *m, n2o_game *g, int page, const menu_keys *k);
+void n2o_saved_build(const n2o_menu *m, int page, const menu_ink *ink);
+void n2o_menu_resume(n2o_menu *m, n2o_game *g, const n2o_saved_game *from);      /* menu.c: to the page of its next level */
+bool n2o_save_read_old(n2o_menu *m);
 
 #endif

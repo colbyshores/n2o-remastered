@@ -16,6 +16,9 @@ export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITARM)/bin:$(PATH)
 HERE    := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 OUT     ?= $(HERE)/../build-3ds
 ASSETS  ?= $(HERE)/../build-assets
+# Which texture sets go in: 256 is for the Old 3DS, 512 for the New.
+TIERS   ?= 256 512
+TRACKS  := 10
 CIATOOLS ?= $(HERE)/../../forsaken/tools
 MAKEROM    ?= $(CIATOOLS)/makerom
 BANNERTOOL ?= $(CIATOOLS)/bannertool
@@ -117,8 +120,10 @@ stage = mkdir -p $(OUT)/romfs/$(2) && for f in $(1); do t=$(OUT)/romfs/$(2)/$${f
           [ $$f -ef $$t ] || cp -u $$f $$t || exit 1; done && echo "romfs: $(2)"
 romfs: FORCE
 	@mkdir -p $(OUT)/romfs
-	@$(if $(wildcard $(ASSETS)/3ds-256/n2o.pak),$(call stage,$(ASSETS)/3ds-256/n2o.pak,256))
-	@$(if $(wildcard $(ASSETS)/3ds-512/n2o.pak),$(call stage,$(ASSETS)/3ds-512/n2o.pak,512))
+	@$(if $(and $(filter 256,$(TIERS)),$(wildcard $(ASSETS)/3ds-256/n2o.pak)),$(call stage,$(ASSETS)/3ds-256/n2o.pak,256))
+	@$(if $(and $(filter 512,$(TIERS)),$(wildcard $(ASSETS)/3ds-512/n2o.pak)),$(call stage,$(ASSETS)/3ds-512/n2o.pak,512))
+	@[ "$(HW)" = 1 ] || [ ! -d $(ASSETS)/music ] || [ $(words $(wildcard $(ASSETS)/music/*.dsp)) -eq $(TRACKS) ] || \
+	  { echo "romfs: $(words $(wildcard $(ASSETS)/music/*.dsp)) of $(TRACKS) music tracks in $(ASSETS)/music"; exit 1; }
 	@$(if $(wildcard $(ASSETS)/music/*.dsp),$(call stage,$(wildcard $(ASSETS)/music/*.dsp),music))
 	@[ -n "$$(ls $(OUT)/romfs)" ] || { echo "romfs: no packs in $(ASSETS); the program will say so on screen"; \
 	  echo "no packs were staged" > $(OUT)/romfs/empty.txt; }

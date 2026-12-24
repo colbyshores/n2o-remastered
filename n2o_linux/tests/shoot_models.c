@@ -28,6 +28,7 @@ static size_t frame_bytes = sizeof frame;
 static bool checking, on_cpu;             /* checking: smaller pictures and every other pose, to be quick */
 
 void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* main.c's; app.c wants it */
+n2o_signs plat_signs(void) { return N2O_SIGNS_PLAYSTATION; }
 
 /* Gives the renderer the finished vertices instead of the handles, as the port did before it had them. */
 static void move_here(void)

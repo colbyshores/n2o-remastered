@@ -162,19 +162,27 @@ static void features_build(const n2o_menu *m, const menu_ink *ink)
 
 /* ---------------------------------------------------------------- the port's own page: words made for it */
 
-typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_DEPTH, PORT_RUMBLE, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;
+typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_STYLE, PORT_DEPTH, PORT_RUMBLE, PORT_SIGNS, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;
+
+n2o_signs n2o_signs_shown(const n2o_menu *m) { return m->signs > N2O_SIGNS_AUTO && m->signs < N2O_SIGNS_COUNT ? (n2o_signs)m->signs : plat_signs(); }
 
 static void port_step(n2o_menu *m, const menu_keys *k)
 {
     row_step(m, keys_any(k), PORT_ROWS);
-    const int by = turned(m, k, m->row < PORT_RUMBLE);
+    const int by = turned(m, k, m->row < PORT_RUMBLE && m->row != PORT_STYLE);
     if (m->row == PORT_MUSIC || m->row == PORT_EFFECTS)
         sound_value(m, m->row == PORT_MUSIC ? ROW_MUSIC : ROW_EFFECTS, by);
     else if (m->row == PORT_DEPTH && volume(&m->depth, by, MENU_DEPTH_MAX))
         n2o_sound_menu(SOUND_MOVE);
-    else if (m->row == PORT_RUMBLE && by) {
+    else if (m->row == PORT_STYLE && by) {
+        m->flat_3d ^= 1;
+        n2o_sound_menu(SOUND_CHANGE);
+    } else if (m->row == PORT_RUMBLE && by) {
         m->rumble ^= 1;
         heard(m, SOUND_CHANGE);
+    } else if (m->row == PORT_SIGNS && by) {
+        cycle(&m->signs, by, N2O_SIGNS_COUNT);
+        n2o_sound_menu(SOUND_CHANGE);
     } else if (m->row == PORT_LOOK && (keys_any(k) & KEY_YES))
         n2o_menu_go(m, N2O_PAGE_LOOK, SOUND_YES);
     else if (m->row == PORT_QUIT && (keys_any(k) & KEY_YES)) {
@@ -185,10 +193,11 @@ static void port_step(n2o_menu *m, const menu_keys *k)
 
 static void port_build(const n2o_menu *m, const menu_ink *ink)
 {
-    static const char *const k_name[PORT_ROWS] = { "Music", "Effects", "3D depth", "Rumble", "Look", "Close N2O" };
+    static const char *const k_name[PORT_ROWS] = { "Music", "Effects", "3D style", "3D depth", "Rumble", "Buttons", "Look", "Close N2O" };
+    static const char *const k_signs[N2O_SIGNS_COUNT] = { "automatic  ^#@%", "PlayStation  ^#@%", "3DS  ^#@%", "Xbox  ^#@%" };
     n2o_ink_heading(ink, "Port options");
     for (int row = 0; row < PORT_ROWS; row++) {
-        const float y = 66.0f + 20.0f * (float)row;
+        const float y = 56.0f + 17.5f * (float)row;
         const bool chosen = row == m->row;
         n2o_ink_right(ink, k_name[row], -36.0f, y, name_color(chosen));
         if (row == PORT_MUSIC || row == PORT_EFFECTS)
@@ -196,7 +205,7 @@ static void port_build(const n2o_menu *m, const menu_ink *ink)
         else if (row == PORT_DEPTH)
             n2o_ink_bar(ink, -24.0f, y + 3.0f, m->depth, MENU_DEPTH_MAX, chosen);
         else
-            n2o_ink_left(ink, row == PORT_RUMBLE ? (m->rumble ? "on" : "off") : "press %", -24.0f, y, 0x4040C0);
+            n2o_ink_left(ink, row == PORT_RUMBLE ? (m->rumble ? "on" : "off") : row == PORT_STYLE ? (m->flat_3d ? "classic" : "deep") : row == PORT_SIGNS ? k_signs[m->signs % N2O_SIGNS_COUNT] : "press %", -24.0f, y, 0x4040C0);
     }
     n2o_ink_footer(ink, n2o_text(900), m->row >= PORT_LOOK ? n2o_text(902) : NULL);
 }
@@ -363,14 +372,15 @@ static void controls_step(n2o_menu *m, const menu_keys *k)
     }
 }
 
-static void button_build(const menu_ink *ink, int button, float x, float y)
+static void button_build(const menu_ink *ink, n2o_signs signs, int button, float x, float y)
 {
-    static const char *const k_name[PAD_BUTTONS] = { "L2", "L1", "", "", "", "", "R2", "R1", "^", "#", "@", "%" };
+    static const char *const k_name[N2O_SIGNS_COUNT - 1][PAD_BUTTONS] = { { "L2", "L1", "", "", "", "", "R2", "R1", "^", "#", "@", "%" },
+        { "ZL", "L", "", "", "", "", "ZR", "R", "^", "#", "@", "%" }, { "LT", "LB", "", "", "", "", "RT", "RB", "^", "#", "@", "%" } };
     static const uint8_t k_way[4] = { ARROW_UP, ARROW_LEFT, ARROW_RIGHT, ARROW_DOWN };
     if (button >= 2 && button <= 5)
         n2o_ink_arrow(ink, (menu_arrow)k_way[button - 2], x, y + 7.0f);
     else
-        n2o_ink_box(ink, k_name[button], x, y, 0xA0A0A0);
+        n2o_ink_box(ink, k_name[signs - 1][button], x, y, 0xA0A0A0);
 }
 
 static void controls_build(const n2o_menu *m, const menu_ink *ink)
@@ -389,7 +399,7 @@ static void controls_build(const n2o_menu *m, const menu_ink *ink)
     /* The left hand's buttons at the left, the right hand's at the right, as on the controller. */
     for (int i = 0; i < PAD_BUTTONS; i++) {
         const float x = i < 6 ? -138.0f : 14.0f, y = 58.0f + 19.0f * (float)(i % 6);
-        button_build(ink, i, x, y);
+        button_build(ink, n2o_signs_shown(m), i, x, y);
         n2o_ink_left(ink, setup[i] ? n2o_text(400 + setup[i]) : "-", x + 14.0f, y, setup[i] ? 0xC0C0C0 : 0x505050);
     }
     if (m->redefine[who])

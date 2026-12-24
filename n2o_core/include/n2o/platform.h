@@ -14,6 +14,11 @@ enum {
     N2O_PAD_TRIANGLE = 1 << 12, N2O_PAD_CIRCLE = 1 << 13, N2O_PAD_CROSS = 1 << 14, N2O_PAD_SQUARE = 1 << 15,
 };
 typedef struct { uint32_t held; float stick_x, stick_y; } n2o_pad;   /* stick -1..1, y up */
+/* What is printed on the buttons of a controller. The place of a button counts, not its letter: B of a 3DS and A of an Xbox
+ * controller are both N2O_PAD_CROSS. */
+typedef enum { N2O_SIGNS_AUTO, N2O_SIGNS_PLAYSTATION, N2O_SIGNS_3DS, N2O_SIGNS_XBOX, N2O_SIGNS_COUNT } n2o_signs;
+/* The signs of the controller in use; never N2O_SIGNS_AUTO. */
+n2o_signs plat_signs(void);
 
 void plat_log(const char* format, ...) __attribute__((format(printf, 1, 2)));
 uint64_t plat_time_ns(void);    /* monotonic */
@@ -28,6 +33,7 @@ uint32_t plat_file_size(const char* path);
 /* Saves live outside the read-only data. */
 bool plat_save_write(const char* name, const void* data, size_t size);
 bool plat_save_read(const char* name, void* data, size_t size);
+void* plat_save_load(const char* name, size_t* size);     /* whatever its size, into malloc'd memory; NULL if there is none */
 
 /* Sockets, for as long as something is open on the network page or a network game goes on (n2o/net.h). ENet uses them.
  * False: there is no network. The 3DS lends its socket service a megabyte between the two calls. */

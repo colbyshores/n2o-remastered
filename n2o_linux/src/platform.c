@@ -117,3 +117,24 @@ bool plat_save_read(const char* name, void* data, size_t size)
     fclose(file);
     return ok;
 }
+
+#define SAVE_MOST 65536L
+void* plat_save_load(const char* name, size_t* size)
+{
+    char path[MAX_PATH];
+    FILE* file = save_path(path, name, "") ? fopen(path, "rb") : NULL;
+    void* data = NULL;
+    long length = -1;
+    *size = 0;
+    if (file && fseek(file, 0, SEEK_END) == 0 && (length = ftell(file)) > 0 && length <= SAVE_MOST && fseek(file, 0, SEEK_SET) == 0)
+        data = malloc((size_t)length);
+    if (data && fread(data, 1, (size_t)length, file) != (size_t)length) {
+        free(data);
+        data = NULL;
+    }
+    if (file)
+        fclose(file);
+    if (data)
+        *size = (size_t)length;
+    return data;
+}

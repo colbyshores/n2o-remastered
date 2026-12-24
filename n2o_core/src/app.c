@@ -463,6 +463,7 @@ static void play_draw(float t)
     n2o_scene *s = &app.scene;
     follow_look();
     t = app.look_asked.motion ? 1.0f : t;       /* one picture for each step: the original's motion */
+    n2o_view_stereo(!app.has_menu || !app.menu.flat_3d);
     if (app.has_menu && app.menu.depth != app.stereo_depth) {
         app.stereo_depth = app.menu.depth;
         rd_stereo_depth((float)app.stereo_depth / 5.0f);

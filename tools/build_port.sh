@@ -6,6 +6,7 @@
 #   tools/build_port.sh models     detailed enemies for the next assets step (or only those named; tools/hd_models/build.py --list)
 #   tools/build_port.sh linux      build-linux/n2o
 #   tools/build_port.sh 3ds        build-3ds/n2o.3dsx
+#   tools/build_port.sh play       build-3ds-play/n2o.3dsx, half the size: for a person with an Old 3DS
 #   tools/build_port.sh cia        build-3ds/n2o.cia
 #   tools/build_port.sh hw         build-3ds-hw/n2o.3dsx: runs by itself on a console, then leaves its log
 #                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1)
@@ -127,6 +128,8 @@ build_test() (
 build_test_game() { low n2o_core/tests/game/run.sh; }
 build_linux() { low make -C n2o_linux -j"$N2O_JOBS"; }
 build_3ds() { low make -C n2o_3ds -j"$N2O_JOBS"; }
+# For a person with an Old 3DS: without the New 3DS's textures, which triple the file.
+build_play() { low make -C n2o_3ds -j"$N2O_JOBS" TIERS=256 OUT="$PWD/build-3ds-play"; }
 build_cia() { low make -C n2o_3ds -j"$N2O_JOBS" cia; }
 build_hw() { low make -C n2o_3ds -j"$N2O_JOBS" HW=1 OUT="$PWD/build-3ds-hw"; }
 build_emulator() { low n2o_3ds/tools/emurun.sh "$@"; }
@@ -135,7 +138,7 @@ build_all() { for s in checks disc assets test linux 3ds; do step "$s"; "build_$
 
 command=${1:-help}; shift || true
 case $command in
-doctor | disc | assets | models | linux | 3ds | cia | hw | test | emulator | all) "build_$command" "$@" ;;
+doctor | disc | assets | models | linux | 3ds | play | cia | hw | test | emulator | all) "build_$command" "$@" ;;
 test-game) build_test_game ;;
-*) sed -n '2,19p' "$self" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '2,20p' "$self" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

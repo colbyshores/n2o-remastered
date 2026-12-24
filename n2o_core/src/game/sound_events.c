@@ -290,12 +290,17 @@ static void ambient_step(const n2o_game *g)
 static void track_start(int track, bool loop)
 {
     enum { HEADER = 96, FRAME = 8, FRAME_SAMPLES = 14, RATE = 32000, GAP = 30 };
-    char path[32];
-    snprintf(path, sizeof path, "music/track%02d.dsp", track + 2);
-    const uint32_t size = loop ? 0 : plat_file_size(path);
+    uint32_t size = au_music_bytes(track);
+    for (int i = 1; !loop && size <= HEADER && i < TRACKS; i++) {      /* one that is missing is passed over, not waited for */
+        plat_log("music: track %d is missing", track + 1);
+        track = (track + 1) % TRACKS;
+        size = au_music_bytes(track);
+    }
+    const int32_t steps = size > HEADER ? (int32_t)((uint64_t)(size - HEADER) / FRAME * FRAME_SAMPLES * 60 / RATE) : 0;
     heard.track = track;
-    /* No file, no music: look again in ten seconds rather than in every step. */
-    heard.track_steps = loop ? 0 : size > HEADER ? (int32_t)((uint64_t)(size - HEADER) / FRAME * FRAME_SAMPLES * 60 / RATE) + GAP : 600;
+    /* No file at all, no music: look again in ten seconds rather than in every step. */
+    heard.track_steps = loop ? 0 : steps ? steps + GAP : 600;
+    plat_log("music: track %d, %d s%s", track + 1, (int)(steps / 60), loop ? ", again and again" : "");
     au_music_play(track, loop);
 }
 

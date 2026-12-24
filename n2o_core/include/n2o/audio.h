@@ -19,6 +19,7 @@ void au_stop_all(void);
 
 /* track 0-9 = CD tracks 2-11, streamed from music/trackNN.dsp (NN = 02-11), 32 kHz mono. */
 void au_music_play(int track, bool loop);
+uint32_t au_music_bytes(int track);     /* the size of its file where au_music_play looks for it; 0: there is none */
 void au_music_stop(void);
 void au_music_volume(float volume);
 void au_pause(bool paused);     /* music and voices */

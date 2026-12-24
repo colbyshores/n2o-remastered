@@ -92,6 +92,8 @@ Blended ranges weight the source by the texture's alpha, so clear texels add not
   palette n rows above the last (`0x80061EC0`), a bonus stage that of its number (`0x800624FC`). It is no
   picture itself (`N2O_NO_TEXTURE`). The pack has the backdrop in all of them: `backdrops`, 16 x u16, the
   texture of each; number 0 is image 133 as it is.
+- `buttons`, u16: the image with the signs of the other controllers' buttons, drawn by `n2o_signs.py`, not from the
+  disc: 4 x 4 cells, what each column and row is stands there. It has no `old/` texture.
 - Image 23 is 16 palettes for image 22, one a step: a ring that runs outward on the dial (`0x8002B884`).
   The port draws rings instead. Image 203 looks alike; its use was not traced.
 

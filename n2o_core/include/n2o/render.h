@@ -80,6 +80,7 @@ typedef struct {
     float far_color[3], fade_a, fade_b, tube_fade[4], tube_first;
     float wave[4];              /* N2O_DRAW_WAVE */
     float convergence;          /* eye z of zero parallax on the 3DS */
+    float parallax;             /* how far apart the eyes are, against the usual; 0: as usual */
     int viewport[4];            /* x, y, w, h in rd_size() pixels, y down; w = 0: whole screen */
 } n2o_view;
 

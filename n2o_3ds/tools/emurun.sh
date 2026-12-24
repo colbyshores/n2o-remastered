@@ -10,7 +10,7 @@
 #     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench, tour, cpu_walls; may be repeated
 #     --out DIR     results (default: a new temporary directory)     --timeout S  (default 300)
 #
-# Results: n2o.log, bench.txt after bench, window.png (the emulator's window), left.png and right.png (the console's own
+# Results: n2o.log, settings.json, saves.json, bench.txt after bench, window.png (the emulator's window), left.png and right.png (the console's own
 # frames, one to one). Exit: 0 the run finished, 1 it did not, 2 the harness could not start.
 #
 # This machine is shared, so: its own X server on a free display from :640 up and never the
@@ -114,6 +114,7 @@ done
 DISPLAY=$display import -window root "$out/window.png" 2>/dev/null
 cp "$log" "$out/n2o.log" 2>/dev/null || echo "emurun: the program wrote no log"
 [ -f "$sd/n2o/bench.txt" ] && cp "$sd/n2o/bench.txt" "$out/"
+cp "$sd"/n2o/*.json "$out/" 2>/dev/null
 [ -f "$sd/n2o/frame.ppm" ] && convert "$sd/n2o/frame.ppm" "$out/left.png"
 [ -f "$sd/n2o/frame.ppm.right.ppm" ] && convert "$sd/n2o/frame.ppm.right.ppm" "$out/right.png"
 if [ "$verdict" != finished ]; then            # why: the emulator's own log, kept beside the results

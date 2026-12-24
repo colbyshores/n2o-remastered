@@ -444,6 +444,9 @@ clock, stereo setting and scene with every number.
 - Stereo is off-axis, converged near the ship, flat for HUD, off at slider zero.
 - Allocate linear memory before the audio worker starts, or under one lock:
   `linearAlloc` has none. Flush the cache after CPU writes the hardware reads.
+- Music lies beside the pack folders on the 3DS (`romfs:/music`), in them on Linux. Ask
+  `au_music_bytes`, never `plat_file_size`: a wrong length ended every track after ten
+  seconds on the console and nowhere else. A build for a person has all ten tracks.
 - No blocking SD access in the frame loop. Check HOME, lid and exit paths.
 
 **Anything that changes the art gets an option** to go back to the original look

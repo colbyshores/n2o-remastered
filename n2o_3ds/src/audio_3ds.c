@@ -7,6 +7,7 @@
 #include <3ds.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "../../n2o_core/src/audio/audio_internal.h"
 #include "audio_3ds.h"
@@ -152,11 +153,14 @@ static void music_stop(void)
     s_music.active = false;
 }
 
+/* Beside the folders of the packs, not in them: both consoles share the music. */
+static void music_path(char* out, size_t size, int track) { snprintf(out, size, "romfs:/music/track%02d.dsp", track + 2); }
+
 static void music_play(int track, bool loop)
 {
     char path[48];
     music_stop();
-    snprintf(path, sizeof path, "romfs:/music/track%02d.dsp", track + 2);
+    music_path(path, sizeof path, track);
     if (!au_stream_open(&s_music.stream, path)) {
         add_one(&s_audio.failures);
         return;
@@ -435,6 +439,14 @@ void au_shutdown(void)
     s_audio.thread = NULL;
     au_engine_close();
     release();
+}
+
+uint32_t au_music_bytes(int track)
+{
+    char path[48];
+    struct stat st;
+    music_path(path, sizeof path, track);
+    return stat(path, &st) == 0 && st.st_size > 0 ? (uint32_t)st.st_size : 0;
 }
 
 void au_stats(n2o_audio_stats* out)

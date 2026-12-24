@@ -172,6 +172,13 @@ static void pill_piece(const menu_ink *i, int picture, float u, float w, float x
 /* w: with the signs. */
 static void pill(const menu_ink *i, float x, float y, float w, bool triangle, bool cross)
 {
+    art_part sign;
+    if ((triangle || cross) && n2o_flat_sign(triangle ? '^' : '%', true, &sign)) {      /* another controller's: on a plain one */
+        const float from = triangle ? 6.0f : 0.0f;
+        pill(i, x + from, y, w - 6.0f, false, false);
+        n2o_flat_part(i->out, &sign, MIDDLE + (triangle ? x : x + w - 16.0f), y - 0.5f, 16.0f, 16.0f, (const float[4]){ 1.0f, 1.0f, 1.0f, i->shown }, N2O_BLEND_ALPHA);
+        return;
+    }
     const float left = (float)(triangle ? PILL_SIGN : PILL_END), right = (float)(cross ? PILL_SIGN : PILL_END);
     pill_piece(i, triangle ? PILL_TRIANGLE : PILL_CROSS, 0.0f, left, x, y, left);
     pill_piece(i, PILL_TRIANGLE, 21.0f, 1.0f, x + left, y, w - left - right);

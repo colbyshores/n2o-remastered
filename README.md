@@ -135,6 +135,7 @@ build-linux/n2o
 | `models` | `build-assets/hd/`: detailed enemies for the next `assets`, from your disc and the scripts in `tools/hd_models`. All enemies, mushrooms and the last boss; takes about ten minutes | Python with numpy, scipy and Pillow |
 | `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
 | `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru and citro3d |
+| `play` | `build-3ds-play/n2o.3dsx`, for an Old 3DS: only its textures, so half the size to send | the same as `3ds` |
 | `cia` | `build-3ds/n2o.cia` | the same, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |
 | `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself; `HW_NET=2 HW_NET_ADDRESS=...` joins a network game there, `HW_NET=1` hosts one | the same as `3ds` |
 | `test` | nothing: runs the tests; those of the network stay on 127.0.0.1 | SDL3, Vulkan and its validation layer |
@@ -164,6 +165,25 @@ the other set is shown.
 
 **Paint.** On the page where you choose your ship, square goes on to its colours and its pattern, as in
 the original. The paint is saved with the options.
+
+**Buttons on the pages.** The signs are those of your controller: `A B X Y` of the 3DS, those of an Xbox
+controller, or the original's PlayStation signs. Port options, Buttons, sets one of them for good. The
+place of a button counts, not its letter: the lowest of the four confirms, the highest goes back.
+
+**3D on the 3DS.** Port options has the style and the depth. *Deep*, the default, puts your ship and the walls
+beside it in front of the screen and the far end behind it; *classic* keeps nearly everything behind the glass.
+The console's slider works on top of both.
+
+**Saved games.** There are no level codes. The game saves by itself after every level, as "auto", and the page
+before the next level offers eight slots more; Load saved game in the main menu brings one back. Two files hold
+everything, in `sdmc:/3ds/n2o/` on a 3DS and `~/.local/share/n2o_remix/n2o/` on Linux; the folder is made when
+it is missing:
+
+- `settings.json`: every option, the controllers, the paint and the last network address
+- `saves.json`: the open levels, the high scores and the saved games
+
+They are plain text and may be changed by hand. A value that makes no sense is passed over, and a file that
+cannot be read is kept as `NAME.bad`. The save of an older version is taken over once.
 
 **Network game.** Two players, each with a full screen, PC or 3DS in any mix. In the main menu
 choose Network game; one hosts, the other picks Find a game or types the host's address. The host

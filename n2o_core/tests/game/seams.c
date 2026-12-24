@@ -34,6 +34,7 @@ WEAK void au_update(n2o_voice voice, float volume, float pan, float pitch) { (vo
 WEAK void au_stop(n2o_voice voice) { (void)voice; }
 WEAK void au_stop_all(void) {}
 WEAK void au_music_play(int track, bool loop) { (void)track; (void)loop; }
+WEAK uint32_t au_music_bytes(int track) { (void)track; return 0; }
 WEAK void au_music_stop(void) {}
 WEAK void au_music_volume(float volume) { (void)volume; }
 WEAK void au_pause(bool paused) { (void)paused; }
@@ -48,7 +49,9 @@ WEAK void plat_log(const char* format, ...)
 }
 WEAK bool plat_read_range(const char* path, uint32_t offset, void* data, uint32_t size) { (void)path; (void)offset; memset(data, 0, size); return false; }
 WEAK bool plat_save_write(const char* name, const void* data, size_t size) { (void)name; (void)data; (void)size; return false; }
+WEAK void* plat_save_load(const char* name, size_t* size) { (void)name; *size = 0; return NULL; }
 WEAK bool plat_save_read(const char* name, void* data, size_t size) { (void)name; (void)data; (void)size; return false; }
 WEAK uint32_t plat_file_size(const char* path) { (void)path; return 0; }
 WEAK void* plat_read_file(const char* path, size_t* size) { (void)path; *size = 0; return NULL; }
 WEAK uint64_t plat_time_ns(void) { return 0; }
+WEAK n2o_signs plat_signs(void) { return N2O_SIGNS_PLAYSTATION; }

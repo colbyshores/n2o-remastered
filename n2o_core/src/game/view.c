@@ -128,6 +128,15 @@ static float centre_of(const n2o_game *g) { return g->split ? 120.0f : g->centre
 /* The original drew first and then let it decay by one; the state holds what is left. */
 static int dazzle_of(const n2o_game *g, int view) { return g->dazzle[view] ? (int)g->dazzle[view] + 1 : 0; }
 
+/* The two kinds of 3D, as Turok's port has them (gfx_citro3d.cpp, stereo_terms). Classic: the glass of the screen is at the ship
+ * and the tunnel lies behind it, up to 20 pixels deep. Deep: the glass is twice as far away, so that the ship and the walls
+ * beside it stand in front of the screen; what is far away is up to 12.8 pixels deep, the 0.032 half screens a side that
+ * Turok has for this field of view. Both at full depth and with the slider up. Models on pages are always classic. */
+#define DEEP_GLASS 2.0f
+#define DEEP_PARALLAX 0.64f
+static bool deep = true;
+void n2o_view_stereo(bool is_deep) { deep = is_deep; }
+
 /* FLOW.md section 12. The fade of the tube, per ring: brightest three rings ahead, black near ring 21. A crash darkens
  * it, a shot or an explosion brightens it (8003996C). */
 static void view_of(view_ctx *c, n2o_view *v)
@@ -175,6 +184,10 @@ static void view_of(view_ctx *c, n2o_view *v)
     set_light(v, 2, c->right, 0.0f, 0.25f, 0.0f);
     const n2o_camera *cb = &b->camera[c->view], *cn = &n->camera[c->view];          /* the glass is at the ship */
     v->convergence = n2o_clamp(n2o_lerp((float)cb->dist - cb->eye[2], (float)cn->dist - cn->eye[2], c->t), 480.0f, 3500.0f);
+    if (deep) {
+        v->convergence *= DEEP_GLASS;
+        v->parallax = DEEP_PARALLAX;
+    }
 }
 
 /* ---------------------------------------------------------------- the ships' own lights, 80059F20 */

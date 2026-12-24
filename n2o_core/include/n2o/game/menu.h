@@ -42,6 +42,12 @@ typedef enum {                              /* 80090624, numbers of 8006761C */
 typedef struct n2o_score_line { char name[12]; int32_t score; uint8_t stage, ship, unused[2]; } n2o_score_line;
 #define N2O_SCORE_LINES 10
 
+/* A game between two levels, as the original's memory card had it (8006E0F0). The first is written by the game itself after
+ * each level, the others by the player. */
+typedef struct n2o_saved_player { int32_t score; uint16_t coins; uint8_t lives, stars, ship, shields, firewalls, ammo, weapon, ammo2, weapon2; } n2o_saved_player;
+typedef struct n2o_saved_game { uint8_t used, level, players, difficulty; n2o_saved_player player[2]; } n2o_saved_game;      /* level: the next one, from 1 */
+#define N2O_SAVED_GAMES 9
+
 /* The network page (net_page.c) and src/net know each other only through this: the page writes `want` and `address`, the
  * network the rest. Without a network game `role` is 0 and nothing else in the menus looks at it. */
 typedef enum { N2O_NET_WANT_NOTHING, N2O_NET_WANT_HOST, N2O_NET_WANT_SEARCH, N2O_NET_WANT_JOIN } n2o_net_want;
@@ -99,8 +105,7 @@ typedef struct n2o_menu {
     uint8_t message;                        /* help text on a page or in play, 0 none: number of 8007EB68 */
     uint8_t score_entry;                    /* 394 player who writes his name, 0 none */
     uint8_t name_rank[2], name_length[2], name_at[2];   /* 8009137C 80091384 8009138C */
-    uint8_t code[8], code_length, codes_off;            /* 800913A0 8009139C 318 */
-    int8_t code_result, wheel_last;         /* 800913A8; 80090B68 */
+    int8_t wheel_last;                      /* 80090B68 */
     uint8_t setup[2], redefine[2];          /* 80090C1C controller set-up 0-5; 80090C28 action being asked for, 0 none */
     uint8_t own_setup[2][12], old_setup[2][12];         /* 80090404 800912A4: the sixth is the player's own */
     int16_t wheel_move;                     /* 800912FC */
@@ -114,15 +119,19 @@ typedef struct n2o_menu {
     uint16_t hold;                          /* 420 steps Select and Start have been held */
     uint16_t pad_held[2], pad_pressed[2];   /* the raw controller, for START and SELECT */
     uint32_t clock;                         /* steps since the program began */
+    uint8_t flat_3d;                        /* 0: deep, 1: classic; how much of it is `depth` */
+    uint8_t signs;                          /* n2o_signs: which buttons are shown; N2O_SIGNS_AUTO: those of the controller in use */
     uint8_t old_textures, old_models, old_walls, old_motion;    /* 1: the original's look, SPEC.md 5.8; app.c follows them */
     n2o_net_menu net;
     uint8_t turn_right;                     /* 800901F0 the backdrop's way round */
     uint8_t paint[2][4];                    /* 800909EC three colours 0-63 and a pattern 0-15, bit 7 of that: chosen, else the disc's */
+    n2o_saved_game saved[N2O_SAVED_GAMES];
+    uint8_t asking;                         /* the pages of saved games: 0 choosing, 1 "no" and 2 "yes" to the question, 3 done */
     uint8_t paint_take[2], paint_row[2], paint_held[2];         /* 80091394 80090D84 80091230 what is being chosen on the page of ships */
 } n2o_menu;
 
 typedef enum { N2O_PAUSE_PLAIN, N2O_PAUSE_QUIT_ASK, N2O_PAUSE_QUIT_SURE, N2O_PAUSE_PANEL } n2o_pause_mode;
-typedef enum { N2O_SAVE_GOOD, N2O_SAVE_NONE, N2O_SAVE_DAMAGED, N2O_SAVE_NEWER } n2o_save_state;
+typedef enum { N2O_SAVE_GOOD, N2O_SAVE_NONE, N2O_SAVE_DAMAGED } n2o_save_state;
 
 /* The page being shown, also while it fades. */
 static inline int n2o_menu_shown(const n2o_menu *m)

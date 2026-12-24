@@ -5,7 +5,7 @@
 
 .fvec mv[3]          ; model -> eye, for (position - origin)
 .fvec proj[4]        ; eye -> clip: 90 degree screen rotation, depth [-1,0]
-.fvec glass          ; (0, 0, -1, convergence), or zero where both eyes see the same
+.fvec glass          ; (0, 0, -p, p * convergence), p the parallax of the view; zero where both eyes see the same
 .fvec side           ; x: this eye's shift of something infinitely far away. The only thing that differs between the eyes
 .fvec origin
 .fvec tint           ; draw colour

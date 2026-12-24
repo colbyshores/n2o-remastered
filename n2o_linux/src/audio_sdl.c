@@ -24,13 +24,22 @@ static void want_track(int track)
     SDL_SignalSemaphore(s_audio.wake);
 }
 
+static void track_path(char* out, size_t size, int track) { SDL_snprintf(out, size, "music/track%02d.dsp", track + 2); }
+
+uint32_t au_music_bytes(int track)
+{
+    char path[32];
+    track_path(path, sizeof path, track);
+    return plat_file_size(path);
+}
+
 static void load_track(int track)
 {
     char path[32];
     size_t size = 0;
     if (s_audio.files[track])
         return;
-    SDL_snprintf(path, sizeof path, "music/track%02d.dsp", track + 2);
+    track_path(path, sizeof path, track);
     void* file = plat_read_file(path, &size);
     if (!au_sound_open(&s_audio.tracks[track], file, size)) {
         plat_log("audio: %s is missing or not a usable .dsp file", path);

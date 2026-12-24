@@ -3,6 +3,7 @@
 #define N2O_GAME_VIEW_H
 
 #include "n2o/game/state.h"
+#include "n2o/platform.h"
 #include "n2o/look.h"
 #include "n2o/render.h"
 #include "n2o/tube.h"
@@ -51,6 +52,11 @@ void n2o_flat_part(n2o_scene *out, const art_part *part, float x, float y, float
 void n2o_flat_image(n2o_scene *out, int image, float x, float y, float w, float h, const float color[4], int blend);
 /* Text in the game's letters; returns its width. module 7 uses it for every page. scale 1 = original size. */
 float n2o_flat_text(n2o_scene *out, const char *text, float x, float y, float scale, const float color[4]);
+/* The kind of 3D on the 3DS: view.c. */
+void n2o_view_stereo(bool is_deep);
+/* Whose signs ^ # @ % are drawn as from now on, and one of them; false: it is the PS1's, in the font. pill: for the end of a pill. */
+void n2o_flat_signs(n2o_signs which);
+bool n2o_flat_sign(char letter, bool pill, art_part *out);
 float n2o_flat_text_width(const char *text, float scale);
 /* A model in front of the menu, turned by `spin` radians: insects and ships. */
 void n2o_flat_model(n2o_scene *out, int model, float x, float y, float size, float spin);

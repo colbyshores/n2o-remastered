@@ -1,5 +1,5 @@
 /* Module 7: which page is open, how one leads to the next, and the way between the menus and play.
- * The original is 8006761C and the functions named below; memory-card pages are gone, see save.c. */
+ * The original is 8006761C and the functions named below; those of the memory card are in saved.c. */
 #include "menu_local.h"
 
 #include "n2o/game/level.h"
@@ -23,7 +23,7 @@ static void defaults(n2o_menu *m)
     m->music_volume = m->effect_volume = m->ambient_volume = 22;     /* 15 in the original; see the volumes in sound_events.c */
     m->rumble = 1;
     m->best_stage = 1;                      /* 800903C0 */
-    m->depth = MENU_DEPTH_MAX / 2;
+    m->depth = 7;                           /* two thirds of the most, as in Turok */
     m->help = 1;
     m->ship_count = 4;
     m->wheel_last = -1;
@@ -136,6 +136,42 @@ void n2o_menu_play(n2o_menu *m, n2o_game *g, int stage, int bonus, bool first)
         apply_choices(m, g);
     if (!loaded(m, first ? n2o_play_start(g, stage, (n2o_players)m->players) : n2o_play_next(g, stage, bonus)))
         n2o_menu_show(m, N2O_PAGE_TITLE);
+}
+
+/* 8006E500. The level itself is loaded once more when the player agrees to it on its page. */
+void n2o_menu_resume(n2o_menu *m, n2o_game *g, const n2o_saved_game *from)
+{
+    m->players = from->players;
+    m->difficulty = from->difficulty;
+    apply_choices(m, g);
+    for (int who = 0; who < 2; who++)
+        g->player[who].ship = from->player[who].ship;
+    if (!loaded(m, n2o_play_start(g, from->level - 1, (n2o_players)m->players))) {
+        n2o_menu_show(m, N2O_PAGE_TITLE);
+        return;
+    }
+    n2o_attract_set(g, false);
+    for (int who = 0; who < 2; who++) {
+        const n2o_saved_player *s = &from->player[who];
+        n2o_player *p = &g->player[who];
+        n2o_tally *t = &g->tally[who];
+        t->score = s->score;
+        t->coins = s->coins;
+        t->lives = who && m->players == N2O_ONE_PLAYER ? 0 : s->lives;
+        t->stars = s->stars;
+        p->shields = s->shields;
+        p->firewalls = s->firewalls;
+        p->ammo = s->ammo;
+        p->weapon = s->weapon;
+        p->ammo2 = s->ammo2;
+        p->weapon2 = s->weapon2;
+        g->skip_bonus[who] = 0;             /* only for who begins there */
+    }
+    m->taking_part = (uint8_t)((g->tally[0].lives ? 1 : 0) | (g->tally[1].lives ? 2 : 0));
+    m->reading = m->taking_part;
+    m->next_stage = (uint8_t)(from->level - 1);
+    m->bonus_for = 0;
+    n2o_menu_show(m, N2O_PAGE_NEXT_LEVEL);
 }
 
 /* 8006761C, page 7 with `tutorial` 1: the computer flies the fifth tube and explains. */
@@ -456,14 +492,15 @@ static void title_build(const n2o_menu *m, n2o_scene *out)
         const int away = t < SLIDE ? SLIDE - t : t > LOGO_STEPS - SLIDE ? t - (LOGO_STEPS - SLIDE) : 0;
         n2o_ink_picture(&ink, LOGO, 128.0f, 64.0f, 0.0f, 0.0f, 128.0f, 64.0f, -64.0f + 32.0f * (float)away, 63.0f);
     }
-    if (m->save_problem == N2O_SAVE_DAMAGED || m->save_problem == N2O_SAVE_NEWER)
-        n2o_ink_box(&ink, m->save_problem == N2O_SAVE_DAMAGED ? "Saved data was damaged and has been replaced" : "Saved data is from a newer version and is not used", 0.0f, 28.0f, 0x80C0FF);
+    if (m->save_problem == N2O_SAVE_DAMAGED)
+        n2o_ink_box(&ink, "Saved data was damaged and has been replaced", 0.0f, 28.0f, 0x80C0FF);
     n2o_ink_box(&ink, n2o_text(101), 0.0f, 206.0f, 0x0000F0);
 }
 
 void n2o_menu_build(const n2o_menu *m, n2o_scene *out)
 {
     const int page = n2o_menu_shown(m);
+    n2o_flat_signs(n2o_signs_shown(m));
     if (page == N2O_PAGE_TITLE)
         title_build(m, out);
     else if (page == N2O_PAGE_PAUSED)

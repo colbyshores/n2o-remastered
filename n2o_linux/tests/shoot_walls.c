@@ -27,6 +27,7 @@ static char shot_path[4096];
 static uint8_t shot[2][BYTES];
 
 void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* main.c's; app.c wants it */
+n2o_signs plat_signs(void) { return N2O_SIGNS_PLAYSTATION; }
 
 static void take(uint8_t *out)
 {

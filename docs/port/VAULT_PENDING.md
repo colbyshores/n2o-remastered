@@ -71,6 +71,13 @@ coordinates in one buffer and stream only the colours in a second one, bound as 
 an overlay of lit panels: right in see-through texels, no second layer of pixels. **Measured** over stages 12 to 30 at 15 s
 each: missed frames went from 29 to 4 of about 16,000. The streamed buffer needs two copies (note 2).
 
+## 8. New: `30-architecture/patterns/a-fallback-that-hides-a-wrong-path.md`
+
+From N2O, 2026-12-24. The game counted a track's length from its file size, and took ten seconds where the size was 0. On the
+3DS it asked in the wrong folder, so every track ended after ten seconds; half an hour of unattended runs on a console
+never told, because they logged frame times only. Log what starts and for how long (`music: track 1, 265 s`), and let
+the part that opens a file also answer questions about it.
+
 ## N1. New: `30-architecture/patterns/enet-host-authoritative-lessons.md`
 
 From N2O's network game (`n2o_core/src/net`), 2026-12-24, ENet 1.3.18. **Tested on one PC over 127.0.0.1 only**; the 3DS

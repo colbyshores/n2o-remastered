@@ -190,6 +190,20 @@ void plat_rumble(int who, int strength)
     SDL_RumbleGamepad(gamepads[who], strength == 2 ? 0xC000 : 0, strength ? 0x6000 : 0, 100);
 }
 
+/* The keyboard has the PS1's, like the original's texts. */
+n2o_signs plat_signs(void)
+{
+    SDL_Gamepad* pad = gamepads[0] ? gamepads[0] : gamepads[1];
+    if (!pad)
+        return N2O_SIGNS_PLAYSTATION;
+    switch (SDL_GetGamepadType(pad)) {
+    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: return N2O_SIGNS_PLAYSTATION;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return N2O_SIGNS_3DS;      /* the same letters at the same places */
+    default: return N2O_SIGNS_XBOX;
+    }
+}
+
 static void read_gamepad(SDL_Gamepad* from, n2o_pad* pad)
 {
     for (size_t i = 0; i < sizeof k_buttons / sizeof *k_buttons; i++)

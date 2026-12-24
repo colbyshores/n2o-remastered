@@ -250,6 +250,10 @@ source textures at higher resolution, in a desktop format.
   the owner on hardware. Bright lines on black ghost, so start small; t2k halved
   its separation for this reason **[sibling]**.
 - HUD, menus and text stay flat at screen depth.
+- Two styles, after Turok's port (`view.c`). *Deep*, the default: the glass is twice as far away as the ship, so
+  the ship and the walls beside it stand in front of it; the far end is up to 12.8 pixels deep. *Classic*: the
+  glass is at the ship and the far end up to 20 pixels deep. The depth setting, 0 to 10 and 7 by default, scales
+  both. Pages are always classic. **Nobody has judged deep on a console yet.**
 - Slider at zero: one eye, 2D mode, no stereo cost.
 - The scene is built and culled once, with side culling widened for both eyes.
   First version: draw the list twice. Optimisation: resubmit the left eye's
@@ -745,8 +749,10 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
   (`build-assets/compare/gap-*.png`). What still differs:
   - In a network game each player sees his own paint; the other ship has the disc's.
   - Pages of the options have no pictures of loudspeakers and no big letters; the
-    title does not show the last game's scores; there is no turning memory card, as
-    the port saves by itself.
+    title does not show the last game's scores; there is no turning memory card.
+  - Codes are gone on the owner's wish (2026-12-24), and with them the page for them and the only way to the
+    original's cheats. Saved games replace them: `saved.c`, `save.c`, README. The credits moved to the
+    options, because the wheel of the main menu has eight places.
   - The backdrop does not turn when a row of a page is chosen. The stars of a bonus award
     stand under the text of the page before the bonus stage, not beside the score.
   - The wings of light of a dead fly lean with the wall instead of with the angle of

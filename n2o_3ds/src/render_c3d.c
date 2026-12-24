@@ -430,7 +430,8 @@ static void set_view(const n2o_view* v)
     set_uniform(rd.u.proj + 0, 0.0f, sy, 0.0f, 0.0f);
     set_uniform(rd.u.proj + 1, -sx, 0.0f, 0.0f, 0.0f);
     const bool deep = v->convergence > 0.0f;
-    set_uniform(rd.u.glass, 0.0f, 0.0f, deep ? -1.0f : 0.0f, deep ? v->convergence : 0.0f);
+    const float apart = !deep ? 0.0f : v->parallax > 0.0f ? v->parallax : 1.0f;
+    set_uniform(rd.u.glass, 0.0f, 0.0f, -apart, apart * v->convergence);
     set_uniform(rd.u.proj + 2, 0.0f, 0.0f, n * d, -n * f * d);
     set_uniform(rd.u.proj + 3, 0.0f, 0.0f, 1.0f, 0.0f);
 

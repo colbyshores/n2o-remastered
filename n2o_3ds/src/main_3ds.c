@@ -144,6 +144,8 @@ bool plat_read_range(const char* path, uint32_t offset, void* data, uint32_t siz
 
 void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* no motor */
 
+n2o_signs plat_signs(void) { return N2O_SIGNS_3DS; }
+
 uint32_t plat_file_size(const char* path)
 {
     char full[256];
@@ -214,6 +216,32 @@ bool plat_save_read(const char* name, void* data, size_t size)
     snprintf(path, sizeof path, SD_DIR "%s", name);
     snprintf(fresh, sizeof fresh, SD_DIR "%s.new", name);
     return read_exactly(path, data, size) || read_exactly(fresh, data, size);
+}
+
+#define SAVE_MOST 65536L
+void* plat_save_load(const char* name, size_t* size)
+{
+    char path[128];
+    snprintf(path, sizeof path, SD_DIR "%s", name);
+    FILE* file = fopen(path, "rb");
+    if (!file) {                                        /* power was lost between the two halves of plat_save_write */
+        snprintf(path, sizeof path, SD_DIR "%s.new", name);
+        file = fopen(path, "rb");
+    }
+    void* data = NULL;
+    long length = -1;
+    *size = 0;
+    if (file && fseek(file, 0, SEEK_END) == 0 && (length = ftell(file)) > 0 && length <= SAVE_MOST && fseek(file, 0, SEEK_SET) == 0)
+        data = malloc((size_t)length);
+    if (data && fread(data, 1, (size_t)length, file) != (size_t)length) {
+        free(data);
+        data = NULL;
+    }
+    if (file)
+        fclose(file);
+    if (data)
+        *size = (size_t)length;
+    return data;
 }
 
 /* ---- pad ---- */

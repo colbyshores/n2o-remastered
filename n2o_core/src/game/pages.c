@@ -1,5 +1,5 @@
 /* Module 7: the pages of 8006761C that are not options: the main menu, ships, levels, what follows a level, scores,
- * codes and credits. Each has what happens when it opens, a step, and its picture. */
+ * and credits. Each has what happens when it opens, a step, and its picture. */
 #include "menu_local.h"
 #include "view_local.h"
 
@@ -13,10 +13,11 @@
 /* ---------------------------------------------------------------- the wheel */
 
 enum { WHEEL_MOVE = 10, WHEEL_CAUGHT = 0x45, WHEEL_GAP = 512, MAIN_LINES = 8, OPTION_LINES = 6 };
-/* Main menu 800904E8 and options 800905E4, without the pages of the memory card and of the television's edges. The wheel
+/* Main menu 800904E8 and options 800905E4, without the set-ups on the memory card and the television's edges; the
+ * credits have moved to the options, for the network. The wheel
  * keeps the original's eight places; it turns past the empty ones. 0: the port's own page, of the network or of its options. */
-static const uint16_t k_main[MAIN_LINES] = { 122, 123, 124, 126, 127, 340, 173, 0 };
-static const uint16_t k_options[OPTION_LINES] = { 128, 133, 134, 130, 154, 0 };
+static const uint16_t k_main[MAIN_LINES] = { 122, 123, 124, 125, 126, 127, 173, 0 };
+static const uint16_t k_options[OPTION_LINES] = { 128, 133, 134, 130, 340, 0 };
 
 int n2o_wheel_line(const n2o_menu *m, int which, int lines)
 {
@@ -86,9 +87,9 @@ static void main_step(n2o_menu *m, const menu_keys *k)
         m->reading = 3;
         n2o_menu_go(m, N2O_PAGE_SHIP, SOUND_YES);
         break;
-    case 3: n2o_menu_go(m, N2O_PAGE_HIGH_SCORES, SOUND_BACK); break;
-    case 4: n2o_menu_go(m, N2O_PAGE_OPTIONS, SOUND_BACK); break;
-    case 5: n2o_menu_go(m, N2O_PAGE_CREDITS, SOUND_BACK); break;
+    case 3: n2o_menu_go(m, N2O_PAGE_LOAD, SOUND_BACK); break;
+    case 4: n2o_menu_go(m, N2O_PAGE_HIGH_SCORES, SOUND_BACK); break;
+    case 5: n2o_menu_go(m, N2O_PAGE_OPTIONS, SOUND_BACK); break;
     case 6:
         m->players = N2O_ONE_PLAYER;
         n2o_menu_go(m, N2O_PAGE_NONE, SOUND_BACK);      /* from here that is the tutorial */
@@ -100,7 +101,7 @@ static void main_step(n2o_menu *m, const menu_keys *k)
 
 static void options_step(n2o_menu *m, const menu_keys *k)
 {
-    static const uint8_t k_to[OPTION_LINES] = { N2O_PAGE_MAIN, N2O_PAGE_SOUND, N2O_PAGE_FEATURES, N2O_PAGE_CONTROLS, N2O_PAGE_CODES, N2O_PAGE_PORT };
+    static const uint8_t k_to[OPTION_LINES] = { N2O_PAGE_MAIN, N2O_PAGE_SOUND, N2O_PAGE_FEATURES, N2O_PAGE_CONTROLS, N2O_PAGE_CREDITS, N2O_PAGE_PORT };
     n2o_wheel_step(m, 1, OPTION_LINES, (k->held[0] & KEY_UP) != 0, (k->held[0] & KEY_DOWN) != 0);
     m->row = (int16_t)n2o_wheel_line(m, 1, OPTION_LINES);
     if (keys_any(k) & KEY_BACK)
@@ -120,30 +121,6 @@ void n2o_page_turn(n2o_menu *m, uint16_t pressed)
 }
 
 /* ---------------------------------------------------------------- levels, pages 4, 6 and 7 */
-
-/* The generator of the codes: the same as the game's random numbers, from 10000. */
-static uint16_t code_sixteen(uint16_t x) { return x & 0xC000 ? x : (uint16_t)(x + 0x8000); }
-
-uint16_t n2o_code_of(int stage)
-{
-    uint16_t x = 10000;
-    const int turns = stage + 1 > MENU_STAGES ? MENU_STAGES : stage + 1;
-    for (int i = 0; i < turns; i++)
-        x = n2o_random(x);
-    return code_sixteen(x);
-}
-
-int n2o_code_find(uint16_t code)
-{
-    enum { CODES = 40 };
-    uint16_t x = 10000;
-    for (int i = 0; i < CODES; i++) {
-        x = n2o_random(x);
-        if (code == code_sixteen(x))
-            return i;
-    }
-    return -1;
-}
 
 /* 8006ACE8: once agreed, the drawn tunnel comes nearer, from 4096 to 1280, and slows down from 195 to 70 a step; then the ship
  * flies in. The game is loaded first, where nothing moves yet, and waits. page_value: how far away, and the speed. */
@@ -202,6 +179,8 @@ static void level_step(n2o_menu *m, n2o_game *g, const menu_keys *k)
     if (pressed & KEY_YES) {
         m->next_stage = (uint8_t)stage;
         m->bonus_for = 0;
+        if (m->net.role == N2O_NET_ALONE)
+            n2o_save_write(m, NULL);        /* the difficulty is chosen here */
         if (!launch(m, g, true))
             n2o_menu_go(m, N2O_PAGE_NONE, SOUND_YES);
     } else if (pressed & KEY_BACK) {
@@ -219,7 +198,8 @@ static void next_level_step(n2o_menu *m, n2o_game *g, const menu_keys *k)
         m->bonus_for = 0;
         if (!launch(m, g, false))
             n2o_menu_go(m, N2O_PAGE_NONE, SOUND_YES);
-    }
+    } else if ((keys_any(k) & KEY_MORE) && m->net.role == N2O_NET_ALONE)
+        n2o_menu_go(m, N2O_PAGE_SAVE, SOUND_BACK);
 }
 
 void n2o_ink_level_name(const menu_ink *ink, int stage, float spread, float aside, int32_t spin)
@@ -257,14 +237,8 @@ static void level_build(const n2o_menu *m, int page, const menu_ink *ink)
     n2o_ink_box(ink, n2o_text((next ? k_difficulty : k_change)[m->difficulty % 3]), 0.0f, 56.0f, 0x20A0FF);
     if (next) {
         n2o_ink_footer(ink, NULL, n2o_text(903));
-        if (stage > 1) {                    /* the code that opens the levels up to the one before */
-            const uint16_t code = n2o_code_of(stage);
-            char sign[9];
-            for (int i = 0; i < 8; i++)
-                sign[i] = "^#@%"[code >> (14 - 2 * i) & 3];
-            sign[8] = '\0';
-            n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(164), NULL, sign), -24.0f, 203.0f, 0x50A050);
-        }
+        if (m->net.role == N2O_NET_ALONE)   /* in place of the original's code for the level */
+            n2o_ink_box(ink, n2o_text(143), -40.0f, 205.0f, 0x50A050);
         return;
     }
     n2o_ink_footer(ink, n2o_text(900), n2o_text(903));
@@ -464,10 +438,11 @@ static void level_bonus_step(n2o_menu *m, n2o_game *g, const menu_keys *k)
     g->skip_bonus[0] = g->skip_bonus[1] = 0;            /* paid once only */
     m->next_stage = (uint8_t)(g->stage + 1);
     const int best = m->next_stage > MENU_STAGES ? MENU_STAGES : m->next_stage;
-    if (best > m->best_stage) {
+    if (best > m->best_stage)
         m->best_stage = (int16_t)best;
-        n2o_save_write(m, g);
-    }
+    if (m->net.role == N2O_NET_ALONE && m->next_stage < MENU_STAGES)
+        n2o_saved_keep(m, g, 0);
+    n2o_save_write(m, g);
     n2o_menu_go(m, m->next_stage >= MENU_STAGES ? N2O_PAGE_COMPLETE : N2O_PAGE_NEXT_LEVEL, 0);
 }
 
@@ -684,93 +659,14 @@ static void name_build(const n2o_menu *m, const menu_ink *ink)
     glass_letters(ink, at);
     const float x = 40.0f * (float)((at & 7) - 3) + 4.0f, y = 68.0f + 28.0f * (float)(at >> 3);
     const float out = 20.0f + (float)((m->spin >> 2 & 16 ? ~(m->spin >> 2) : m->spin >> 2) & 15);
-    n2o_ink_arrow(ink, ARROW_LEFT, x - out, y);
-    n2o_ink_arrow(ink, ARROW_RIGHT, x + out, y);
+    const float side = 184.0f * n2o_ink_fit() - 8.0f;       /* on a narrow screen they stay inside it */
+    n2o_ink_arrow(ink, ARROW_LEFT, x - out < -side ? -side : x - out, y);
+    n2o_ink_arrow(ink, ARROW_RIGHT, x + out > side ? side : x + out, y);
     n2o_ink_arrow(ink, ARROW_UP, x, y - out);
     n2o_ink_arrow(ink, ARROW_DOWN, x, y + out);
     n2o_ink_box(ink, n2o_text(who ? 182 : 181), 0.0f, 172.0f, who ? 0xFF5050 : 0x5050FF);
     n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(185), &rank, m->scores[rank ? rank - 1 : 0].name), 0.0f, 189.0f, 0x509090);
     n2o_ink_footer(ink, n2o_text(906), n2o_text(902));
-}
-
-/* ---------------------------------------------------------------- codes, page 15 */
-
-enum { CODE_LETTERS = 8, CODE_FIREWALLS = 0x1F, CODE_WEAPONS, CODE_LIVES, CODE_LEVELS, CODE_SHIP, CODE_BONUS, CODE_WATER, CODE_NO_RESET, CODE_OFF };
-
-static void code_use(n2o_menu *m, int code)
-{
-    n2o_options *o = &m->options;
-    if (m->codes_off)
-        code = -1;                          /* "Disable cheats" holds until the program ends */
-    m->code_result = (int8_t)code;
-    switch (code) {
-    case CODE_FIREWALLS: o->cheat_firewalls ^= 1; break;
-    case CODE_WEAPONS: o->cheat_weapons ^= 1; break;
-    case CODE_LIVES: o->cheat_lives ^= 1; break;
-    case CODE_LEVELS: o->cheat_levels ^= 1; break;
-    case CODE_SHIP:
-        m->ship_count = 5;
-        m->ship[0] = N2O_SHIP_SPEEDCORE;
-        break;
-    case CODE_BONUS: o->cheat_bonus ^= 1; break;
-    case CODE_WATER: o->cheat_water ^= 1; break;
-    case CODE_NO_RESET: o->cheat_no_reset ^= 1; break;
-    case CODE_OFF:
-        m->codes_off = 1;
-        o->cheat_water = o->cheat_firewalls = o->cheat_weapons = o->cheat_lives = o->cheat_levels = o->cheat_bonus = o->cheat_no_reset = 0;
-        break;
-    default:
-        if (code > 1 && code < CODE_FIREWALLS && code > m->best_stage) {
-            m->best_stage = (int16_t)code;
-            m->start_stage = (int16_t)(code - 1);
-        }
-    }
-    if (!o->cheat_levels && m->start_stage >= m->best_stage)
-        m->start_stage = (int16_t)(m->best_stage - 1);
-}
-
-/* Triangle leaves the page, but once a code is begun it is the first of the four signs. */
-static void codes_step(n2o_menu *m, const menu_keys *k)
-{
-    const uint16_t pressed = keys_any(k);
-    const bool begun = m->code_length && m->code_length < CODE_LETTERS;
-    const int sign = pressed & KEY_YES ? 3 : pressed & KEY_HELP ? 2 : pressed & KEY_MORE ? 1 : (pressed & KEY_BACK) && begun ? 0 : -1;
-    if (sign < 0) {
-        if (pressed & KEY_BACK)
-            n2o_menu_go(m, N2O_PAGE_OPTIONS, SOUND_BACK);
-        return;
-    }
-    n2o_sound_menu(SOUND_MOVE);
-    if (!begun) {
-        m->code_length = 0;
-        m->code_result = 0;
-    }
-    m->code[m->code_length++] = (uint8_t)sign;
-    if (m->code_length < CODE_LETTERS)
-        return;
-    uint16_t code = 0;
-    for (int i = 0; i < CODE_LETTERS; i++)
-        code = (uint16_t)(code << 2 | m->code[i]);
-    code_use(m, n2o_code_find(code));
-}
-
-static void codes_build(const n2o_menu *m, const menu_ink *ink)
-{
-    static const uint16_t k_result[9] = { 158, 159, 160, 163, 177, 187, 188, 0, 161 };
-    char text[64], sign[CODE_LETTERS + 1] = "";
-    n2o_ink_heading(ink, n2o_text(331));
-    n2o_ink_footer(ink, m->code_length && m->code_length < CODE_LETTERS ? NULL : n2o_text(900), NULL);
-    n2o_ink_box(ink, n2o_text(155), 0.0f, 92.0f, 0xE08080);
-    for (int i = 0; i < m->code_length && i < CODE_LETTERS; i++)
-        sign[i] = "^#@%"[m->code[i] & 3];
-    n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(156), NULL, sign), 0.0f, 132.0f, 0xE08080);
-    const int32_t code = m->code_result;
-    if (code == CODE_NO_RESET)
-        snprintf(text, sizeof text, "no bonus reset on death");
-    else
-        n2o_text_fill(text, sizeof text, n2o_text(code >= CODE_FIREWALLS && code <= CODE_OFF ? k_result[code - CODE_FIREWALLS] : code > 1 ? 162 : 157), &code, NULL);
-    if (code)
-        n2o_ink_box(ink, text, 0.0f, 152.0f, 0xE080E0);
 }
 
 /* ---------------------------------------------------------------- credits, 80070D7C */
@@ -828,7 +724,7 @@ static void credits_step(n2o_menu *m, const menu_keys *k)
     if (m->page_value[0] < 0)
         m->page_value[0] = 0;
     if ((keys_any(k) & (KEY_BACK | KEY_YES)) || m->page_value[0] > m->page_value[1] + CREDITS_FROM)
-        n2o_menu_go(m, N2O_PAGE_MAIN, SOUND_CHANGE);
+        n2o_menu_go(m, N2O_PAGE_OPTIONS, SOUND_CHANGE);
 }
 
 static void credits_build(const n2o_menu *m, const menu_ink *ink)
@@ -872,10 +768,7 @@ void n2o_page_enter(n2o_menu *m, n2o_game *g, int page)
     case N2O_PAGE_KILL_BONUS: kill_bonus_enter(m, g); break;
     case N2O_PAGE_ENTER_BONUS: m->page_value[1] = g->tally[m->bonus_for == 2 ? 1 : 0].stars; break;
     case N2O_PAGE_CREDITS: m->page_value[1] = credits_height(); break;
-    case N2O_PAGE_CODES:
-        m->code_length = 0;
-        m->code_result = 0;
-        break;
+    case N2O_PAGE_SAVE: case N2O_PAGE_LOAD: n2o_saved_enter(m); break;
     case N2O_PAGE_CONTROLS: m->redefine[0] = m->redefine[1] = 0; break;
     default: break;
     }
@@ -894,7 +787,7 @@ void n2o_page_step(n2o_menu *m, n2o_game *g, int page, const menu_keys *k)
     case N2O_PAGE_ENTER_BONUS: enter_bonus_step(m, g); break;
     case N2O_PAGE_HIGH_SCORES: scores_step(m, k); break;
     case N2O_PAGE_NAME: name_step(m, g, k); break;
-    case N2O_PAGE_CODES: codes_step(m, k); break;
+    case N2O_PAGE_SAVE: case N2O_PAGE_LOAD: n2o_saved_step(m, g, page, k); break;
     case N2O_PAGE_CREDITS: credits_step(m, k); break;
     case N2O_PAGE_COMPLETE:
         if (keys_any(k) & KEY_YES)
@@ -928,7 +821,7 @@ void n2o_page_build(const n2o_menu *m, int page, n2o_scene *out)
     case N2O_PAGE_ENTER_BONUS: enter_bonus_build(m, &ink); break;
     case N2O_PAGE_HIGH_SCORES: scores_build(m, &ink); break;
     case N2O_PAGE_NAME: name_build(m, &ink); break;
-    case N2O_PAGE_CODES: codes_build(m, &ink); break;
+    case N2O_PAGE_SAVE: case N2O_PAGE_LOAD: n2o_saved_build(m, page, &ink); break;
     case N2O_PAGE_CREDITS: credits_build(m, &ink); break;
     case N2O_PAGE_COMPLETE: complete_build(&ink); break;
     default: break;

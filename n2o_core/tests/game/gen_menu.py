@@ -11,7 +11,6 @@ OT, PACKETS = 0x80140000, 0x80150000
 DRAWS = {0x80062A28: 1, 0x80029744: 0, 0x800282E8: 3, 0x80061EC0: 0, 0x800624FC: 0, 0x8005FA04: 1, 0x80045214: 2, 0x800527B4: 1,
          0x8006CAB0: 2, 0x800619B8: 0, 0x80029694: 0}
 QUIET = (0x8004C4E0, 0x8004C504, 0x800567AC, 0x80075CCC, 0x80075CFC, 0x80059DBC, 0x8004DE38, 0x800608F4, 0x80023678, 0x8006665C, 0x8006C30C)
-SIGNS = {ord("^"): 0, ord("#"): 1, ord("@"): 2, ord("%"): 3}
 UP, RIGHT, DOWN, LEFT, TRIANGLE, CIRCLE, CROSS, SQUARE = (1 << n for n in (4, 5, 6, 7, 12, 13, 14, 15))
 
 
@@ -63,39 +62,6 @@ def fades():
     for _ in range(60):
         menu.m.call(0x8006761C, menu.g, OT, PACKETS, 0)
         out.append((menu.word(PAGE), menu.word(FADE)))
-    return out
-
-
-def codes():
-    """(code, what it means, which switches it turned: bits of 311-317, levels opened)."""
-    x, known = 10000, []
-    for _ in range(42):
-        x = x * 1509 + 41 & 0xFFFF
-        known.append(x if x & 0xC000 else x + 0x8000)
-    r, out = random.Random(4), []
-    for code in known + [r.randrange(65536) for _ in range(20)]:
-        menu = Menu()
-        menu.word(0x800903C0, 1)
-        menu.word(0x80091268, 1)            # as the page is left by the code before: a triangle counts
-        for i in range(8):
-            menu.step(0xF, (TRIANGLE, SQUARE, CIRCLE, CROSS)[code >> (14 - 2 * i) & 3])
-            menu.step(0xF, 0)
-        cheats = sum(menu.m.u8(menu.g + 0x311 + i) << i for i in range(7))
-        out.append((code, menu.word(0x800913A8), cheats, menu.word(0x800903C0)))
-    return out
-
-
-def shown_codes():
-    out = []
-    for stage in range(2, 30):
-        menu = Menu()
-        menu.word(menu.g + 0x74, stage)
-        menu.word(0x80091254, stage)
-        menu.word(0x80091250, stage)
-        menu.word(menu.g + 0x2FC, 0)
-        menu.step(7, 0)
-        text = [menu.m.u8(menu.g + 0x434 + 0x80 + i) for i in range(8)]
-        out.append((stage, sum(SIGNS[c] << (14 - 2 * i) for i, c in enumerate(text))))
     return out
 
 
@@ -227,7 +193,7 @@ def sounds():
 
 
 def main():
-    for name in ("wheel", "fades", "codes", "shown_codes", "exchange", "scores", "ranks", "kills", "names", "sounds"):
+    for name in ("wheel", "fades", "exchange", "scores", "ranks", "kills", "names", "sounds"):
         diff.rows(f"menu_{name}", globals()[name]())
         print(f"menu_{name} done", flush=True)
     import sys

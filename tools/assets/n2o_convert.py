@@ -25,6 +25,7 @@ import n2o_detail                   # noqa: E402
 import n2o_hd                       # noqa: E402
 import n2o_model                    # noqa: E402
 import n2o_pack as pack             # noqa: E402
+import n2o_signs                    # noqa: E402
 import n2o_sound                    # noqa: E402
 import n2o_text                     # noqa: E402
 import n2o_texture                  # noqa: E402
@@ -169,6 +170,8 @@ def convert(disc, target, size, quality="high", plain=False, detail=DETAIL, top=
     print(f"{len(sounds)} sounds, worst signal to noise {min(snr.values()):.1f} dB")
     entries.update(sounds)
     entries.update(n2o_detail.entries(detail, target, textures, images, len(objects), top))
+    entries["buttons"] = struct.pack("<H", len(images))
+    images.append(textures.add_new(n2o_signs.sheet(size)))
     entries["images"] = b"".join(i.ref() for i in images)
     entries.update(textures.encode(target, CACHE, quality))
     return entries

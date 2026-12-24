@@ -1,87 +1,202 @@
-/* Module 7: the one save, "n2o.sav", in place of the original's memory-card pages. It holds the options, the high
- * scores, the opened levels, the ships with their paint and the controller set-ups; no game in progress.
+/* Module 7: what is kept between two runs, in place of the original's memory card and its codes. Two files that a player can
+ * read and change, in the folder that the target makes (plat_save_write):
  *
- * Little-endian, field by field, never a struct: "N2OS", u16 version, u16 size of the fields, the fields in the order of
- * `fields`, zeros, and at byte 508 the CRC-32 of everything before it. Always 512 bytes, because platform.h can only read
- * a file whose size is known. It also cannot tell a missing file from one cut short, so "n2o.has", one byte, says that
- * there should be a save. */
+ *   settings.json   all that is set on the pages of options, the ships and their paint, the controllers, the last network address
+ *   saves.json      the levels that are open, the high scores, and the saved games: "auto" and slots 1 to 8
+ *
+ * One table says where each value is, what it is called and what it may be. A name that is missing leaves the default, one
+ * that is unknown or out of range is passed over. A file that is no JSON is put aside as NAME.bad, and a new one is written. */
+#include "json.h"
 #include "menu_local.h"
 
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#define NAME "n2o.sav"
-#define MARK "n2o.has"
-enum { MAGIC = 0x534F324E, VERSION = 4, HEAD = 8, NAME_LETTERS = 3, FIELDS = 132, SIZE = 512, BODY = SIZE - 4 };
-_Static_assert(HEAD + FIELDS <= BODY, "room for the fields");
-/* The size of the fields of each version. New ones go to the end of `fields`, and the version goes up: an older save then
- * leaves them at their defaults, and an older program says that the save is a newer one instead of throwing it away. */
-static const uint16_t k_fields[VERSION + 1] = { 0, 116, 120, 124, FIELDS };
+#define SETTINGS "settings.json"
+#define SAVES "saves.json"
+enum { NAME_LETTERS = 3, FIELDS_MOST = 400, FILE_MOST = 32 * 1024 };
 
-/* Reads or writes, so both always agree. */
-typedef struct { uint8_t *at; bool writing; } stream;
+/* ---------------------------------------------------------------- the table */
 
-static uint32_t number(stream *s, uint32_t value, int bytes)
+typedef enum { NUMBER, TRUTH, WORD_OF, TEXT } kind;
+typedef struct { char path[48]; uint8_t kind, bytes; int32_t least, most; const char *const *words; void *at; } field;
+typedef struct { field *f; int count, next; } table;
+
+static void add(table *t, kind of, void *at, size_t bytes, int32_t least, int32_t most, const char *const *words, const char *form, ...) __attribute__((format(printf, 8, 9)));
+static void add(table *t, kind of, void *at, size_t bytes, int32_t least, int32_t most, const char *const *words, const char *form, ...)
 {
-    uint32_t read = 0;
-    for (int i = 0; i < bytes; i++) {
-        if (s->writing)
-            s->at[i] = (uint8_t)(value >> 8 * i);
-        read |= (uint32_t)s->at[i] << 8 * i;
-    }
-    s->at += bytes;
-    return read;
+    va_list values;
+    if (t->count == FIELDS_MOST)
+        return;
+    field *f = &t->f[t->count++];
+    *f = (field){ .kind = (uint8_t)of, .bytes = (uint8_t)bytes, .least = least, .most = most, .words = words, .at = at };
+    va_start(values, form);
+    vsnprintf(f->path, sizeof f->path, form, values);
+    va_end(values);
 }
-static void byte(stream *s, uint8_t *v) { *v = (uint8_t)number(s, *v, 1); }
+#define ADD_NUMBER(what, least, most, ...) add(t, NUMBER, &(what), sizeof(what), least, most, NULL, __VA_ARGS__)
+#define ADD_TRUTH(what, ...) add(t, TRUTH, &(what), sizeof(what), 0, 1, NULL, __VA_ARGS__)
+#define ADD_WORD(what, words, ...) add(t, WORD_OF, &(what), sizeof(what), 0, (int32_t)(sizeof(words) / sizeof *(words)) - 1, words, __VA_ARGS__)
+#define ADD_TEXT(what, ...) add(t, TEXT, what, sizeof(what), 0, 0, NULL, __VA_ARGS__)
 
-static void fields(stream *s, n2o_menu *m, uint32_t version)
+/* What the menus keep in another form than a file should have. */
+typedef struct { char address[16]; uint8_t painted[2], pattern[2], fifth_ship, level[MENU_SCORES]; } other;
+
+static const char *const k_ship[] = { "mantis", "angel", "trident", "cobra", "speedcore" };
+static const char *const k_difficulty[] = { "normal", "hard", "easy" };
+static const char *const k_players[] = { "one", "two", "two split" };
+
+static void settings(table *t, n2o_menu *m, other *o)
 {
-    uint8_t *const options[] = { &m->options.lens, &m->options.roll_locked, &m->options.random_eggs, &m->options.selectable,
-        &m->difficulty, &m->ship[0], &m->ship[1], &m->ship_count, &m->music_volume, &m->effect_volume, &m->ambient_volume,
-        &m->mono, &m->rumble, &m->music_choice, &m->help, &m->depth, &m->setup[0], &m->setup[1] };
-    for (size_t i = 0; i < sizeof options / sizeof options[0]; i++)
-        byte(s, options[i]);
-    m->best_stage = (int16_t)number(s, (uint32_t)m->best_stage, 2);
-    for (int who = 0; who < 2; who++)
+    static const char *const k_output[] = { "stereo", "mono" }, *const k_style[] = { "deep", "classic" };
+    static const char *const k_track[] = { "in order", "random", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" };
+    static const char *const k_signs[] = { "automatic", "playstation", "3ds", "xbox" };
+    static const char *const k_look[] = { "new", "original" }, *const k_lens[] = { "normal", "narrow", "wide" }, *const k_roll[] = { "follow player", "locked" };
+    static const char *const k_eggs[] = { "preset", "random" }, *const k_weapons[] = { "fixed", "selectable" };
+    static const char *const k_button[12] = { "l2", "l1", "up", "left", "right", "down", "r2", "r1", "triangle", "square", "circle", "cross" };
+    static const char *const k_action[12] = { "nothing", "brake", "zoom out", "swap weapon", "left", "right", "jump", "zoom in", "shield", "firewall", "special weapon", "laser" };
+    ADD_NUMBER(m->music_volume, 0, MENU_VOLUME_MAX, "sound.music");
+    ADD_NUMBER(m->effect_volume, 0, MENU_VOLUME_MAX, "sound.effects");
+    ADD_NUMBER(m->ambient_volume, 0, MENU_VOLUME_MAX, "sound.engine");
+    ADD_WORD(m->mono, k_output, "sound.output");
+    ADD_WORD(m->music_choice, k_track, "sound.track");
+    ADD_WORD(m->flat_3d, k_style, "stereo_3d.style");
+    ADD_NUMBER(m->depth, 0, MENU_DEPTH_MAX, "stereo_3d.depth");
+    ADD_WORD(m->old_textures, k_look, "look.textures");
+    ADD_WORD(m->old_models, k_look, "look.enemy_models");
+    ADD_WORD(m->old_walls, k_look, "look.tunnel_walls");
+    ADD_WORD(m->old_motion, k_look, "look.motion");
+    ADD_WORD(m->difficulty, k_difficulty, "game.difficulty");
+    ADD_WORD(m->options.lens, k_lens, "game.lens");
+    ADD_WORD(m->options.roll_locked, k_roll, "game.camera_roll");
+    ADD_WORD(m->options.random_eggs, k_eggs, "game.hatching_order");
+    ADD_WORD(m->options.selectable, k_weapons, "game.bonus_weapons");
+    ADD_TRUTH(m->help, "game.help");
+    ADD_WORD(m->signs, k_signs, "controllers.button_signs");
+    ADD_TRUTH(m->rumble, "controllers.rumble");
+    for (int who = 0; who < 2; who++) {
+        add(t, NUMBER, &m->setup[who], 1, 0, MENU_SETUPS - 1, NULL, "controllers.player%d.configuration", who + 1);
         for (int b = 0; b < 12; b++)
-            byte(s, &m->own_setup[who][b]);
+            ADD_WORD(m->own_setup[who][b], k_action, "controllers.player%d.own.%s", who + 1, k_button[b]);
+    }
+    for (int who = 0; who < 2; who++) {
+        ADD_WORD(m->ship[who], k_ship, "ships.player%d.ship", who + 1);
+        ADD_TRUTH(o->painted[who], "ships.player%d.painted", who + 1);
+        for (int i = 0; i < 3; i++)
+            ADD_NUMBER(m->paint[who][i], 0, 63, "ships.player%d.color%d", who + 1, i + 1);
+        ADD_NUMBER(o->pattern[who], 0, 15, "ships.player%d.pattern", who + 1);
+    }
+    ADD_TEXT(o->address, "network.address");
+}
+
+static void saves(table *t, n2o_menu *m, other *o)
+{
+    ADD_NUMBER(m->best_stage, 1, MENU_STAGES, "progress.open_levels");
+    ADD_TRUTH(o->fifth_ship, "progress.fifth_ship");
     for (int i = 0; i < MENU_SCORES; i++) {
         n2o_score_line *line = &m->scores[i];
-        line->score = (int32_t)number(s, (uint32_t)line->score, 4);
-        byte(s, &line->stage);
-        byte(s, &line->ship);
-        for (int c = 0; c < NAME_LETTERS; c++)
-            line->name[c] = (char)number(s, (uint8_t)line->name[c], 1);
+        add(t, TEXT, line->name, NAME_LETTERS + 1, 0, 0, NULL, "high_scores.%d.name", i + 1);
+        ADD_NUMBER(line->score, 0, 9999999, "high_scores.%d.score", i + 1);
+        ADD_NUMBER(o->level[i], 1, MENU_STAGES, "high_scores.%d.level", i + 1);
+        ADD_WORD(line->ship, k_ship, "high_scores.%d.ship", i + 1);
     }
-    if (version < 2)
-        return;
-    uint8_t *const look[] = { &m->old_textures, &m->old_models, &m->old_walls, &m->old_motion };
-    for (size_t i = 0; i < sizeof look / sizeof look[0]; i++)
-        byte(s, look[i]);
-    if (version < 3)
-        return;
-    for (int i = 0; i < 4; i++)
-        byte(s, &m->net.address[i]);        /* the last one a network game was looked for at */
-    if (version < 4)
-        return;
-    for (int who = 0; who < 2; who++)
-        for (int i = 0; i < 4; i++)
-            byte(s, &m->paint[who][i]);
+    for (int i = 0; i < N2O_SAVED_GAMES; i++) {
+        n2o_saved_game *g = &m->saved[i];
+        char slot[16] = "auto";
+        if (i)
+            snprintf(slot, sizeof slot, "slot%d", i);
+        ADD_TRUTH(g->used, "games.%s.used", slot);
+        if (!g->used && t->next < 0)        /* writing: nothing more to say about it */
+            continue;
+        ADD_NUMBER(g->level, 1, MENU_STAGES, "games.%s.level", slot);
+        ADD_WORD(g->players, k_players, "games.%s.players", slot);
+        ADD_WORD(g->difficulty, k_difficulty, "games.%s.difficulty", slot);
+        for (int who = 0; who < 2; who++) {
+            n2o_saved_player *p = &g->player[who];
+            const int n = who + 1;
+            ADD_NUMBER(p->score, 0, 9999999, "games.%s.player%d.score", slot, n);
+            ADD_NUMBER(p->coins, 0, 999, "games.%s.player%d.coins", slot, n);
+            ADD_NUMBER(p->lives, 0, 255, "games.%s.player%d.lives", slot, n);
+            ADD_NUMBER(p->stars, 0, 13, "games.%s.player%d.awards", slot, n);
+            ADD_WORD(p->ship, k_ship, "games.%s.player%d.ship", slot, n);
+            ADD_NUMBER(p->shields, 0, 255, "games.%s.player%d.shields", slot, n);
+            ADD_NUMBER(p->firewalls, 0, 255, "games.%s.player%d.firewalls", slot, n);
+            ADD_NUMBER(p->weapon, 0, 8, "games.%s.player%d.weapon", slot, n);
+            ADD_NUMBER(p->ammo, 0, 255, "games.%s.player%d.shots", slot, n);
+            ADD_NUMBER(p->weapon2, 0, 8, "games.%s.player%d.second_weapon", slot, n);
+            ADD_NUMBER(p->ammo2, 0, 255, "games.%s.player%d.second_shots", slot, n);
+        }
+    }
 }
 
-static uint32_t crc32(const uint8_t *data, size_t size)
+/* ---------------------------------------------------------------- one value */
+
+static int32_t value_of(const field *f)
 {
-    uint32_t crc = ~0u;
-    for (size_t i = 0; i < size; i++) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; bit++)
-            crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0);
-    }
-    return ~crc;
+    uint16_t two;
+    int32_t four;
+    if (f->bytes == 1)
+        return *(const uint8_t *)f->at;
+    memcpy(&two, f->at, sizeof two);
+    if (f->bytes == 2)
+        return two;
+    memcpy(&four, f->at, sizeof four);
+    return four;
 }
+
+static void set_value(const field *f, int32_t v)
+{
+    const uint8_t one = (uint8_t)v;
+    const uint16_t two = (uint16_t)v;
+    memcpy(f->at, f->bytes == 1 ? (const void *)&one : f->bytes == 2 ? (const void *)&two : (const void *)&v, f->bytes);
+}
+
+static void take(void *to, const json_value *v)
+{
+    table *t = to;
+    int i = 0;
+    while (i < t->count && strcmp(t->f[(t->next + i) % t->count].path, v->path))      /* mostly the next one */
+        i++;
+    if (i == t->count)
+        return;
+    const field *f = &t->f[(t->next + i) % t->count];
+    t->next = (t->next + i + 1) % t->count;
+    if (f->kind == TEXT) {
+        if (v->kind == JSON_WORD)
+            snprintf(f->at, f->bytes, "%s", v->word);
+    } else if (f->kind == WORD_OF) {
+        for (int32_t k = 0; v->kind == JSON_WORD && k <= f->most; k++)
+            if (!strcmp(f->words[k], v->word))
+                set_value(f, k);
+    } else if (v->kind == (f->kind == TRUTH ? JSON_TRUTH : JSON_NUMBER) && v->number >= f->least && v->number <= f->most)
+        set_value(f, v->number);
+}
+
+static size_t to_json(const table *t, char *out, size_t size)
+{
+    json_out j;
+    json_begin(&j, out, size);
+    for (int i = 0; i < t->count; i++) {
+        const field *f = &t->f[i];
+        if (f->kind == TEXT)
+            json_word(&j, f->path, f->at);
+        else if (f->kind == TRUTH)
+            json_truth(&j, f->path, value_of(f) != 0);
+        else if (f->kind == WORD_OF)
+            json_word(&j, f->path, f->words[value_of(f) <= f->most ? value_of(f) : 0]);
+        else
+            json_number(&j, f->path, value_of(f));
+    }
+    return json_end(&j);
+}
+
+/* ---------------------------------------------------------------- both forms */
 
 static uint8_t at_most(uint8_t v, uint8_t most, uint8_t otherwise) { return v <= most ? v : otherwise; }
 
-/* A good checksum does not make a value sensible: an older program may have written it. */
+/* Every value is in its range already, or was in the old save; what is left is what they mean together. */
 static void tidy(n2o_menu *m)
 {
     m->options.lens = at_most(m->options.lens, N2O_LENS_WIDE, 0);
@@ -122,68 +237,117 @@ static void tidy(n2o_menu *m)
     }
 }
 
-bool n2o_save_write(const n2o_menu *m, const n2o_game *g)
+static void to_other(const n2o_menu *m, other *o)
 {
-    (void)g;
-    uint8_t data[SIZE] = { 0 }, mark = 0;
-    n2o_menu copy = *m;
-    stream s = { data, true };
-    number(&s, MAGIC, 4);
-    number(&s, VERSION, 2);
-    number(&s, FIELDS, 2);
-    fields(&s, &copy, VERSION);
-    if (s.at != data + HEAD + FIELDS) {
-        plat_log("%s: %d bytes of fields, not %d", NAME, (int)(s.at - data) - HEAD, FIELDS);
+    const uint8_t *a = m->net.address;
+    memset(o, 0, sizeof *o);
+    snprintf(o->address, sizeof o->address, "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
+    o->fifth_ship = m->ship_count == 5;
+    for (int i = 0; i < MENU_SCORES; i++)
+        o->level[i] = (uint8_t)(m->scores[i].stage < MENU_STAGES ? m->scores[i].stage + 1 : 1);
+    for (int who = 0; who < 2; who++) {
+        o->painted[who] = (m->paint[who][3] & 0x80) != 0;
+        o->pattern[who] = m->paint[who][3] & 15;
+    }
+}
+
+static void from_other(n2o_menu *m, const other *o)
+{
+    unsigned a[4];
+    char more;
+    if (sscanf(o->address, "%3u.%3u.%3u.%3u%c", &a[0], &a[1], &a[2], &a[3], &more) == 4 && a[0] < 256 && a[1] < 256 && a[2] < 256 && a[3] < 256)
+        for (int i = 0; i < 4; i++)
+            m->net.address[i] = (uint8_t)a[i];
+    m->ship_count = o->fifth_ship ? 5 : 4;
+    for (int i = 0; i < MENU_SCORES; i++)
+        m->scores[i].stage = (uint8_t)(o->level[i] - 1);
+    for (int who = 0; who < 2; who++)
+        m->paint[who][3] = (uint8_t)((o->painted[who] ? 0x80 : 0) | o->pattern[who]);
+}
+
+/* ---------------------------------------------------------------- the files */
+
+static uint32_t kept[2];                    /* what is in each file, so that nothing is written twice; 0: not known */
+
+static uint32_t sum_of(const char *text, size_t size)
+{
+    uint32_t sum = 2166136261u;
+    for (size_t i = 0; i < size; i++)
+        sum = (sum ^ (uint8_t)text[i]) * 16777619u;
+    return sum ? sum : 1;
+}
+
+typedef void (*lister)(table *, n2o_menu *, other *);
+static const struct { const char *name, *bad; lister list; } k_file[2] = { { SETTINGS, SETTINGS ".bad", settings }, { SAVES, SAVES ".bad", saves } };
+
+static bool write_file(int which, const n2o_menu *m, char *text)
+{
+    static n2o_menu copy;                   /* the lists point into it; too large for the 3DS's stack */
+    other o;
+    table t = { .f = malloc(FIELDS_MOST * sizeof(field)), .next = -1 };
+    if (!t.f)
         return false;
-    }
-    s.at = data + BODY;
-    number(&s, crc32(data, BODY), 4);
-    const bool good = plat_save_write(NAME, data, sizeof data);
-    if (good && !plat_save_read(MARK, &mark, 1)) {
-        mark = 1;
-        plat_save_write(MARK, &mark, 1);
-    }
+    copy = *m;
+    to_other(&copy, &o);
+    k_file[which].list(&t, &copy, &o);
+    const size_t size = to_json(&t, text, FILE_MOST);
+    free(t.f);
+    const uint32_t sum = size ? sum_of(text, size) : 0;
+    if (size && sum == kept[which])
+        return true;
+    const bool good = size && plat_save_write(k_file[which].name, text, size);
+    kept[which] = good ? sum : 0;
     if (!good)
-        plat_log("%s could not be written: options and scores will be lost", NAME);
+        plat_log("%s could not be written: what is in it will be lost", k_file[which].name);
     return good;
 }
 
-/* What is wrong with the first bytes of the file. */
-static n2o_save_state look(const uint8_t *data, uint32_t *version_out)
-{
-    stream s = { (uint8_t *)(uintptr_t)data, false };
-    const uint32_t magic = number(&s, 0, 4), version = number(&s, 0, 2), size = number(&s, 0, 2);
-    *version_out = version;
-    if (magic != MAGIC || !version)
-        return N2O_SAVE_DAMAGED;
-    s.at = (uint8_t *)(uintptr_t)data + BODY;
-    if (number(&s, 0, 4) != crc32(data, BODY))
-        return N2O_SAVE_DAMAGED;
-    return version > VERSION ? N2O_SAVE_NEWER : size == k_fields[version] ? N2O_SAVE_GOOD : N2O_SAVE_DAMAGED;
-}
-
-/* False: nothing usable. The defaults stay, and a damaged file is replaced at once; one of a newer program is left
- * alone until something new is worth saving. */
-bool n2o_save_read(n2o_menu *m, n2o_game *g)
+bool n2o_save_write(const n2o_menu *m, const n2o_game *g)
 {
     (void)g;
-    uint8_t data[SIZE], mark;
-    uint32_t version = 0;
-    if (!plat_save_read(NAME, data, sizeof data))
-        m->save_problem = plat_save_read(MARK, &mark, 1) ? N2O_SAVE_DAMAGED : N2O_SAVE_NONE;
-    else
-        m->save_problem = (uint8_t)look(data, &version);
-    if (m->save_problem == N2O_SAVE_GOOD) {
-        stream s = { data + HEAD, false };
-        fields(&s, m, version);
-        tidy(m);
-        n2o_page_ship_paint(m);
-        return true;
+    char *text = malloc(FILE_MOST);
+    const bool one = text && write_file(0, m, text), two = text && write_file(1, m, text);
+    free(text);
+    return one && two;
+}
+
+static n2o_save_state read_file(int which, n2o_menu *m, other *o)
+{
+    size_t size = 0;
+    char *text = plat_save_load(k_file[which].name, &size);
+    table t = { .f = text ? malloc(FIELDS_MOST * sizeof(field)) : NULL };
+    n2o_save_state state = N2O_SAVE_NONE;
+    kept[which] = 0;
+    if (t.f) {
+        k_file[which].list(&t, m, o);
+        state = json_read(text, size, take, &t) ? N2O_SAVE_GOOD : N2O_SAVE_DAMAGED;
+        if (state == N2O_SAVE_GOOD)
+            kept[which] = sum_of(text, size);
+        else {
+            plat_log("%s cannot be read: put aside as %s", k_file[which].name, k_file[which].bad);
+            plat_save_write(k_file[which].bad, text, size);
+        }
     }
-    if (m->save_problem == N2O_SAVE_DAMAGED) {
-        plat_log("%s is damaged: starting with a new one", NAME);
+    free(t.f);
+    free(text);
+    return state;
+}
+
+/* False: nothing was there, and the defaults stay. */
+bool n2o_save_read(n2o_menu *m, n2o_game *g)
+{
+    other o;
+    (void)g;
+    to_other(m, &o);
+    const n2o_save_state one = read_file(0, m, &o), two = read_file(1, m, &o);
+    from_other(m, &o);
+    const bool old = one == N2O_SAVE_NONE && two == N2O_SAVE_NONE && n2o_save_read_old(m);
+    m->save_problem = one == N2O_SAVE_DAMAGED || two == N2O_SAVE_DAMAGED ? N2O_SAVE_DAMAGED : one == N2O_SAVE_NONE && two == N2O_SAVE_NONE && !old ? N2O_SAVE_NONE : N2O_SAVE_GOOD;
+    tidy(m);
+    n2o_page_ship_paint(m);
+    if (old)
+        plat_log("the save of an older version was taken over");
+    if (old || m->save_problem != N2O_SAVE_GOOD)            /* also at the first start: there is something to look at */
         n2o_save_write(m, g);
-    } else if (m->save_problem == N2O_SAVE_NEWER)
-        plat_log("%s was made by a newer version and is not used", NAME);
-    return false;
+    return m->save_problem != N2O_SAVE_NONE;
 }

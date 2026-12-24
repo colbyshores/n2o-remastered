@@ -109,6 +109,22 @@ static const glyph k_glyph[] = {
     { 8, 48, 9 }, { 64, 16, 9 }, { 24, 48, 6 }, { 32, 48, 6 }, { 40, 48, 6 }, { 48, 48, 9 }, { 56, 48, 9 }, { 60, 96, 12 },      /* P - W */
     { 118, 96, 9 }, { 16, 48, 9 }, { 72, 32, 9 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 48, 112, 16 }, { 0, 0, 0 }, { 87, 96, 4 } };  /* X - ` */
 
+/* ^ # @ % are triangle, square, circle and cross. The PS1's own signs are in the font; those of other controllers in a picture
+ * of 4 x 4 cells (tools/assets/n2o_signs.py), where a sign fills 7/8 of its cell. */
+static n2o_signs signs = N2O_SIGNS_PLAYSTATION;
+void n2o_flat_signs(n2o_signs which) { signs = which; }
+
+bool n2o_flat_sign(char letter, bool pill, art_part *out)
+{
+    static const char k_sign[] = "^#@%";
+    const char *at = letter ? strchr(k_sign, letter) : NULL;
+    if (!at || (signs != N2O_SIGNS_3DS && signs != N2O_SIGNS_XBOX) || !n2o_the_art.pack || n2o_the_art.buttons < 0)
+        return false;
+    const float row = (signs == N2O_SIGNS_XBOX ? 2.0f : 0.0f) + (pill ? 1.0f : 0.0f), edge = 1.0f / 16.0f;
+    *out = n2o_art_part(n2o_the_art.buttons, 4.0f, 4.0f, (float)(at - k_sign) + edge, row + edge, 1.0f - 2.0f * edge, 1.0f - 2.0f * edge);
+    return out->texture != 0;
+}
+
 static const glyph *glyph_of(char letter)
 {
     static const glyph none = { 0, 0, 0 };
@@ -133,7 +149,9 @@ float n2o_flat_text(n2o_scene *out, const char *text, float x, float y, float sc
         const glyph *g = glyph_of(*text);
         if (g->width && *text != ' ') {
             const float w = (float)g->width - 1.0f;
-            const art_part part = n2o_art_part(FONT, FONT_SIZE, FONT_SIZE, (float)g->u, (float)g->v, w, 15.0f);
+            art_part part;
+            if (!n2o_flat_sign(*text, false, &part))
+                part = n2o_art_part(FONT, FONT_SIZE, FONT_SIZE, (float)g->u, (float)g->v, w, 15.0f);
             n2o_flat_part(out, &part, x, y, w * scale, 15.0f * scale, color, N2O_BLEND_ALPHA);
         }
         x += (float)g->width * scale;

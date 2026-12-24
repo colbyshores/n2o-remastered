@@ -1,6 +1,7 @@
 /* Module 7: the pages against the original's (gen_menu.py), then every page driven with a controller, the save, the
  * layout and the sound of every event. */
 #include "diff.h"
+#include "../../src/game/json.h"
 #include "../../src/game/menu_local.h"
 #include "../../src/game/view_local.h"
 
@@ -19,13 +20,13 @@ static n2o_pack pack;                       /* only the words */
 
 /* ---------------------------------------------------------------- the other side of the seams */
 
-enum { FILE_ROOM = 1024 };
-static struct { char name[32]; uint8_t data[FILE_ROOM]; size_t size; } files[4];
+enum { FILE_ROOM = 16384, FILES = 6 };
+static struct { char name[32]; uint8_t data[FILE_ROOM]; size_t size; } files[FILES];
 static int saves;
 
 static int file_of(const char *name)
 {
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < FILES; i++)
         if (files[i].size && !strcmp(files[i].name, name))
             return i;
     return -1;
@@ -34,7 +35,7 @@ static int file_of(const char *name)
 bool plat_save_write(const char *name, const void *data, size_t size)
 {
     int i = file_of(name);
-    for (int k = 0; i < 0 && k < 4; k++)
+    for (int k = 0; i < 0 && k < FILES; k++)
         if (!files[k].size)
             i = k;
     CHECK(i >= 0 && size > 0 && size <= FILE_ROOM);
@@ -45,7 +46,29 @@ bool plat_save_write(const char *name, const void *data, size_t size)
     return true;
 }
 
+/* That a file has this in it. */
+static bool has(const char *file, const char *text)
+{
+    const int f = file_of(file);
+    char all[FILE_ROOM + 1];
+    if (f < 0)
+        return false;
+    memcpy(all, files[f].data, files[f].size);
+    all[files[f].size] = '\0';
+    return strstr(all, text) != NULL;
+}
+
 void plat_log(const char *format, ...) { (void)format; }        /* damaged saves are talked about hundreds of times */
+
+void *plat_save_load(const char *name, size_t *size)
+{
+    const int i = file_of(name);
+    void *data = i < 0 ? NULL : malloc(files[i].size);
+    *size = 0;
+    if (data)
+        memcpy(data, files[i].data, *size = files[i].size);
+    return data;
+}
 
 /* As both targets do it: the size must be exact. */
 bool plat_save_read(const char *name, void *data, size_t size)
@@ -99,7 +122,8 @@ void au_music_play(int track, bool loop)
     audio.music_calls++;
 }
 void au_music_volume(float volume) { audio.music_volume = volume; }
-uint32_t plat_file_size(const char *path) { return strstr(path, "music/track") ? 96 + 32000 / 14 * 8 : 0; }    /* a second of music */
+static int music_missing;                       /* a bit for each track */
+uint32_t au_music_bytes(int track) { return music_missing >> track & 1 ? 0 : 96 + 32000 / 14 * 8; }     /* a second of music */
 
 /* ---------------------------------------------------------------- against the original */
 
@@ -135,37 +159,6 @@ static void fades(void)
 }
 
 static menu_keys key(uint16_t pressed) { return (menu_keys){ { pressed, 0 }, { pressed, 0 } }; }
-
-static void codes(void)
-{
-    static const uint16_t k_key[4] = { KEY_BACK, KEY_MORE, KEY_HELP, KEY_YES };
-    int count, wrong = 0;
-    const int32_t *r = n2o_diff_rows("menu_codes", 4, &count);
-    for (int i = 0; i < count; i++, r += 4) {
-        memset(&menu, 0, sizeof menu);
-        menu.best_stage = 1;
-        menu.page = N2O_PAGE_CODES;
-        menu.ship_count = 4;
-        CHECK(n2o_code_find((uint16_t)r[0]) == r[1]);
-        if (r[0] >> 14 == 0)                /* a triangle first would leave the page, there as here */
-            continue;
-        for (int s = 0; s < 8; s++) {
-            const menu_keys k = key(k_key[r[0] >> (14 - 2 * s) & 3]);
-            n2o_page_step(&menu, &game, N2O_PAGE_CODES, &k);
-        }
-        const n2o_options *o = &menu.options;
-        const int cheats = o->cheat_no_reset | o->cheat_water << 1 | o->cheat_bonus << 2 | o->cheat_firewalls << 3 | o->cheat_weapons << 4 |
-                           o->cheat_lives << 5 | o->cheat_levels << 6;
-        wrong += menu.code_result != r[1] || cheats != r[2] || menu.best_stage != r[3];
-        CHECK((menu.ship_count == 5) == (r[1] == 0x23));
-    }
-    CHECK(count == 62 && !wrong);
-    printf("ok    menu codes      %d codes, %d differ\n", count, wrong);
-    r = n2o_diff_rows("menu_shown_codes", 2, &count);
-    for (int i = 0; i < count; i++, r += 2)
-        CHECK(n2o_code_of(r[0]) == r[1]);
-    printf("ok    menu shown code %d stages\n", count);
-}
 
 static void exchange(void)
 {
@@ -387,8 +380,6 @@ static void option_page(int line, n2o_page page, const char *name)
     press(N2O_PAD_CROSS);
     ON(page);
     look(name);
-    if (page == N2O_PAGE_CODES)
-        return;                             /* circle is a sign there */
     press(N2O_PAD_CIRCLE);                  /* help over it, if it has some */
     look(name);
     if (menu.message)
@@ -447,7 +438,7 @@ static void option_pages(void)
     press(N2O_PAD_CIRCLE);
     CHECK(!menu.message);
     ON(N2O_PAGE_MAIN);
-    wheel_to(0, 7, 4);
+    wheel_to(0, 8, 5);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_OPTIONS);
     look("options");
@@ -478,22 +469,29 @@ static void option_pages(void)
     press(N2O_PAD_TRIANGLE);
     ON(N2O_PAGE_OPTIONS);
 
-    option_page(4, N2O_PAGE_CODES, "codes");
-    press(N2O_PAD_TRIANGLE);
-    ON(N2O_PAGE_OPTIONS);
     option_page(5, N2O_PAGE_PORT, "port options");
     press(N2O_PAD_DOWN);
     press(N2O_PAD_DOWN);
+    CHECK(!menu.flat_3d);
     press(N2O_PAD_RIGHT);
-    CHECK(menu.depth == 6);
+    CHECK(menu.flat_3d);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.depth == 8);
     press(N2O_PAD_DOWN);
     press(N2O_PAD_RIGHT);
     CHECK(!menu.rumble);
+    press(N2O_PAD_DOWN);
+    for (int i = 1; i <= N2O_SIGNS_COUNT; i++) {        /* each set of signs, and round to the controller's own */
+        press(N2O_PAD_RIGHT);
+        CHECK(menu.signs == i % N2O_SIGNS_COUNT && n2o_signs_shown(&menu) != N2O_SIGNS_AUTO);
+        look("port options, signs");
+    }
     look("port options");
     press(N2O_PAD_DOWN);
     press(N2O_PAD_CROSS);
     looks();
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 7; i++)
         press(N2O_PAD_DOWN);
     CHECK(n2o_menu_running(&menu));
     press(N2O_PAD_CROSS);
@@ -589,7 +587,7 @@ static void controller(void)
                                          N2O_PAD_L1, N2O_PAD_R1, N2O_PAD_UP, N2O_PAD_DOWN, N2O_PAD_L2 };
     to_main();
     CHECK(menu.buttons[0][0] == N2O_PAD_CROSS && menu.buttons[0][6] == N2O_PAD_L1 && menu.buttons[1][10] == N2O_PAD_RIGHT);
-    wheel_to(0, 7, 4);
+    wheel_to(0, 8, 5);
     press(N2O_PAD_CROSS);
     option_page(3, N2O_PAGE_CONTROLS, "controller");
     press(N2O_PAD_LEFT);
@@ -625,7 +623,10 @@ static void controller(void)
 static void credits(void)
 {
     to_main();
-    wheel_to(0, 7, 5);
+    wheel_to(0, 8, 5);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_OPTIONS);
+    wheel_to(1, 6, 4);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_CREDITS);
     int steps = 0;
@@ -636,8 +637,10 @@ static void credits(void)
     }
     CHECK(!n2o_diff_available() || (steps > 2000 && steps < 20000));
     idle(60);
+    ON(N2O_PAGE_OPTIONS);
+    press(N2O_PAD_TRIANGLE);
     ON(N2O_PAGE_MAIN);
-    wheel_to(0, 7, 3);
+    wheel_to(0, 8, 4);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_HIGH_SCORES);
     idle(80);
@@ -718,10 +721,62 @@ static void pauses(void)
     ON(N2O_PAGE_NONE);
 }
 
+/* From the page of the next level: the game's own save, one in a slot, over it, and back from the main menu. Ends on that page. */
+static void saved_games(void)
+{
+    look("next level, to save");
+    const n2o_tally was = game.tally[0];
+    const n2o_player ship = game.player[0];
+    CHECK(menu.saved[0].used && menu.saved[0].level == 3 && menu.saved[0].player[0].score == was.score && !menu.saved[1].used && has("saves.json", "\"auto\": {"));
+    press(N2O_PAD_SQUARE);
+    ON(N2O_PAGE_SAVE);
+    CHECK(menu.row == 1);
+    look("save, all empty");
+    press(N2O_PAD_CROSS);
+    CHECK(menu.asking == 3 && menu.saved[1].used && has("saves.json", "\"slot1\": {\n      \"used\": true"));
+    look("saved");
+    wait_for(N2O_PAGE_NEXT_LEVEL, 200);
+    press(N2O_PAD_SQUARE);
+    ON(N2O_PAGE_SAVE);
+    CHECK(menu.row == 2);                   /* the next empty one */
+    press(N2O_PAD_UP);
+    press(N2O_PAD_CROSS);
+    CHECK(menu.asking == 2);
+    look("save, overwrite");
+    press(N2O_PAD_LEFT);
+    look("save, overwrite, no");
+    press(N2O_PAD_CROSS);
+    CHECK(menu.asking == 0);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_NEXT_LEVEL);
+
+    n2o_menu_open(&menu, N2O_PAGE_MAIN);
+    idle(60);
+    game.tally[0] = (n2o_tally){ 0 };
+    game.player[0].firewalls = 77;
+    wheel_to(0, 8, 3);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_LOAD);
+    look("load");
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);                   /* an empty one: nothing */
+    CHECK(menu.asking == 0 && menu.row == 2);
+    look("load, empty");
+    press(N2O_PAD_UP);
+    press(N2O_PAD_CROSS);
+    look("load, sure");
+    press(N2O_PAD_CROSS);
+    wait_for(N2O_PAGE_NEXT_LEVEL, 200);
+    idle(60);
+    CHECK(menu.next_stage == 2 && menu.taking_part == 1 && game.tally[0].score == was.score && game.tally[0].coins == was.coins && game.tally[0].lives == was.lives);
+    CHECK(game.player[0].firewalls == ship.firewalls && game.player[0].weapon == ship.weapon && game.player[0].ammo == ship.ammo && !game.tally[1].lives && !game.skip_bonus[0]);
+}
+
 static void one_game(void)
 {
     to_main();
-    wheel_to(0, 7, 0);
+    wheel_to(0, 8, 0);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_ONE_PLAYER);
     look("ship");
@@ -778,7 +833,7 @@ static void one_game(void)
     press(N2O_PAD_CROSS);
     wait_for(N2O_PAGE_NEXT_LEVEL, 3000);
     CHECK(menu.best_stage == 2 && menu.next_stage == 2);
-    look("next level with its code");
+    saved_games();
     press(N2O_PAD_CROSS);
     begin_play(300);
     game.tally[0].score = 8000;
@@ -808,7 +863,7 @@ static void one_game(void)
 static void no_place(void)
 {
     to_main();
-    wheel_to(0, 7, 0);
+    wheel_to(0, 8, 0);
     press(N2O_PAD_CROSS);
     press(N2O_PAD_CROSS);
     press(N2O_PAD_CROSS);
@@ -827,7 +882,7 @@ static void last_level(void)
     to_main();
     menu.options.cheat_levels = 1;
     menu.start_stage = 29;
-    wheel_to(0, 7, 0);
+    wheel_to(0, 8, 0);
     press(N2O_PAD_CROSS);
     press(N2O_PAD_CROSS);
     look("the last level");
@@ -847,7 +902,7 @@ static void two_players(void)
 {
     for (int split = 0; split < 2; split++) {
         to_main();
-        wheel_to(0, 7, 1 + split);
+        wheel_to(0, 8, 1 + split);
         press(N2O_PAD_CROSS);
         ON(N2O_PAGE_SHIP);
         press_by(1, N2O_PAD_RIGHT);
@@ -906,7 +961,7 @@ static void two_players(void)
 static void tutorial_and_quit(void)
 {
     to_main();
-    wheel_to(0, 7, 6);
+    wheel_to(0, 8, 6);
     press(N2O_PAD_CROSS);
     ON(N2O_PAGE_NONE);
     CHECK(game.stage == 4 && game.options.tutorial == 2);
@@ -926,7 +981,7 @@ static void tutorial_and_quit(void)
     press(N2O_PAD_TRIANGLE);
     ON(N2O_PAGE_MAIN);
     CHECK(!game.options.tutorial);
-    wheel_to(0, 7, 0);
+    wheel_to(0, 8, 0);
     press(N2O_PAD_CROSS);
     press(N2O_PAD_CROSS);
     press(N2O_PAD_CROSS);
@@ -1012,20 +1067,8 @@ static bool same_saved(const n2o_menu *a, const n2o_menu *b)
     return same;
 }
 
-static void seal(uint8_t *data)
-{
-    uint32_t crc = ~0u;
-    for (int i = 0; i < 508; i++) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; bit++)
-            crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0);
-    }
-    for (int i = 0; i < 4; i++)
-        data[508 + i] = (uint8_t)(~crc >> 8 * i);
-}
-
-/* A save written by the program before there were looks, version 1: everything in it counts, and the look is the new one. */
-static void old_saves(int f, const n2o_menu *first)
+/* The save of the program before settings.json, version 1: everything in it counts, once, and stays where it is. */
+static void old_saves(void)
 {
     static const uint8_t k_old[124] = {
         0x4E, 0x32, 0x4F, 0x53, 0x01, 0x00, 0x74, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x03, 0x04, 0x05, 0x07, 0x1F, 0x03, 0x01,
@@ -1037,66 +1080,38 @@ static void old_saves(int f, const n2o_menu *first)
         0x00, 0x00, 0x00, 0x00 };
     static const uint8_t k_sum[4] = { 0x04, 0x6F, 0x2C, 0x47 };
     static n2o_menu back;
-    uint8_t *data = files[f].data;
-    memset(data, 0, 512);
-    memcpy(data, k_old, sizeof k_old);
-    memcpy(data + 508, k_sum, sizeof k_sum);
-    files[f].size = 512;
+    memset(files, 0, sizeof files);
+    strcpy(files[0].name, "n2o.sav");
+    memcpy(files[0].data, k_old, sizeof k_old);
+    memcpy(files[0].data + 508, k_sum, sizeof k_sum);
+    files[0].size = 512;
+    for (int i = 0; i < 2; i++) {           /* first from the old file, then from the new ones */
+        n2o_menu_init(&back, &pack);
+        CHECK(back.save_problem == N2O_SAVE_GOOD && back.best_stage == 17 && back.music_volume == 7 && back.depth == 8 && back.ship_count == 5 && back.ship[0] == 3);
+        CHECK(back.scores[0].score == 123456 && !strcmp(back.scores[0].name, "OLD") && back.own_setup[0][11] == 11 && back.setup[1] == 2 && !back.rumble);
+        CHECK(!back.old_textures && !back.old_models && !back.old_walls && !back.old_motion && !back.flat_3d);
+        CHECK(file_of("settings.json") >= 0 && file_of("saves.json") >= 0 && file_of("n2o.sav") == 0);
+        files[0].data[100] ^= 1;            /* nobody looks at it any more */
+    }
+    memset(files, 0, sizeof files);         /* and a broken one is as good as none */
+    strcpy(files[0].name, "n2o.sav");
+    memcpy(files[0].data, k_old, sizeof k_old);
+    files[0].size = 512;
     n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && back.best_stage == 17 && back.music_volume == 7 && back.depth == 8 && back.ship_count == 5 && back.ship[0] == 3);
-    CHECK(back.scores[0].score == 123456 && !strcmp(back.scores[0].name, "OLD") && back.own_setup[0][11] == 11 && back.setup[1] == 2 && !back.rumble);
-    CHECK(!back.old_textures && !back.old_models && !back.old_walls && !back.old_motion);
-    back.old_textures = 1;                  /* and goes on as one of this version */
-    CHECK(n2o_save_write(&back, NULL) && data[4] == 4 && data[6] == 132);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && back.old_textures && back.best_stage == 17);
+    CHECK(back.save_problem == N2O_SAVE_NONE && back.best_stage == 1);
+}
 
-    /* What lies behind the fields of a version 1 is not a look; a version with another's size is damaged; the next version
-     * is left alone. */
-    memcpy(data, k_old, sizeof k_old);
-    memset(data + 124, 1, 4);
-    seal(data);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && !back.old_textures && !back.old_motion);
-    data[6] = 120;
-    seal(data);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, first));
+static void any_value_taken(void *to, const json_value *v) { (void)to; CHECK(strlen(v->path) < JSON_PATH && v->word); }
 
-    /* Version 2 ends before the address of the last network game. */
-    memcpy(back.net.address, (const uint8_t[4]){ 10, 1, 2, 3 }, 4);
-    back.old_walls = 1;
-    CHECK(n2o_save_write(&back, NULL) && data[128] == 10 && data[131] == 3);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && back.net.address[0] == 10 && back.net.address[3] == 3);
-    data[4] = 2;
-    data[6] = 120;
-    seal(data);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && back.old_walls && back.net.address[0] == 0 && back.net.address[3] == 0);
-
-    /* Version 3 ends before the paint. A choice of paint is kept, and only with its mark. */
-    n2o_menu_init(&back, &pack);
-    memcpy(back.paint[1], (const uint8_t[4]){ 5, 63, 0, 0x80 | 9 }, 4);
-    CHECK(n2o_save_write(&back, NULL) && data[136] == 5 && data[139] == 0x89);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && !memcmp(back.paint[1], (const uint8_t[4]){ 5, 63, 0, 0x89 }, 4) && !back.paint[0][3]);
-    CHECK(!memcmp(n2o_paint_of(1), (const uint8_t[4]){ 5, 63, 0, 9 }, 4));
-    data[136] = data[139] = 0xFF;
-    seal(data);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && back.paint[1][0] == 63 && back.paint[1][3] == 0x8F);
-    data[4] = 3;
-    data[6] = 124;
-    seal(data);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && !back.paint[1][0] && !back.paint[1][3]);
-    data[4] = 5;
-    seal(data);
-    const uint8_t mark = data[8] = 0xAB;
-    seal(data);
-    n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_NEWER && same_saved(&back, first) && files[f].data[8] == mark);
+static void put_file(const char *name, const char *text)
+{
+    int f = file_of(name);
+    for (int i = 0; f < 0 && i < FILES; i++)
+        if (!files[i].size)
+            f = i;
+    snprintf(files[f].name, sizeof files[f].name, "%s", name);
+    files[f].size = strlen(text);
+    memcpy(files[f].data, text, files[f].size);
 }
 
 static void saving(void)
@@ -1104,77 +1119,100 @@ static void saving(void)
     static n2o_menu first, changed, back;
     memset(files, 0, sizeof files);
     n2o_menu_init(&first, &pack);
-    CHECK(first.save_problem == N2O_SAVE_NONE && file_of("n2o.sav") < 0);
+    CHECK(first.save_problem == N2O_SAVE_NONE && file_of("settings.json") >= 0 && file_of("saves.json") >= 0);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && same_saved(&back, &first));
     changed = first;
     changed.options.lens = 2;
     changed.options.selectable = 1;
+    changed.options.roll_locked = changed.options.random_eggs = 1;
     changed.difficulty = N2O_EASY;
     changed.ship_count = 5;
     changed.ship[1] = 4;
     changed.music_volume = 3;
+    changed.effect_volume = 0;
+    changed.ambient_volume = 31;
     changed.mono = 1;
     changed.music_choice = 7;
     changed.depth = 9;
+    changed.flat_3d = 1;
+    changed.signs = N2O_SIGNS_XBOX;
+    changed.help = changed.rumble = 0;
     changed.best_stage = 17;
     changed.setup[1] = 5;
     changed.own_setup[1][3] = 6;
     changed.old_models = changed.old_motion = 1;
+    memcpy(changed.net.address, (const uint8_t[4]){ 10, 1, 2, 203 }, 4);
+    memcpy(changed.paint[1], (const uint8_t[4]){ 5, 63, 0, 0x80 | 9 }, 4);
+    changed.saved[0] = (n2o_saved_game){ 1, 12, N2O_TWO_SPLIT, N2O_HARD, { { 9999999, 999, 255, 13, 4, 1, 2, 3, 8, 5, 6 }, { 12, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 } } };
+    changed.saved[8] = (n2o_saved_game){ 1, 30, N2O_ONE_PLAYER, N2O_NORMAL, { { 77, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 } } };
     CHECK(n2o_score_insert(&changed, 1234567) == 1);
     strcpy(changed.scores[0].name, "XYZ");
     changed.scores[0].stage = 29;
     CHECK(n2o_save_write(&changed, NULL));
-    const int f = file_of("n2o.sav");
-    CHECK(f >= 0 && files[f].size == 512);
-    /* The layout itself, so that no compiler or later change moves it. */
-    const uint8_t *d = files[f].data;
-    CHECK(!memcmp(d, "N2OS\4\0\204\0", 8) && d[8] == 2 && d[12] == N2O_EASY && d[26] == 17 && d[27] == 0);
-    CHECK(d[52] == 0x87 && d[53] == 0xD6 && d[54] == 0x12 && d[55] == 0 && d[56] == 29 && !memcmp(d + 58, "XYZ", 3));
-    CHECK(d[124] == 0 && d[125] == 1 && d[126] == 0 && d[127] == 1 && !d[128]);
+    /* What a player finds in the files. */
+    CHECK(has("settings.json", "\"stereo_3d\": {\n    \"style\": \"classic\",\n    \"depth\": 9\n  },") && has("settings.json", "\"button_signs\": \"xbox\""));
+    CHECK(has("settings.json", "\"address\": \"10.1.2.203\"") && has("settings.json", "\"left\": \"jump\"") && has("saves.json", "\"name\": \"XYZ\",\n      \"score\": 1234567,\n      \"level\": 30"));
     n2o_menu_init(&back, &pack);
     CHECK(back.save_problem == N2O_SAVE_GOOD && same_saved(&back, &changed) && back.buttons[1][9] == 0);
+    CHECK(!memcmp(back.saved, changed.saved, sizeof back.saved) && !memcmp(n2o_paint_of(1), (const uint8_t[4]){ 5, 63, 0, 9 }, 4));
+    const int written = saves;
+    CHECK(n2o_save_write(&back, NULL) && saves == written);         /* nothing new: the card is left alone */
 
-    static uint8_t good[512];
-    memcpy(good, files[f].data, sizeof good);
-    for (int bit = 0; bit < 512 * 8; bit += 13) {       /* any wrong bit: defaults, and a sound file again */
-        memcpy(files[f].data, good, sizeof good);
-        files[f].data[bit / 8] ^= (uint8_t)(1 << (bit & 7));
+    /* Cut off anywhere: the file is put aside, its values are the defaults, the other file still counts. */
+    static uint8_t good[FILE_ROOM];
+    int f = file_of("settings.json"), cut = 0;
+    const size_t size = files[f].size;
+    memcpy(good, files[f].data, size);
+    for (size_t at = 1; at < size - 2; at += 37, cut++) {
+        memcpy(files[f].data, good, size);
+        files[f].size = at;
         n2o_menu_init(&back, &pack);
-        CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, &first));
+        CHECK(back.save_problem == N2O_SAVE_DAMAGED && back.music_volume == first.music_volume && back.best_stage == 17 && file_of("settings.json.bad") >= 0);
         n2o_menu_init(&back, &pack);
-        CHECK(back.save_problem == N2O_SAVE_GOOD && same_saved(&back, &first));
+        CHECK(back.save_problem == N2O_SAVE_GOOD && back.music_volume == first.music_volume && back.best_stage == 17);
     }
-    static const size_t k_size[] = { 1, 100, 511, 513 };
-    for (size_t i = 0; i < 4; i++) {
-        memcpy(files[f].data, good, sizeof good);
-        files[f].size = k_size[i];
-        n2o_menu_init(&back, &pack);
-        CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, &first) && files[f].size == 512);
-    }
-    files[f].size = 0;                      /* lost altogether, though there was one */
+    f = file_of("saves.json");
+    files[f].data[files[f].size / 2] = '\0';
     n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_DAMAGED && file_of("n2o.sav") >= 0);
+    CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, &first) && !back.saved[0].used);
     n2o_menu_open(&back, N2O_PAGE_TITLE);
     menu = back;
     menu.page = N2O_PAGE_TITLE;
     menu.page_timer = 60;                   /* the logo has slid in */
     look("title, damaged save");
 
-    /* Nonsense with a good checksum is put right. */
-    n2o_menu wild = changed;
-    wild.options.lens = 200;
-    wild.best_stage = 900;
-    wild.setup[0] = 77;
-    wild.ship[0] = 9;
-    wild.music_volume = 255;
-    wild.scores[3].score = 9000000;
-    wild.scores[2].name[1] = '%';
-    wild.old_walls = 200;
-    CHECK(n2o_save_write(&wild, NULL));
+    /* Changed by hand: any order, unknown names, nonsense. What makes sense counts. */
+    put_file("settings.json", "\t{ \"look\": { \"motion\": \"original\", \"textures\": \"blue\" }, \"new\": [1, {\"a\": -2.5e3}, null, \"\\u00e9\\\"\"],\r\n"
+             "\"sound\": { \"effects\": 5, \"music\": 900, \"output\": 1 }, \"stereo_3d\": { \"depth\": -1, \"style\": \"deep\" }, \"network\": { \"address\": \"300.1.1.1\" } }");
+    put_file("saves.json", "{\"progress\": {\"open_levels\": 900}, \"high_scores\": {\"3\": {\"name\": \"A%BCDEF\", \"score\": 9000000}}, \"games\": {\"slot1\": {\"used\": true, \"level\": 0}}}");
     n2o_menu_init(&back, &pack);
-    CHECK(back.save_problem == N2O_SAVE_GOOD && back.options.lens == 0 && back.best_stage == 30 && back.setup[0] == 0 && back.ship[0] == 0);
-    CHECK(back.music_volume == 31 && back.scores[3].score <= back.scores[2].score && !back.scores[2].name[1] && back.old_walls == 1);
-    old_saves(f, &first);
-    printf("ok    menu save       round trip, 316 wrong bits, wrong sizes, nonsense\n");
+    CHECK(back.save_problem == N2O_SAVE_GOOD && back.old_motion && !back.old_textures && back.effect_volume == 5 && back.music_volume == first.music_volume);
+    CHECK(!back.mono && back.depth == first.depth && !back.net.address[0] && back.best_stage == 1 && back.scores[2].score <= back.scores[1].score && !back.scores[2].name[1]);
+    static const char *const k_bad[] = { "", "[]", "{", "{}}", "{\"a\"}", "{\"a\": tru}", "{\"a\": 1,}", "{\"a\": \"b}", "{\"a\": -}", "{a: 1}",
+                                         "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}" };
+    for (size_t i = 1; i < sizeof k_bad / sizeof *k_bad; i++) {
+        put_file("settings.json", k_bad[i]);
+        n2o_menu_init(&back, &pack);
+        CHECK(back.save_problem == N2O_SAVE_DAMAGED);
+    }
+    for (int i = 0; i < 20000; i++) {       /* a good file with some wrong letters: never more than another setting */
+        static uint32_t x = 1;
+        memcpy(files[f = file_of("settings.json")].data, good, size);
+        files[f].size = size;
+        for (int k = 0; k < 3; k++) {
+            x = x * 1664525u + 1013904223u;
+            files[f].data[(x >> 8) % size] = (uint8_t)(x >> 24);
+        }
+        if (i % 40)
+            json_read((const char *)files[f].data, size, any_value_taken, NULL);
+        else
+            n2o_menu_init(&back, &pack);
+        CHECK(back.depth <= 10 && back.music_volume <= 31 && back.setup[0] < 6 && back.ship[1] < 5);
+    }
+    old_saves();
+    printf("ok    menu save       round trip, %d cuts, nonsense, the save of older versions\n", cut);
+    memset(files, 0, sizeof files);
 }
 
 /* ---------------------------------------------------------------- sound */
@@ -1330,7 +1368,6 @@ int main(void)
     if (n2o_diff_available()) {
         wheel();
         fades();
-        codes();
         exchange();
         scores();
         names();

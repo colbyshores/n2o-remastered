@@ -25,7 +25,7 @@ FILE_EXTS = TEXT_EXTS | {".json", ".md", ".pfx", ".glsl"}
 # Cited on purpose though a fresh checkout does not have them.
 NOT_IN_TREE = {"build-release/", "build-release/build.ninja", "generated/", "smoke-out/", "disc/", "disc/n2o.cue",
                "build-assets/", "build-linux/n2o", "build-3ds/n2o.3dsx", "build-3ds/n2o.cia",
-               "build-3ds-hw/n2o.3dsx"}
+               "build-3ds-hw/n2o.3dsx", "build-3ds-play/n2o.3dsx", "settings.json", "saves.json"}
 NOT_IN_TREE_UNDER = ("tools/launcher/venv",)
 
 

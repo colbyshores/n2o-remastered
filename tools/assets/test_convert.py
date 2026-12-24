@@ -416,7 +416,7 @@ class PackTest(unittest.TestCase):
         entries |= {f"walls/{i:02d}": wall.ref() * 256 for i in range(pack.LEVELS)}
         entries |= {f"model/{i:03d}": pack.MODEL_HEADER.pack(0, 0, 0, 0.0) for i in range(pack.MODELS)}
         entries |= {f"sfx/{i:02d}": silence for i in range(pack.SOUNDS)}
-        return entries | {"images": b"".join(i.ref() for i in images), "backdrops": bytes(32), "text/english": text.build(TextTest.LINES)}
+        return entries | {"images": b"".join(i.ref() for i in images), "backdrops": bytes(32), "buttons": struct.pack("<H", 0), "text/english": text.build(TextTest.LINES)}
 
     @classmethod
     def setUpClass(cls):
@@ -444,6 +444,7 @@ class PackTest(unittest.TestCase):
                     "clear texels with a colour": {"old/002": sprite[:-1200] + b"\x08" * 1200},
                     "no detailed model": {"hd/003": None}, "no picture": {"hdtex/003": None},
                     "a backdrop that is not there": {"backdrops": struct.pack("<16H", *range(90, 106))},
+                    "no buttons": {"buttons": None}, "buttons that are not there": {"buttons": struct.pack("<H", 99)},
                     "a picture that is not there": {"hdtex/003": struct.pack("<H", 99)},
                     "a broken detailed model": {"hd/003": entries["hd/003"][:-4]},
                     "an unknown entry": {"hd/3": b""}}.items():

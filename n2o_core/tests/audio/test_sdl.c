@@ -26,6 +26,14 @@ void* plat_read_file(const char* path, size_t* size)
     return SDL_LoadFile(full, size);
 }
 
+uint32_t plat_file_size(const char* path)
+{
+    size_t size = 0;
+    void* data = plat_read_file(path, &size);
+    SDL_free(data);
+    return (uint32_t)size;
+}
+
 static uint32_t active(void)
 {
     n2o_audio_stats stats;
@@ -86,6 +94,7 @@ int main(int argc, char** argv)
     for (int round = 0; round < 2; round++) {
         CHECK(au_init(&pack));
         au_music_play(0, true);
+        CHECK(argc > 2 || (au_music_bytes(0) > 96 && au_music_bytes(9) == 0));      /* where au_music_play looks */
         au_music_play(9, true);                     /* absent in the synthetic set */
         au_music_play(0, true);
         const n2o_voice voice = au_play(argc > 2 ? 0 : 1, 0.8f, -0.5f, 1.0f);

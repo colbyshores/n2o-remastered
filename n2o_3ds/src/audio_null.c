@@ -17,6 +17,7 @@ void au_update(n2o_voice voice, float volume, float pan, float pitch)
 void au_stop(n2o_voice voice) { (void)voice; }
 void au_stop_all(void) {}
 void au_music_play(int track, bool loop) { (void)track; (void)loop; }
+uint32_t au_music_bytes(int track) { (void)track; return 0; }
 void au_music_stop(void) {}
 void au_music_volume(float volume) { (void)volume; }
 void au_pause(bool paused) { (void)paused; }
