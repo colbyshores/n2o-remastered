@@ -287,8 +287,12 @@ ms of CPU a frame.
 mesh, every detailed model and `PROFILE=1` (`HW_LEVEL=11 HW_TOUR=900`): 4 of 15,956
 frames missed their vblank, 29 before the light moved. Mean CPU 6.5 ms, 12.5 ms in the
 busiest second; GPU at most 9.2 ms. Of the mean frame's CPU time, recording commands
-takes 2.3 ms, walls 1.2, objects 0.9, effects 0.5 (4 when busy), the rules 0.15. Not
-covered: bosses for sure, bonus stages, special weapons, a person playing.
+takes 2.3 ms, walls 1.2, objects 0.9, effects 0.5 (4 when busy), the rules 0.15.
+
+**A soak of all 30 stages, a minute each** (2026-12-24, `HW_TOUR=3600`): 23 of 106,177
+frames missed their vblank, none by more than one. Mean CPU 5.5 ms, GPU at most 9.95 ms
+in any second, linear memory steady at 29 to 30 MB free, nothing dropped, a clean exit.
+Not covered: bosses for sure, bonus stages, special weapons, a person playing.
 
 ### 5.6 Smooth tunnels (settled 2026-12-23)
 
