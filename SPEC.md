@@ -342,13 +342,13 @@ following the method proven on Turok's `hd-enemies` branch.
 
 Every insect is modelled once in high detail and exported at 1,200, 600 and 300
 triangles, plus up to 12,000 for Linux. **Which level is used when is a setting,
-not part of the model**, so the sweet spot can be found on a console. Starting
-point (owner, 2026-12-23):
+not part of the model**, so the sweet spot can be found on a console. Set after
+the measurement below:
 
 | | Near | Middle | Far |
 |---|---|---|---|
-| Old 3DS | 600 | 300 | original mesh |
-| New 3DS | 600 | 300 | original mesh |
+| Old 3DS | 1,200 | 600 | 300 |
+| New 3DS | 1,200 | 600 | 300 |
 | Bosses on either, drawn at double size | 1,200 | 600 | 300 |
 | Linux | 1,200, or 12,000 if the pilot shows a visible gain | 1,200 | 600 |
 
@@ -360,7 +360,7 @@ with a worst frame of 16.8 ms:
 | Chain | Stage 6 GPU | CPU | Stage 12 GPU | CPU |
 |---|---|---|---|---|
 | original meshes | 7.9 | 13.4 | 7.4 | 15.1 |
-| 600/300/original (default) | 7.9 | 13.0 | 7.5 | 15.0 |
+| 600/300/original (default until then) | 7.9 | 13.0 | 7.5 | 15.0 |
 | 1200/600/300 | 7.9 | 12.7 | 7.9 | 14.2 |
 | 1200 always | 8.2 | 12.6 | 8.4 | 14.2 |
 
@@ -392,8 +392,10 @@ two or three pixels each.
 - The level is chosen by size on screen, with hysteresis so it does not flicker,
   and a cap on how many are near at once. Both eyes use the same level.
 - Bosses are drawn at double size and get the near level.
-- A pilot of a few insects goes to the owner before the rest are made. The
-  triangle budget is a target until an Old 3DS has measured it.
+- Their light is painted into the vertex colours, as in the original insects: lit by
+  the game they turn dark red on the ceiling.
+- The pilot (beetle, ant, black widow, mosquito) was approved by the owner on
+  2026-12-23. It is the standard for the rest.
 
 ### 5.8 New look, original look (owner, 2026-12-23)
 

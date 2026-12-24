@@ -133,7 +133,8 @@ def upscaler(pictures, splits, walls, size):
     cut = [((*pictures[i], False), (*pictures[whole], False)) for whole, pair in splits.items() for i in pair]
     frames = [((*tile, True), (*tiles[n & ~3], True)) for tiles in walls for n, tile in tiles.items()
               if n >= FIRST_ANIMATED and n & ~3 in tiles]
-    scale = n2o_hd.Upscaler(TOOLS, MASTERS, size, keep, part, cut, frames)
+    soft = [((*walls[level][tile], True), share) for (level, tile), share in n2o_hd.SOFT_WALLS.items()]
+    scale = n2o_hd.Upscaler(TOOLS, MASTERS, size, keep, part, cut, frames, soft)
     scale.prepare([(*p, False) for p in pictures if p] + [(*p, True) for tiles in walls for p in tiles.values()])
     return scale
 

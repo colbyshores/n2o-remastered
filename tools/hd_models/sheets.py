@@ -36,13 +36,13 @@ class Bug:
             top = insect.read((folder / "models" / f"{b.number:03d}.top.bin").read_bytes())[0]
             for n, m in zip(insect.LEVELS, top + rest):
                 self.levels[n].append(m)
-            for n, m in zip(insect.LEVELS[1:], insect.read((folder / "painted" / f"{b.number:03d}.bin").read_bytes())[0]):
+            for n, m in zip(insect.LEVELS[1:], insect.read((folder / "lit" / f"{b.number:03d}.bin").read_bytes())[0]):
                 self.levels.setdefault(-n, []).append(m)
             self.tex.append({source.OWN_TEXTURE: view.Picture(np.asarray(Image.open(folder / "textures" / f"{b.number:03d}.png")))})
         self.pos = np.concatenate([m.v["pos"] for m, _ in self.old]).astype(float)
 
     def draw(self, canvas, level, rot, at, scale=1.0, clock=None, **more):
-        """level None = the original; negative = the version with painted light."""
+        """level None = the original; negative = the version the game would light."""
         meshes = [m for m, _ in self.old] if level is None else self.levels[level]
         for b, mesh, tex in zip(self.bugs, meshes, self.old_tex if level is None else self.tex):
             d = None if clock is None or not b.handles else poses.moves(b.number, clock)
@@ -138,7 +138,7 @@ def sheet(name, folder):
     for up in (1, -1):
         turned = np.diag((up, up, 1.0))
         rows.append(view.grid([placed(bug, n, 846, 330, turned, note) for n, note in
-                               ((None, "original"), (1200, "1200, lit by the game (models/)"), (-1200, "1200, light painted in (painted/)"))], 3))
+                               ((None, "original"), (-1200, "1200, lit by the game (lit/, not used)"), (1200, "1200, light painted in (models/)"))], 3))
     rows.append(heading("True size on the 3DS", "a 400 x 240 screen, insects 40 and 80 pixels wide: original, 300, 600, 1200; then the same pixels enlarged"))
     small, near = screen(bug, (None, 300, 600, 1200)), screen(bug, (None, 600, 1200), 80)
     strip = Image.new("RGB", (WIDTH, 496), (14, 14, 18))

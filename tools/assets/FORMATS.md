@@ -177,6 +177,7 @@ and 293 (small glows and smoke), 229 and 301 (stripes with extra keys), level 6 
 Finished pictures are kept in `build-assets/masters/finished-*`, a new folder whenever that code changes; old ones can be
 deleted.
 
+Level 0 tiles 1 and 4, the bricks of stage 1, are mostly only enlarged: the upscaler turned their highlights into cracked wood.
 Lettering the upscaler mangles is only enlarged: images 49, 70, 71, 97, 114, 118, 120, 225, 226 and 240, and level 2 tiles
 4 and 6. So is image 88, which is palettes. The logo, image 119, is upscaled except for its small "nitrous oxide", with a soft edge between the two.
 

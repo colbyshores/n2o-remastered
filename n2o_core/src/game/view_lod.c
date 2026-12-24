@@ -16,7 +16,7 @@ static struct { uint8_t serial, level, known; } memory[2][N2O_OBJECTS];
 /* On the 3DS a usual insect is 64 pixels wide six rings ahead, 32 at thirteen, and 20 where the tunnel is black. */
 n2o_lods n2o_lod_default(bool small_screen)
 {
-    return small_screen ? (n2o_lods){ { { 600, 300, 0 }, { 64, 32 }, 8 }, { { 1200, 600, 300 }, { 64, 32 }, 4 } }
+    return small_screen ? (n2o_lods){ { { 1200, 600, 300 }, { 64, 32 }, 8 }, { { 1200, 600, 300 }, { 64, 32 }, 4 } }
                         : (n2o_lods){ { { 1200, 1200, 600 }, { 200, 100 }, 255 }, { { 1200, 1200, 600 }, { 200, 100 }, 255 } };
 }
 

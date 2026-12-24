@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the detailed insects of SPEC.md 5.7 from the player's disc: build-assets/hd/models/NNN.bin (hd/NNN of
-n2o_core/include/n2o/pack.h: 1200, 600 and 300 triangles), NNN.top.bin (12,000) and textures/NNN.png. painted/NNN.bin is the
-same as models/NNN.bin but not lit by the game: the light is in the vertex colours, as in the original insects.
+n2o_core/include/n2o/pack.h: 1200, 600 and 300 triangles), NNN.top.bin (12,000) and textures/NNN.png. Their light is in the
+vertex colours, as in the original insects (owner, 2026-12-23). lit/NNN.bin is the same lit by the game, for comparison only.
 
 usage: build.py [beetle ant widow mosquito] [--out build-assets/hd]"""
 import argparse
@@ -49,9 +49,9 @@ def main():
             bug.neighbours += [other.levels[insect.LEVELS[0]] for other in together if other is not bug]
             texture = bug.bake()
             top, *rest = (bug.levels[n] for n in insect.LEVELS)
-            write(a.out / "models" / f"{bug.number:03d}.bin", insect.blob(rest, bug.handles))
-            write(a.out / "models" / f"{bug.number:03d}.top.bin", insect.blob([top], bug.handles))
-            write(a.out / "painted" / f"{bug.number:03d}.bin", insect.blob([insect.painted(m) for m in rest], bug.handles))
+            write(a.out / "models" / f"{bug.number:03d}.bin", insect.blob([insect.painted(m) for m in rest], bug.handles))
+            write(a.out / "models" / f"{bug.number:03d}.top.bin", insect.blob([insect.painted(top)], bug.handles))
+            write(a.out / "lit" / f"{bug.number:03d}.bin", insect.blob(rest, bug.handles))
             path = a.out / "textures" / f"{bug.number:03d}.png"
             path.parent.mkdir(parents=True, exist_ok=True)
             Image.fromarray(texture).save(path)

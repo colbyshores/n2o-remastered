@@ -37,6 +37,7 @@ MODEL, FACTOR, MARGIN, MASTER = "realesrgan-x4plus", 4, 8, 512
 # 71 is an S, and 88 is palettes rather than a picture. Checked and fine: 12, 48, 87, 91, 94, 102, 113, 116, 242.
 KEEP_PLAIN = (49, 70, 71, 88, 97, 114, 118, 120, 225, 226, 240)
 KEEP_PART = {119: (38, 42, 103, 64)}        # the logo: upscaled but for its small "nitrous oxide" (texels)
+SOFT_WALLS = {(0, 1): 0.8, (0, 4): 0.8}     # stage 1's bricks: their highlights became cracked wood; share that is only enlarged
 FEATHER = 2
 SAME = 8                                    # of 255: one step of the PS1, so a texel that does not move
 KEEP_PLAIN_WALLS = ((2, 4), (2, 6))         # (level, tile): letters carved in stone
@@ -171,12 +172,14 @@ class Upscaler:
 
     plain: images that are only enlarged. part: [(image, box)], enlarged only inside a box of texels (left, top, right,
     bottom). colours: [(image, whole)], its colours come from the upscaled whole it was cut from. frames: [(image, first
-    frame)], what does not move looks as in the first frame, because the upscaler would draw it anew for each one."""
+    frame)], what does not move looks as in the first frame, because the upscaler would draw it anew for each one.
+    soft: [(image, share)], mixed with that much of the picture only enlarged."""
 
-    def __init__(self, tools, cache, size, plain=(), part=(), colours=(), frames=(), batch=150):
+    def __init__(self, tools, cache, size, plain=(), part=(), colours=(), frames=(), soft=(), batch=150):
         self.tools, self.cache, self.batch = tools, Path(cache), batch
         self.plain = {key_of(*image) for image in plain}
         self.part = {key_of(*image): box for image, box in part}
+        self.soft = {key_of(*image): share for image, share in soft}
         self.colours = {key_of(*image): whole for image, whole in colours if key_of(*whole) not in self.plain}
         self.frames = {key_of(*image): first for image, first in reversed(frames) if key_of(*image) != key_of(*first)}
         self.shrink = MASTER // size        # how much smaller this tier is than the master
@@ -207,7 +210,7 @@ class Upscaler:
         """RGBA for the 512 tier, kept for the next pack by everything it depends on."""
         key = key_of(*image)
         related = [key_of(*table[key]) for table in (self.colours, self.frames) if key in table]
-        name = f"{key} {w}x{h} {key in self.plain} {self.part.get(key)} {related}"
+        name = f"{key} {w}x{h} {key in self.plain} {self.part.get(key)} {self.soft.get(key)} {related}"
         path = self.finished / f"{hashlib.sha256(name.encode()).hexdigest()[:32]}.png"
         if not path.exists():
             save_png(path, self.finish(image, key, w, h))
@@ -215,7 +218,7 @@ class Upscaler:
 
     def finish(self, image, key, w, h):
         rgb, alpha, wrap = image
-        plain = n2o_texture.enlarge(rgb, alpha, w, h, wrap) if key in self.plain or key in self.part else None
+        plain = n2o_texture.enlarge(rgb, alpha, w, h, wrap) if key in self.plain or key in self.part or key in self.soft else None
         if key in self.plain:
             return plain
         big = np.asarray(Image.open(self.cache / f"{key}.png"))
@@ -224,6 +227,8 @@ class Upscaler:
         else:
             colour = n2o_texture.resize(match(big[..., :3], n2o_texture.bleed(rgb, alpha > 0), wrap), w, h, wrap)
         out = np.dstack([colour, n2o_texture.resize(big[..., 3], w, h, wrap)])
+        if key in self.soft:
+            out = np.rint(out * (1 - self.soft[key]) + plain * self.soft[key]).astype(np.uint8)
         if key in self.part:
             share = soft_box(self.part[key], alpha.shape, (h, w))
             out = np.rint(out * (1 - share) + plain * share).astype(np.uint8)
