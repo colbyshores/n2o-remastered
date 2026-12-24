@@ -122,7 +122,7 @@ installed and which step needs it:
 ```bash
 tools/build_port.sh doctor
 N2O_DISC=/path/to/your/n2o.cue tools/build_port.sh disc   # once: checks your disc, makes disc/n2o.cue
-tools/build_port.sh assets                                # converts it into build-assets/
+tools/build_port.sh assets                                # converts it into build-assets/ (slow the first time)
 tools/build_port.sh linux
 build-linux/n2o
 ```
@@ -130,23 +130,36 @@ build-linux/n2o
 | Step | Makes | Needs |
 |---|---|---|
 | `disc` | `disc/n2o.cue` | your USA disc |
-| `assets` | `build-assets/`: textures, models, sound, music | Python with numpy, Pillow and capstone; ffmpeg; devkitPro for the 3DS files |
+| `assets` | `build-assets/`: textures, models, sound, music | Python with numpy, Pillow and capstone; ffmpeg; devkitPro for the 3DS files; a Vulkan GPU, or `N2O_ART=plain` |
+| `models` | `build-assets/hd/`: detailed enemies for the next `assets`, from your disc and the scripts in `tools/hd_models`. Four insects so far; the others keep their original models | Python with numpy, scipy and Pillow |
 | `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
 | `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru and citro3d |
 | `cia` | `build-3ds/n2o.cia` | the same, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |
-| `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console | the same as `3ds` |
+| `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself | the same as `3ds` |
 | `test` | nothing: runs the tests | SDL3, Vulkan and its validation layer |
 | `test-game` | nothing: compares the game rules with the original code | your disc; slow the first time |
 | `emulator` | nothing: runs the 3DS build off screen | Mandarine (set `MANDARINE`), Xvfb |
-| `all` | checks, disc, assets, tests, Linux and 3DS builds | all of the above except the CIA tools and the emulator |
+| `all` | checks, disc, assets, tests, Linux and 3DS builds | all of the above except `models`, the CIA tools and the emulator |
 
-`assets` only redoes what is out of date: when the disc, the converter or the art
-setting changes. `N2O_JOBS` sets the number of parallel jobs (default 4).
+`assets` only redoes what is out of date: when the disc, the converter, a detailed enemy model or
+a setting changes. A pack is replaced only once the new one is finished and checked. `N2O_JOBS`
+sets the number of parallel jobs (default 4).
 
-**Art.** By default the original textures are enlarged. `N2O_ART=hd` upscales
-them with Real-ESRGAN instead, except for images whose lettering it damages. It
-needs a Vulkan GPU, downloads the upscaler once (about 45 MB, checked against a
-fixed hash) and takes much longer. It has only been tried on samples so far.
+**Art.** Each pack holds two sets of textures: the new look, upscaled with Real-ESRGAN, and the
+original look, the disc's own pixels. The
+upscaling needs a Vulkan GPU, downloads the upscaler once (about 45 MB, checked against a fixed
+hash) and takes long the first time, hours on a busy computer. Its results are kept in
+`build-assets/`, so later conversions only redo what changed. Images whose lettering it damages are only enlarged. Without
+such a GPU, `N2O_ART=plain` enlarges everything instead:
+
+```bash
+N2O_ART=plain tools/build_port.sh assets
+```
+
+**New look, original look.** Under Options, Port options, Look, you can choose between the new and
+the original textures, enemy models, tunnel walls and motion, each by itself or all at once. The
+choice is saved; saves from before it existed still load. If a pack lacks a set, its row says so and
+the other set is shown.
 
 The converted files, the `.3dsx` and the `.cia` contain the game's art, sound and
 music. Keep them to yourself.

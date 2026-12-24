@@ -2,10 +2,11 @@
 """Contact sheets drawn from a Linux pack, to check models, images and walls by eye.
 
 usage: n2o_preview.py build-assets/linux/n2o.pak OUTDIR [--models 0-146]
+       n2o_preview.py build-assets/linux/n2o.pak build-assets --look      look_sheet.png: the original
+                      pixels beside the upscaled ones, about as large as the game draws them at 1280x720
 """
 import argparse
 import math
-import struct
 from pathlib import Path
 
 import numpy as np
@@ -17,8 +18,8 @@ BACK = (40, 44, 60)
 LIGHT = np.array((0.35, 0.7, -0.62))
 
 
-def texture(entries, number):
-    blob = entries[f"tex/{number:03d}"]
+def texture(entries, number, kind="tex"):
+    blob = entries[f"{kind}/{number:03d}"]
     w, h, _, _ = pack.IMAGE.unpack_from(blob)
     return np.frombuffer(blob, np.uint8, w * h * 4, pack.IMAGE.size).reshape(h, w, 4)
 
@@ -31,7 +32,7 @@ def load_model(blob):
     return ranges, np.frombuffer(blob, dtype, nv, at), np.frombuffer(blob, "<u2", ni, at + nv * dtype.itemsize), radius
 
 
-def draw_model(entries, blob, size, yaw=0.7, pitch=0.45, images=None):
+def draw_model(entries, blob, size, yaw=0.7, pitch=0.45, images=None, kind="tex"):
     """Orthographic view down +z, front = clockwise on screen, shaded as render.h describes."""
     ranges, v, index, radius = load_model(blob)
     colour, depth = np.full((size, size, 3), BACK, np.float32), np.full((size, size), np.inf, np.float32)
@@ -45,7 +46,7 @@ def draw_model(entries, blob, size, yaw=0.7, pitch=0.45, images=None):
     shade = v["color"][:, :3] / 255
     lit = shade * (0.35 + 0.9 * np.clip(v["normal"][:, :3] / 127 @ (turn.T @ LIGHT), 0, None))[:, None]
     for first, count, image, blend, flags in ranges:
-        tex = texture(entries, images[image][0]) if image != pack.NO_TEXTURE else None
+        tex = texture(entries, images[image][0], kind) if image != pack.NO_TEXTURE else None
         rgb = lit if flags & pack.LIT else shade
         for a, b, c in index[first:first + count].reshape(-1, 3):
             area = (sx[b] - sx[a]) * (sy_[c] - sy_[a]) - (sx[c] - sx[a]) * (sy_[b] - sy_[a])
@@ -62,8 +63,8 @@ def draw_model(entries, blob, size, yaw=0.7, pitch=0.45, images=None):
             hit = (w >= -1e-6).all(-1) & (zz <= depth[view] + (1e-3 if blend >= pack.MIX else 0))
             out, alpha = w @ rgb[[a, b, c]], np.ones(hit.shape)
             if tex is not None:
-                uv = w @ v["uv"][[a, b, c]] * tex.shape[0]
-                texel = tex[tuple(np.clip(uv.astype(int), 0, tex.shape[0] - 1)[..., i] for i in (1, 0))] / 255
+                uv = w @ v["uv"][[a, b, c]] * tex.shape[1::-1]
+                texel = tex[tuple(np.clip(uv.astype(int), 0, np.array(tex.shape[1::-1]) - 1)[..., i] for i in (1, 0))] / 255
                 out, alpha = np.clip(out * texel[..., :3] * 2, 0, 1), texel[..., 3]
             old = colour[view]
             if blend <= pack.CUTOUT:
@@ -92,10 +93,62 @@ def sheet(tiles, columns, size, path):
 
 def over_checker(rgba, size):
     small = np.asarray(Image.fromarray(rgba).resize((size, size), Image.Resampling.BOX)).astype(np.float32)
-    yy, xx = np.mgrid[0:size, 0:size]
+    return on_checker(small)
+
+
+def on_checker(small):
+    yy, xx = np.mgrid[0:small.shape[0], 0:small.shape[1]]
     back = np.where((xx // 8 + yy // 8) % 2, 110, 70)[..., None]
     a = small[..., 3:] / 255
     return (small[..., :3] * a + back * (1 - a)).astype(np.uint8)
+
+
+# What the look sheet shows: a varied set. Walls are (level, tile); models are drawn with both sets of textures.
+LOOK_WALLS = ((0, 0), (0, 1), (0, 3), (2, 1), (5, 9), (9, 3), (10, 0), (13, 18), (18, 0), (20, 5))
+LOOK_MODELS = (2, 9, 50, 71, 78)
+LOOK_IMAGES = (119, 113, 116, 87, 60, 76)
+CELL = 256
+
+
+def cut(entries, ref, kind):
+    """The pixels an image reference names."""
+    pixels = texture(entries, ref[0], kind)
+    h, w = pixels.shape[:2]
+    return pixels[round(ref[3] * h):round(ref[5] * h), round(ref[2] * w):round(ref[4] * w)]
+
+
+def shown(pixels, width, height, kind):
+    """Scaled as the game samples it: nearest texel for the originals, filtered for the new art."""
+    method = Image.Resampling.NEAREST if kind == "old" else Image.Resampling.BICUBIC
+    premultiplied = pixels.astype(np.float32)
+    premultiplied[..., :3] *= premultiplied[..., 3:] / 255
+    planes = [np.asarray(Image.fromarray(premultiplied[..., c]).resize((width, height), method)) for c in range(4)]
+    out = np.clip(np.dstack(planes), 0, 255)
+    out[..., :3] *= 255 / np.maximum(out[..., 3:], 1)
+    return on_checker(np.clip(out, 0, 255))
+
+
+def look_sheet(entries, images, path):
+    pairs = []
+    for level, tile in LOOK_WALLS:
+        ref = pack.REF.unpack_from(entries[f"walls/{level:02d}"], tile * pack.REF.size)
+        pairs.append((f"level {level} tile {tile}", [np.tile(shown(cut(entries, ref, k), CELL, CELL // 2, k), (2, 1, 1))
+                                                     for k in ("old", "tex")]))
+    for model in LOOK_MODELS:
+        blob = entries[f"model/{model:03d}"]
+        fine = Image.fromarray(draw_model(entries, blob, 3 * CELL, images=images))
+        pairs.append((f"model {model}", [draw_model(entries, blob, CELL, images=images, kind="old"),
+                                         np.asarray(fine.resize((CELL, CELL), Image.Resampling.BOX))]))
+    for image in LOOK_IMAGES:
+        old = cut(entries, images[image], "old")
+        scale = CELL / max(old.shape[:2])
+        size = max(1, round(old.shape[1] * scale)), max(1, round(old.shape[0] * scale))
+        cell = [np.full((CELL, CELL, 3), BACK, np.uint8) for _ in range(2)]
+        for target, kind in zip(cell, ("old", "tex")):
+            target[:size[1], :size[0]] = shown(cut(entries, images[image], kind), *size, kind)
+        pairs.append((f"image {image}", cell))
+    tiles = [(f"{label}: {name}", pixels) for label, both in pairs for name, pixels in zip(("original", "upscaled"), both)]
+    sheet(tiles, 8, CELL, path)
 
 
 def main():
@@ -104,9 +157,12 @@ def main():
     ap.add_argument("out", type=Path)
     ap.add_argument("--models", default="0-146")
     ap.add_argument("--size", type=int, default=150)
+    ap.add_argument("--look", action="store_true", help="only look_sheet.png")
     a = ap.parse_args()
     entries = pack.read(a.pack.read_bytes())
     images = [pack.REF.unpack_from(entries["images"], i) for i in range(0, len(entries["images"]), pack.REF.size)]
+    if a.look:
+        return look_sheet(entries, images, a.out / "look_sheet.png")
     lo, hi = (int(x) for x in (a.models.split("-") * 2)[:2])
     tiles = [(f"model {i}", draw_model(entries, entries[f"model/{i:03d}"], a.size, images=images))
              for i in range(lo, hi + 1)]

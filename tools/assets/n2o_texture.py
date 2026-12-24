@@ -15,6 +15,7 @@ import n2o_pack as pack
 TEX3DS = os.environ.get("TEX3DS", "/opt/devkitpro/tools/bin/tex3ds")
 TEX3DS_FLAGS = ["-m", "gaussian", "-z", "none"]
 JOBS = 2                        # tex3ds runs threads of its own
+SPREAD = 3                      # stored texels per original one, at least, where a side is no power of two
 PAGE_UNITS = 128                # an atlas page is 128 x 128 original texels
 PAD_UNITS = 2                   # copied edge texels around each atlas image
 SMALL = (32, 30)                # images under this size go to an atlas
@@ -114,6 +115,46 @@ def encode_3ds(rgba, cache, quality="high"):
     return done.read_bytes()
 
 
+def quantise(rgb, alpha):
+    """RGBA with nothing but what the PS1 can show: 5 bits a colour, clear texels black."""
+    five = (rgb >> 3) * (alpha > 0)[..., None]
+    return np.dstack([five << 3 | five >> 2, np.where(alpha > 0, 255, 0)]).astype(np.uint8)
+
+
+def power_side(length, most):
+    """The side a 3DS texture needs for `length` original texels. Powers of two are stored one to one. The hardware has
+    no others, so any other length is stretched, at least SPREAD times to keep every edge within 1/6 of a texel."""
+    if length >= 8 and length & (length - 1) == 0:
+        return length
+    side = 8
+    while side < SPREAD * length and side < most or side < length:
+        side *= 2
+    return side
+
+
+def stretch(rgba, width, height):
+    """Nearest texel: no colour is mixed."""
+    h, w = rgba.shape[:2]
+    return rgba[(2 * np.arange(height) + 1) * h // (2 * height)][:, (2 * np.arange(width) + 1) * w // (2 * width)]
+
+
+# Texel order of a PICA200 texture: tiles of 8 x 8, each in Z order.
+Z_ORDER = [sum((i >> 2 * b + 1 & 1) << b for b in range(3)) * 8 + sum((i >> 2 * b & 1) << b for b in range(3))
+           for i in range(64)]
+
+
+def encode_old(rgba, target, most):
+    """The original pixels: RGBA8 at native size on Linux, RGBA5551 .t3x on the 3DS (the bytes tex3ds would write)."""
+    alpha = bool((rgba[..., 3] < 255).any())
+    if target == "linux":
+        return pack.IMAGE.pack(rgba.shape[1], rgba.shape[0], 1, alpha) + rgba.tobytes()
+    w, h = (power_side(n, most) for n in (rgba.shape[1], rgba.shape[0]))
+    r, g, b, a = np.moveaxis(stretch(rgba, w, h).astype(np.uint16), -1, 0)
+    texels = (r >> 3) << 11 | (g >> 3) << 6 | (b >> 3) << 1 | a >> 7
+    tiles = texels.reshape(h // 8, 8, w // 8, 8).transpose(0, 2, 1, 3).reshape(-1, 64)[:, Z_ORDER]
+    return pack.t3x_header(w, h, pack.T3X_RGBA5551, 0, 2 * w * h) + tiles.astype("<u2").tobytes()
+
+
 def shelve(sizes, page):
     """Shelf packing, tallest first: {key: (page number, x, y)} for {key: (w, h)}."""
     places, number, x, y, shelf = {}, 0, 0, 0, 0
@@ -133,7 +174,8 @@ class Textures:
     """Collects the textures of one pack. `scale(rgb, alpha, w, h, wrap)` returns RGBA."""
     size: int
     scale: object = enlarge
-    pixels: list = field(default_factory=list)
+    pixels: list = field(default_factory=list)      # RGBA, size x size
+    old: list = field(default_factory=list)         # the same from the original pixels, or None if there are none
     known: dict = field(default_factory=dict)
 
     def add(self, rgb, alpha, wrap=False):
@@ -144,37 +186,51 @@ class Textures:
             self.known[key] = Placed(len(self.pixels), bool((alpha < 255).any()), (0.0, 0.0, 1.0, 1.0),
                                      rgb.shape[1], rgb.shape[0])
             self.pixels.append(rgba)
+            self.old.append(quantise(rgb, alpha))
         return self.known[key]
+
+    def add_new(self, rgba):
+        """A texture the disc has no original of, already at its size."""
+        self.pixels.append(rgba)
+        self.old.append(None)
+        return Placed(len(self.pixels) - 1, bool((rgba[..., 3] < 255).any()), (0.0, 0.0, 1.0, 1.0), *rgba.shape[1::-1])
 
     def add_atlas(self, images):
         """{key: Placed} for {key: (rgb, alpha)} small images on shared pages."""
         unit = self.size // PAGE_UNITS
         even = {k: (rgb.shape[1] + 2 * PAD_UNITS + 1 & ~1, rgb.shape[0] + 2 * PAD_UNITS + 1 & ~1)
                 for k, (rgb, _) in images.items()}
+
+        def paste(page, x, y, cell, image, scale):
+            """`image` into its cell, its edge texels copied into the space around it."""
+            h, w, (cw, ch), pad = *image.shape[:2], cell, PAD_UNITS * scale
+            padded = np.pad(image, ((pad, ch * scale - h - pad), (pad, cw * scale - w - pad), (0, 0)), mode="edge")
+            page[y * scale:(y + ch) * scale, x * scale:(x + cw) * scale] = padded
+
         # Opaque images get pages of their own, which then need no alpha.
         placed = {}
         for clear in (False, True):
             chosen = {k: even[k] for k in images if bool((images[k][1] < 255).any()) == clear}
             places = shelve(chosen, PAGE_UNITS)
             base, pages = len(self.pixels), 1 + max((p for p, _, _ in places.values()), default=-1)
-            for _ in range(pages):
-                self.pixels.append(np.full((self.size, self.size, 4), (0, 0, 0, 0 if clear else 255), np.uint8))
+            empty = (0, 0, 0, 0 if clear else 255)
+            self.pixels += [np.full((self.size, self.size, 4), empty, np.uint8) for _ in range(pages)]
+            self.old += [np.full((PAGE_UNITS, PAGE_UNITS, 4), empty, np.uint8) for _ in range(pages)]
             for k, (page, x, y) in places.items():
                 rgb, alpha = images[k]
                 h, w = alpha.shape
-                big = self.scale(rgb, alpha, w * unit, h * unit, False)
-                pad = PAD_UNITS * unit
-                right, below = (even[k][0] - w - PAD_UNITS) * unit, (even[k][1] - h - PAD_UNITS) * unit
-                cell = np.pad(big, ((pad, below), (pad, right), (0, 0)), mode="edge")
-                self.pixels[base + page][y * unit:(y + even[k][1]) * unit, x * unit:(x + even[k][0]) * unit] = cell
+                paste(self.pixels[base + page], x, y, even[k], self.scale(rgb, alpha, w * unit, h * unit, False), unit)
+                paste(self.old[base + page], x, y, even[k], quantise(rgb, alpha), 1)
                 rect = [(x + PAD_UNITS) / PAGE_UNITS, (y + PAD_UNITS) / PAGE_UNITS,
                         (x + PAD_UNITS + w) / PAGE_UNITS, (y + PAD_UNITS + h) / PAGE_UNITS]
                 placed[k] = Placed(base + page, clear, tuple(rect), w, h)
         return placed
 
     def encode(self, target, cache, quality):
-        """{tex/NNN: blob}"""
+        """{tex/NNN: blob} and, wherever there are original pixels, {old/NNN: blob}"""
         def one(rgba):
             return encode_linux(rgba) if target == "linux" else encode_3ds(rgba, cache, quality)
         with ThreadPoolExecutor(JOBS) as pool:
-            return {f"tex/{i:03d}": blob for i, blob in enumerate(pool.map(one, self.pixels))}
+            made = {f"tex/{i:03d}": blob for i, blob in enumerate(pool.map(one, self.pixels))}
+        return made | {f"old/{i:03d}": encode_old(rgba, target, self.size)
+                       for i, rgba in enumerate(self.old) if rgba is not None}

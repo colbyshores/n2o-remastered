@@ -95,7 +95,8 @@ Blended ranges weight the source by the texture's alpha, so clear texels add not
 ### Atlas pages
 
 Images under 32x30 share pages, 4 texels per original texel at 512 and 2 at 256, with two original
-texels of copied edge on every side. The smallest mip levels of a page still mix neighbours.
+texels of copied edge on every side. The smallest mip levels of a page still mix neighbours. In the set of
+original pixels a page is 128x128, one texel each, with the same layout and the same copied edge.
 
 ## 3. Walls
 
@@ -134,14 +135,43 @@ master.
 
 ## 5. Textures in the pack
 
-- Every texture is square: 256 in `linux` and `3ds-256`, 512 in `3ds-512`; `--hd` makes `linux` 512.
-  Mips go down to 8x8.
-- 3DS textures are plain `tex3ds` output, so the image's top row is at t = 1: shaders use `1 - v`.
-- `--hd` runs Real-ESRGAN twice and shrinks to a 512 master; 256 is that master halved. Off by
-  default until the owner approves `build-assets/contact_sheet.png`.
-- The upscaler mangles small lettering, so `n2o_hd.py` lists pictures that keep the Lanczos resize:
-  images 49, 70, 97, 114, 118, 119, 120, 225, 226 and 240, and level 2 tiles 4 and 6. It also
-  smooths away fine grain, such as the road of level 10 and the cloth of level 20.
+Every texture is there twice, with one layout, so models, images and walls need no second set of coordinates.
+
+| | `tex/NNN`: new look | `old/NNN`: original look |
+|---|---|---|
+| Made from | the art upscaled by Real-ESRGAN, or only enlarged with `N2O_ART=plain` | the disc's own pixels |
+| Size | square: 512 in `linux` and `3ds-512`, 256 in `3ds-256` and in a plain `linux` pack | native; atlas pages 128 |
+| Mips | down to 8x8 | none |
+| Linux | RGBA8 | RGBA8, only the PS1's 15-bit colours |
+| 3DS | ETC1, ETC1A4 with alpha | RGBA5551 |
+| Sample it with | linear filters | the nearest texel, no filter |
+
+- 3DS textures are plain `tex3ds` output, so the image's top row is at t = 1: shaders use `1 - v`. The converter writes
+  the RGBA5551 ones itself; a test compares them with `tex3ds`.
+- **Sizes the 3DS does not have.** `old/` sides that are no power of two, such as a wall tile's 31 rows, are stretched
+  by repeating texels to the first power of two that is at least three times as long, at most the tier's texture size.
+  So a wall tile is 64x128. Nothing is mixed, every texel keeps its place, and edges between texels are off by at most
+  a sixth of a texel (a third for the few images too long for that). One repeated row in 64x32 would move them by half.
+- A detailed model's own picture (section 7) has no original and so no `old/` entry.
+
+### Upscaling
+
+`n2o_hd.py` runs Real-ESRGAN twice and keeps the result, 16 times the original's size, in `build-assets/masters`, named by
+the content of the original. Then, for each pack:
+
+1. **Colours are matched to the original.** By itself the upscaler turns greys bluish, makes grass paler and wipes off
+   grain such as the road of level 10 and the cloth of level 20. `match` gives back the original's broad colours, its
+   contrast and at least half of the texel-sized detail that is missing.
+2. It is resized to 512; 256 is that halved. 1024 showed nothing more.
+3. The upscaler draws every picture anew, so what stands still in an animated wall would flicker. Frames that only scroll
+   are the first one scrolled; in others, the texels that do not change come from the first one.
+4. The solid and the semi-transparent part of a picture (section 2) take their colours from the whole picture.
+
+Finished pictures are kept in `build-assets/masters/finished-*`, a new folder whenever that code changes; old ones can be
+deleted.
+
+Lettering the upscaler mangles is only enlarged: images 49, 70, 71, 97, 114, 118, 120, 225, 226 and 240, and level 2 tiles
+4 and 6. So is image 88, which is palettes. The logo, image 119, is upscaled except for its small "nitrous oxide", with a soft edge between the two.
 
 ## 6. Text: `LANG\ELANG.TXT`
 
@@ -163,3 +193,18 @@ start of the entry, then the strings, one byte a letter, each ended by a NUL. Al
 | `/1 /2 /3 /4 /5` | 1001 | left title, right name, centred header, title, name |
 
 The letters' places in image 113 are in `n2o_core/src/game/flat.c`; no font table is in the pack.
+
+## 7. Detailed models: `build-assets/hd`
+
+Optional, made by the `models` step. The format is `hd/NNN` in `n2o_core/include/n2o/pack.h`.
+
+| File | In the pack |
+|---|---|
+| `models/NNN.bin` | `hd/NNN`, as it is; NNN is the number of the original model |
+| `models/NNN.top.bin` | Linux with `N2O_HD_TOP=1`: its levels go before those of `NNN.bin`. Same format, same handles |
+| `textures/NNN.png`, RGBA, 512x512 | a normal texture of the tier, a new image at the end of `images`, and that image's number as a `u16` in `hdtex/NNN` |
+
+Ranges name the model's own picture as image `0xFFFE`, or any other image by its number. A file that breaks a rule stops
+the conversion and the old pack stays: offsets, indices, at most 1,200 triangles in a level (12,000 in the first one on
+Linux; 5% over is accepted), fewer in each following level, at most 20 handles, no handle that is not there, weights adding up to at most 255.
+`python3 tools/assets/n2o_detail.py FILE.bin` checks files without a conversion.

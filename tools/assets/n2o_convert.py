@@ -6,6 +6,8 @@ The output holds the game's data: it stays in build-assets/ and is never committ
 
 usage: n2o_convert.py --disc disc/n2o.cue --target linux|3ds-256|3ds-512 --out build-assets/<target>
        n2o_convert.py --check --target <target> --out build-assets/<target>
+
+The new pack replaces the old one only after it passed every check.
 """
 import argparse
 import importlib.util
@@ -19,6 +21,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "trm"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import n2o_detail                   # noqa: E402
 import n2o_hd                       # noqa: E402
 import n2o_model                    # noqa: E402
 import n2o_pack as pack             # noqa: E402
@@ -28,12 +31,14 @@ import n2o_texture                  # noqa: E402
 import n2o_tim                      # noqa: E402
 import n2o_tubes                    # noqa: E402
 
-TARGETS = {"linux": 256, "3ds-256": 256, "3ds-512": 512}
+TARGETS = {"linux": 512, "3ds-256": 256, "3ds-512": 512}      # side of a texture
+PLAIN_LINUX = 256                   # enough for art that is only enlarged
 WALL_TILES = 256                    # a panel's texture byte; 224-255 are animations, four frames each
 FIRST_ANIMATED = 224
 NEAR_TILES = 0x204                  # one 8-byte entry per tile number in a level's tube section
 WORK = ROOT / "build-assets"
 CACHE, TOOLS, MUSIC = WORK / "cache", WORK / "tools", WORK / "music"
+MASTERS, DETAIL = n2o_hd.MASTERS, WORK / "hd"          # upscaled art; detailed models
 
 
 FONT, FONT_PALETTES = 116, 88       # the big font, and the 22 palettes the game recolours it with
@@ -112,7 +117,7 @@ def missing_tiles(level, present):
     return sorted(frames - set(present))
 
 
-def convert(disc, target, size, quality="high", hd=False):
+def convert(disc, target, size, quality="high", plain=False, detail=DETAIL, top=False):
     """{entry name: bytes} for one target."""
     tims = n2o_tim.parse_tims(n2o_tubes.read_disc_file(disc, "SHIP.TIM"))
     objects = n2o_model.parse_tmd(n2o_tubes.read_disc_file(disc, "SHIP.TMD"))
@@ -120,14 +125,18 @@ def convert(disc, target, size, quality="high", hd=False):
     levels = n2o_tubes.unpack_levels(n2o_tubes.read_disc_file(disc, "PSXMAP.TRM"))
     walls = [wall_tiles(level) for level in levels]
     scale = n2o_texture.enlarge
-    if hd:
-        plain = [(*pictures[i], False) for i in n2o_hd.KEEP_PLAIN]
-        plain += [(*walls[level][tile], True) for level, tile in n2o_hd.KEEP_PLAIN_WALLS]
-        scale = n2o_hd.Upscaler(TOOLS, WORK / "hd", size, plain)
+    if not plain:
+        keep = [(*pictures[i], False) for i in n2o_hd.KEEP_PLAIN]
+        keep += [(*walls[level][tile], True) for level, tile in n2o_hd.KEEP_PLAIN_WALLS]
+        part = [((*pictures[i], False), box) for i, box in n2o_hd.KEEP_PART.items()]
+        cut = [((*pictures[i], False), (*pictures[whole], False)) for whole, pair in splits.items() for i in pair]
+        frames = [((*tile, True), (*tiles[n & ~3], True)) for tiles in walls for n, tile in tiles.items()
+                  if n >= FIRST_ANIMATED and n & ~3 in tiles]
+        scale = n2o_hd.Upscaler(TOOLS, MASTERS, size, keep, part, cut, frames)
         scale.prepare([(*p, False) for p in pictures if p] + [(*p, True) for tiles in walls for p in tiles.values()])
     textures = n2o_texture.Textures(size, scale)
     images = place(pictures, textures)
-    entries = {"images": b"".join(i.ref() for i in images)}
+    entries = {}
     for i, obj in enumerate(objects):
         entries[f"model/{i:03d}"] = n2o_model.build(obj, tims, images, splits)
     for i, level in enumerate(levels):
@@ -141,6 +150,8 @@ def convert(disc, target, size, quality="high", hd=False):
     sounds, snr = n2o_sound.effects(n2o_tubes.read_disc_file(disc, "PSXSND.SND"), n2o_sound.library(TOOLS))
     print(f"{len(sounds)} sounds, worst signal to noise {min(snr.values()):.1f} dB")
     entries.update(sounds)
+    entries.update(n2o_detail.entries(detail, target, textures, images, len(objects), top))
+    entries["images"] = b"".join(i.ref() for i in images)
     entries.update(textures.encode(target, CACHE, quality))
     return entries
 
@@ -188,29 +199,45 @@ def main():
     ap.add_argument("--target", required=True, choices=TARGETS)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--check", action="store_true", help="only validate the pack in --out")
-    ap.add_argument("--hd", action="store_true", help="upscaled art (needs a Vulkan GPU; Linux then uses 512)")
+    ap.add_argument("--plain", action="store_true", help="enlarge the art without the upscaler, which needs a Vulkan GPU")
+    ap.add_argument("--hd-top", action="store_true", help="Linux: detailed models start at NNN.top.bin where there is one")
     ap.add_argument("--no-music", action="store_true", help="leave the music files alone")
     ap.add_argument("--draft", action="store_true", help="fast low-quality ETC1 for the 3DS targets")
     a = ap.parse_args()
     n2o_texture.be_nice()
     pak = a.out / "n2o.pak"
-    size = 512 if a.hd else TARGETS[a.target]
-    if a.target == "3ds-256":
-        size = 256
-    if not a.check:
+    tables = {f"table/{n}": length for n, (_, length) in game_tables().TABLES.items()}
+    sizes = (TARGETS[a.target], PLAIN_LINUX) if a.target == "linux" else (TARGETS[a.target],)
+    if a.check:
+        problems = min((pack.check(pak, a.target, size, tables) for size in sizes), key=len)
+    else:
         if not a.disc:
             ap.error("--disc is needed to convert")
-        data = pack.build(convert(a.disc, a.target, size, "low" if a.draft else "high", a.hd))
-        pack.write_atomic(pak, data)
-        print(f"{pak}: {len(data) / 1e6:.1f} MB")
+        size = sizes[-1] if a.plain else sizes[0]
+        data = pack.build(convert(a.disc, a.target, size, "low" if a.draft else "high", a.plain, top=a.hd_top))
         if not a.no_music:
             convert_music(a.disc, a.out)
-    problems = pack.check(pak, a.target, size, {f"table/{n}": length for n, (_, length) in game_tables().TABLES.items()})
+        problems = []
+
+        def accept(part):
+            problems.extend(pack.check(part, a.target, size, tables))
+            if problems:
+                raise Rejected
+
+        try:
+            pack.write_atomic(pak, data, accept)
+            print(f"{pak}: {len(data) / 1e6:.1f} MB")
+        except Rejected:
+            print(f"{pak}: not replaced", file=sys.stderr)
     problems += [] if a.no_music else check_music(a.out)
     for problem in problems:
         print(problem, file=sys.stderr)
     print(f"{a.out}: {'FAILED' if problems else 'ok'}")
     return 1 if problems else 0
+
+
+class Rejected(Exception):
+    """The new pack failed its check."""
 
 
 if __name__ == "__main__":

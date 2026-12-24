@@ -3,6 +3,7 @@
 #   tools/build_port.sh doctor     what is installed, what is missing, and which step needs it
 #   tools/build_port.sh disc       check your disc and lay it out as disc/n2o.cue (N2O_DISC=/path/to/game.cue)
 #   tools/build_port.sh assets     convert the disc into build-assets/, for each target that is out of date
+#   tools/build_port.sh models     detailed enemies for the next assets step (or only those named: beetle ant widow mosquito)
 #   tools/build_port.sh linux      build-linux/n2o
 #   tools/build_port.sh 3ds        build-3ds/n2o.3dsx
 #   tools/build_port.sh cia        build-3ds/n2o.cia
@@ -12,13 +13,16 @@
 #   tools/build_port.sh test-game  game rules against the original code (slow the first time)
 #   tools/build_port.sh emulator   run the 3DS build in Mandarine, off screen (more options: n2o_3ds/tools/emurun.sh)
 #   tools/build_port.sh all        checks, disc, assets, test, linux, 3ds
-# Settings: N2O_ART=plain|hd  original art enlarged (default), or upscaled with Real-ESRGAN (needs a Vulkan GPU)
+# Settings: N2O_ART=hd|plain  art upscaled with Real-ESRGAN (default, needs a Vulkan GPU), or only enlarged
+#           N2O_HD_TOP=1      Linux: detailed enemies start at their finest level, where one was made
 #           N2O_JOBS=4        parallel jobs; everything runs at low priority
 set -euo pipefail
+self=$(realpath "$0")
 cd "$(dirname "$0")/.."
 export N2O_JOBS=${N2O_JOBS:-4}
 PY=${PYTHON:-python3}
-ART=${N2O_ART:-plain}
+ART=${N2O_ART:-hd}
+HD_TOP=${N2O_HD_TOP:-0}
 DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
 TARGETS="linux 3ds-256 3ds-512"
 low() { nice -n 15 "$@"; }
@@ -36,6 +40,8 @@ build_doctor() {
 	need "assets" "Python numpy, Pillow" "$PY" -c 'import numpy, PIL'
 	need "assets" "Python capstone" "$PY" -c 'import capstone'
 	need "assets" "ffmpeg" ffmpeg -version
+	need "assets, unless N2O_ART=plain" "Vulkan GPU" sh -c 'ls /dev/dri/renderD* && ldconfig -p | grep libvulkan.so.1'
+	need "models" "Python scipy" "$PY" -c 'import scipy'
 	need "assets (3DS), 3ds, cia" "devkitPro tex3ds" test -x "$DEVKITPRO/tools/bin/tex3ds"
 	need "3ds, cia" "devkitARM, libctru, citro3d" sh -c "test -x $DEVKITPRO/devkitARM/bin/arm-none-eabi-gcc && test -f $DEVKITPRO/libctru/lib/libcitro3d.a"
 	need "linux, test" "SDL3" pkg-config --exists sdl3
@@ -57,27 +63,41 @@ build_disc() {
 	else echo "Set N2O_DISC to your own USA disc's .cue"; return 1; fi
 }
 
-# What a converted pack depends on: the converter, the table list, the art choice and the disc.
+# What a converted pack depends on: the converter, the table list, the settings, the disc and the detailed models.
 assets_key() {
-	{ echo "$ART"; cat tools/assets/*.py tools/assets/*.c tools/trm/*.py n2o_core/src/game/tables.py disc/n2o.cue
-	  stat -c '%s %Y' disc/*.bin; } | sha256sum | cut -d' ' -f1
+	{ echo "$ART $HD_TOP"; cat tools/assets/n2o_*.py tools/assets/*.c tools/trm/*.py n2o_core/src/game/tables.py disc/n2o.cue
+	  stat -c '%s %Y' disc/*.bin
+	  find build-assets/hd/models build-assets/hd/textures -type f ! -name '*.part' -print0 2>/dev/null | sort -z |
+		xargs -0 -r sha256sum; } | sha256sum | cut -d' ' -f1
 }
-build_assets() {
+# A pack is replaced only by a finished one that passed its check, so other builds can go on using it.
+build_assets() (
 	[ -f disc/n2o.cue ] || build_disc
-	case $ART in plain) local art=() ;; hd) local art=(--hd) ;; *) echo "N2O_ART is plain or hd"; return 2 ;; esac
-	local key target out
-	key=$(assets_key)
+	art=()
+	case $ART in hd) ;; plain) art+=(--plain) ;; *) echo "N2O_ART is hd or plain"; return 2 ;; esac
+	case $HD_TOP in 0) ;; 1) art+=(--hd-top) ;; *) echo "N2O_HD_TOP is 0 or 1"; return 2 ;; esac
+	mkdir -p build-assets
+	exec 9>build-assets/.lock
+	flock -n 9 || { echo "waiting for another conversion"; flock 9; }
 	for target in $TARGETS; do
 		out=build-assets/$target
+		key=$(assets_key)
 		if [ -f "$out/n2o.pak" ] && [ "$(cat "$out/made-from" 2>/dev/null)" = "$key" ]; then
 			echo "$out is up to date ($ART art)"; continue
 		fi
 		step "$out ($ART art)"
 		rm -f "$out/made-from"
 		low "$PY" tools/assets/n2o_convert.py --disc disc/n2o.cue --target "$target" --out "$out" "${art[@]}"
-		low "$PY" tools/assets/n2o_convert.py --check --target "$target" --out "$out"
 		echo "$key" >"$out/made-from"
 	done
+)
+# One process for each insect: about a minute and a half each. The same input gives the same files to the byte.
+build_models() {
+	[ -f disc/n2o.cue ] || build_disc
+	local insects=("$@")
+	[ $# -gt 0 ] || insects=(beetle ant widow mosquito)
+	printf '%s\n' "${insects[@]}" | low xargs -P "$N2O_JOBS" -I{} "$PY" tools/hd_models/build.py {}
+	low "$PY" tools/hd_models/check.py "${insects[@]}"
 }
 
 build_test() {
@@ -102,7 +122,7 @@ build_all() { for s in checks disc assets test linux 3ds; do step "$s"; "build_$
 
 command=${1:-help}; shift || true
 case $command in
-doctor | disc | assets | linux | 3ds | cia | hw | test | emulator | all) "build_$command" "$@" ;;
+doctor | disc | assets | models | linux | 3ds | cia | hw | test | emulator | all) "build_$command" "$@" ;;
 test-game) build_test_game ;;
-*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '2,19p' "$self" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

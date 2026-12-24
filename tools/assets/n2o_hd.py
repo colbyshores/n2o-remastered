@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Optional upscaled art: Real-ESRGAN twice (4x each), then down to a 512 master.
+"""The upscaled art: Real-ESRGAN twice (4x each), colours matched to the original, then resized for a tier.
 
 The method is ../mdk-sdl/mdk_3ds/tools/build_hd_mod.py's: clear texels are filled from their
-neighbours, only tiling images wrap at the edges, and alpha goes through by itself. Results are
-kept in build-assets/hd by content, so each image is upscaled once.
+neighbours, only tiling images wrap at the edges, and alpha goes through by itself. The upscaler's
+output is kept in build-assets/masters by content, so each image is upscaled once.
 
 usage: n2o_hd.py --disc disc/n2o.cue [--images 70,118] [--walls 13:12,0:3] [--name contact_sheet]
        writes build-assets/<name>.png: original, one pass and two passes side by side
 """
 import argparse
+import contextlib
+import fcntl
 import hashlib
+import io
 import os
 import shutil
 import stat
@@ -22,6 +25,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+import n2o_pack as pack
 import n2o_texture
 
 URL = ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/"
@@ -30,11 +34,25 @@ SHA256 = "e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96"
 TOOL = "realesrgan-ncnn-vulkan"
 MODEL, FACTOR, MARGIN, MASTER = "realesrgan-x4plus", 4, 8, 512
 # Lettering the GAN mangles (seen on build-assets/lettering_sheet.png): these keep the Lanczos resize.
-# Checked and fine: 12, 48, 87, 91, 94, 102, 113, 116, 242.
-KEEP_PLAIN = (49, 70, 97, 114, 118, 119, 120, 225, 226, 240)
+# 71 is an S, and 88 is palettes rather than a picture. Checked and fine: 12, 48, 87, 91, 94, 102, 113, 116, 242.
+KEEP_PLAIN = (49, 70, 71, 88, 97, 114, 118, 120, 225, 226, 240)
+KEEP_PART = {119: (38, 42, 103, 64)}        # the logo: upscaled but for its small "nitrous oxide" (texels)
+FEATHER = 2
+SAME = 8                                    # of 255: one step of the PS1, so a texel that does not move
 KEEP_PLAIN_WALLS = ((2, 4), (2, 6))         # (level, tile): letters carved in stone
+MASTERS = Path(__file__).resolve().parents[2] / "build-assets" / "masters"
 GPU = os.environ.get("N2O_GPU", "0")
 TILE = 128                                  # small tiles keep the GPU responsive for others
+
+
+@contextlib.contextmanager
+def only_one(folder=MASTERS):
+    """Waits until nobody else here uses the upscaler, and gives a temporary folder beside the masters."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with tempfile.TemporaryDirectory(prefix="work-", dir=folder) as work:
+            yield Path(work)
 
 
 def install(tools):
@@ -60,8 +78,8 @@ def install(tools):
 
 def run_gan(tool, images):
     """One 4x pass over {name: u8 [h, w, 3]}."""
-    with tempfile.TemporaryDirectory(prefix="gan-") as tmp:
-        source, result = Path(tmp) / "in", Path(tmp) / "out"
+    with only_one() as work:
+        source, result = work / "in", work / "out"
         source.mkdir()
         result.mkdir()
         for name, pixels in images.items():
@@ -73,7 +91,8 @@ def run_gan(tool, images):
         for name, pixels in images.items():
             path = result / f"{name}.png"
             if done.returncode or not path.exists():
-                raise RuntimeError(f"{TOOL} failed:\n" + "\n".join((done.stdout + done.stderr).splitlines()[-10:]))
+                said = "\n".join((done.stdout + done.stderr).splitlines()[-10:])
+                raise RuntimeError(f"{TOOL} failed (N2O_ART=plain does without it):\n{said}")
             out[name] = np.asarray(Image.open(path).convert("RGB"))
             if out[name].shape[0] != pixels.shape[0] * FACTOR:
                 raise RuntimeError(f"{TOOL}: {name} has the wrong size")
@@ -107,14 +126,62 @@ def two_passes(tool, jobs):
     return {key: (rgba(once, key), rgba(twice, key)) for key in jobs}
 
 
-class Upscaler:
-    """A `scale` for n2o_texture.Textures; give prepare() every image first."""
+def soften(pixels, wrap, sigma=2.0):
+    """Gaussian blur of float [h, w, c]."""
+    reach = int(3 * sigma)
+    kernel = np.exp(-0.5 * (np.arange(-reach, reach + 1) / sigma) ** 2).astype(np.float32)
+    kernel /= kernel.sum()
+    for axis in (0, 1):
+        pad = [(0, 0)] * 3
+        pad[axis] = (reach, reach)
+        wide, n = np.pad(pixels, pad, mode="wrap" if wrap else "edge"), pixels.shape[axis]
+        pixels = sum(k * wide.take(np.arange(i, i + n), axis) for i, k in enumerate(kernel))
+    return pixels
 
-    def __init__(self, tools, cache, size, plain=(), batch=150):
+
+def spread(pixels, height, width, wrap):
+    """Bicubic enlargement of float [h, w, c]."""
+    h, w = pixels.shape[:2]
+    pad = 4
+    wide = np.pad(pixels, ((pad, pad), (pad, pad), (0, 0)), mode="wrap" if wrap else "edge").astype(np.float32)
+    box = (pad, pad, pad + w, pad + h)
+    return np.dstack([np.asarray(Image.fromarray(channel).resize((width, height), Image.Resampling.BICUBIC, box))
+                      for channel in np.moveaxis(wide, -1, 0)])
+
+
+def match(big, rgb, wrap):
+    """Gives an upscaled picture the colours of its original, both u8 RGB. Three faults of the upscaler are undone:
+    its tint (broad colours are the original's), its contrast (scaled to the original's, measured at the original's
+    resolution) and the grain it wipes off (half of what is still missing texel by texel is put back, more the more
+    contrast was lost). All of it would bring the PS1's dither patterns back too."""
+    (h, w), (height, width) = rgb.shape[:2], big.shape[:2]
+    out, want = big.astype(np.float32), rgb.astype(np.float32)
+
+    def reduced(pixels):
+        return pixels.reshape(h, height // h, w, width // w, 3).mean((1, 3))
+    broad, broad_out = soften(want, wrap), soften(reduced(out), wrap)
+    contrast = float(np.clip(((want - broad).std() + 0.01) / ((reduced(out) - broad_out).std() + 0.01), 0.5, 2))
+    out = spread(broad, height, width, wrap) + (out - spread(broad_out, height, width, wrap)) * contrast
+    out += spread(want - reduced(out), height, width, wrap) * 0.5 * max(contrast, 1)
+    return np.rint(np.clip(out, 0, 255)).astype(np.uint8)
+
+
+class Upscaler:
+    """A `scale` for n2o_texture.Textures; give prepare() every image first. An image is (rgb, alpha, wrap).
+
+    plain: images that are only enlarged. part: [(image, box)], enlarged only inside a box of texels (left, top, right,
+    bottom). colours: [(image, whole)], its colours come from the upscaled whole it was cut from. frames: [(image, first
+    frame)], what does not move looks as in the first frame, because the upscaler would draw it anew for each one."""
+
+    def __init__(self, tools, cache, size, plain=(), part=(), colours=(), frames=(), batch=150):
         self.tools, self.cache, self.batch = tools, Path(cache), batch
         self.plain = {key_of(*image) for image in plain}
-        # Big batches: every start of the tool first compiles its shaders, which takes minutes.
+        self.part = {key_of(*image): box for image, box in part}
+        self.colours = {key_of(*image): whole for image, whole in colours if key_of(*whole) not in self.plain}
+        self.frames = {key_of(*image): first for image, first in reversed(frames) if key_of(*image) != key_of(*first)}
         self.shrink = MASTER // size        # how much smaller this tier is than the master
+        code = b"".join(Path(module).read_bytes() for module in (__file__, n2o_texture.__file__))
+        self.finished = self.cache / f"finished-{hashlib.sha256(code).hexdigest()[:12]}"
 
     def prepare(self, images):
         todo = {}
@@ -123,25 +190,74 @@ class Upscaler:
             if key not in self.plain and not (self.cache / f"{key}.png").exists():
                 todo[key] = (rgb, alpha, wrap)
         keys = sorted(todo)
+        # Big batches: every start of the tool first compiles its shaders, which takes minutes.
         for i in range(0, len(keys), self.batch):
             done = two_passes(install(self.tools), {k: todo[k] for k in keys[i:i + self.batch]})
-            self.cache.mkdir(parents=True, exist_ok=True)
             for key, (_, big) in done.items():
-                part = self.cache / f"{key}.part"
-                Image.fromarray(big).save(part, "PNG", compress_level=1)
-                part.replace(self.cache / f"{key}.png")
+                save_png(self.cache / f"{key}.png", big)
             print(f"upscaled {min(i + self.batch, len(keys))} of {len(keys)}", flush=True)
 
     def __call__(self, rgb, alpha, width, height, wrap):
-        key, w, h = key_of(rgb, alpha, wrap), width * self.shrink, height * self.shrink
-        if key in self.plain:
-            out = n2o_texture.enlarge(rgb, alpha, w, h, wrap)
-        else:
-            big = np.asarray(Image.open(self.cache / f"{key}.png"))
-            out = np.dstack([n2o_texture.resize(big[..., :3], w, h, wrap), n2o_texture.resize(big[..., 3], w, h, wrap)])
+        out = self.master((rgb, alpha, wrap), width * self.shrink, height * self.shrink)
         for _ in range(self.shrink.bit_length() - 1):
             out = n2o_texture.halve(out)
         return out
+
+    def master(self, image, w, h):
+        """RGBA for the 512 tier, kept for the next pack by everything it depends on."""
+        key = key_of(*image)
+        related = [key_of(*table[key]) for table in (self.colours, self.frames) if key in table]
+        name = f"{key} {w}x{h} {key in self.plain} {self.part.get(key)} {related}"
+        path = self.finished / f"{hashlib.sha256(name.encode()).hexdigest()[:32]}.png"
+        if not path.exists():
+            save_png(path, self.finish(image, key, w, h))
+        return np.asarray(Image.open(path))
+
+    def finish(self, image, key, w, h):
+        rgb, alpha, wrap = image
+        plain = n2o_texture.enlarge(rgb, alpha, w, h, wrap) if key in self.plain or key in self.part else None
+        if key in self.plain:
+            return plain
+        big = np.asarray(Image.open(self.cache / f"{key}.png"))
+        if key in self.colours:
+            colour = self.master(self.colours[key], w, h)[..., :3]
+        else:
+            colour = n2o_texture.resize(match(big[..., :3], n2o_texture.bleed(rgb, alpha > 0), wrap), w, h, wrap)
+        out = np.dstack([colour, n2o_texture.resize(big[..., 3], w, h, wrap)])
+        if key in self.part:
+            share = soft_box(self.part[key], alpha.shape, (h, w))
+            out = np.rint(out * (1 - share) + plain * share).astype(np.uint8)
+        if key in self.frames:
+            out = follow(out, np.dstack([rgb, alpha]), self.frames[key], self.master(self.frames[key], w, h), wrap)
+        return out
+
+
+def follow(out, frame, first, out_first, wrap):
+    """An upscaled animation frame made to agree with the first one: exactly when it only scrolls, else where its
+    texels are the same."""
+    start = np.dstack(first[:2])
+    for step in range(frame.shape[1]):
+        if (np.roll(start, step, 1) == frame).all() and wrap:
+            return np.roll(out_first, step * out.shape[1] // frame.shape[1], 1)
+    same = (np.abs(frame.astype(int) - start).max(-1) <= SAME).astype(np.float32)[..., None]
+    share = spread(np.clip(2 * soften(same, wrap, 1.0) - 1, 0, 1), *out.shape[:2], wrap).reshape(*out.shape[:2], 1)
+    share = np.clip(share, 0, 1)
+    return np.rint(out * (1 - share) + out_first * share).astype(np.uint8)
+
+
+def save_png(path, pixels):
+    png = io.BytesIO()
+    Image.fromarray(pixels).save(png, "PNG", compress_level=1)
+    pack.write_atomic(path, png.getvalue())
+
+
+def soft_box(box, native, size):
+    """[h, w, 1]: 1 inside a box of texels, falling to 0 over FEATHER texels outside it."""
+    def ramp(first, last, length, n):
+        at = (np.arange(n) + 0.5) * length / n
+        return np.clip(1 - np.maximum(first - at, at - last) / FEATHER, 0, 1)
+    left, top, right, bottom = box
+    return np.outer(ramp(top, bottom, native[0], size[0]), ramp(left, right, native[1], size[1]))[..., None]
 
 
 def contact_sheet(tool, chosen, path, cell=360):

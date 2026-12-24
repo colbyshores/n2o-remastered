@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Tests on synthetic data; no disc needed. Run: python3 tools/assets/test_convert.py"""
+import contextlib
+import io
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import n2o_convert                  # noqa: E402
+import n2o_detail as detail         # noqa: E402
 import n2o_hd                       # noqa: E402
 import n2o_model as model           # noqa: E402
 import n2o_pack as pack             # noqa: E402
@@ -48,6 +53,40 @@ def unpack_model(blob):
     at += nr * pack.RANGE.size
     vertices = [struct.unpack_from("<5f4B4b", blob, at + i * pack.VERTEX_SIZE) for i in range(nv)]
     return ranges, vertices, struct.unpack_from(f"<{ni}H", blob, at + nv * pack.VERTEX_SIZE), radius
+
+
+def make_mesh(triangles, image=pack.NO_TEXTURE, handle=(255, 255), weight=(0, 0)):
+    """One level of a detailed model: every triangle uses the same three vertices."""
+    vertex = struct.pack("<5f4B4b", 1, 0, 0, 0.5, 0.5, 128, 128, 128, 128, 0, 0, 127, 0) + bytes([*handle, *weight])
+    return (pack.MODEL_HEADER.pack(3, 3 * triangles, 1, 1.0) + pack.RANGE.pack(0, 3 * triangles, image, 0, 0) +
+            vertex * 3 + struct.pack("<3H", 0, 1, 2) * triangles)
+
+
+def make_detail(levels, handles=0, radius=1.0):
+    offsets, body = [], b""
+    for level in levels:
+        offsets.append(detail.HEADER.size + len(body))
+        body += level + bytes(-len(level) % 4)
+    return detail.HEADER.pack(len(levels), handles, radius, *offsets, *[0] * (4 - len(levels))) + body
+
+
+def texels_of(blob):
+    """RGBA [h, w, 4] of an old/ texture for the 3DS, unswizzled one texel at a time."""
+    w, h, fmt, mips = pack._t3x(blob)
+    data, out = np.frombuffer(blob, "<u2", w * h, pack.T3X.size), np.zeros((h, w, 4), np.uint8)
+    for y in range(h):
+        for x in range(w):
+            z = sum((x >> b & 1) << 2 * b | (y >> b & 1) << 2 * b + 1 for b in range(3))
+            v = int(data[(y // 8 * (w // 8) + x // 8) * 64 + z])
+            out[y, x] = [c << 3 | c >> 2 for c in (v >> 11, v >> 6 & 31, v >> 1 & 31)] + [255 * (v & 1)]
+    return out
+
+
+def random_art(w, h, clear=True, seed=5):
+    rng = np.random.default_rng(seed)
+    five = rng.integers(0, 32, (h, w, 3), dtype=np.uint8)
+    alpha = np.where(rng.random((h, w)) < 0.3, 0, 255).astype(np.uint8) if clear else np.full((h, w), 255, np.uint8)
+    return five << 3 | five >> 2, alpha
 
 
 class TimTest(unittest.TestCase):
@@ -165,6 +204,135 @@ class TextureTest(unittest.TestCase):
         self.assertIsNot(t.add(rgb, alpha), t.add(rgb, alpha, wrap=True))
 
 
+class OldTest(unittest.TestCase):
+    """The original pixels, stored beside the new art."""
+
+    def test_only_ps1_colours(self):
+        rgb, alpha = random_art(16, 8)
+        self.assertTrue((texture.quantise(rgb, alpha)[alpha > 0, :3] == rgb[alpha > 0]).all())
+        self.assertFalse(texture.quantise(rgb, alpha)[alpha == 0].any())
+
+    def test_linux_is_untouched(self):
+        for clear in (False, True):
+            rgb, alpha = random_art(64, 31, clear)
+            blob = texture.encode_old(texture.quantise(rgb, alpha), "linux", 512)
+            self.assertEqual(pack._old(blob, "linux", 512), (64, 31, clear))
+            self.assertEqual(blob[pack.IMAGE.size:], texture.quantise(rgb, alpha).tobytes())
+
+    def test_every_texel_is_found_on_the_3ds(self):
+        for w, h in ((64, 31), (32, 32), (36, 76), (128, 108), (32, 30)):
+            for most in (256, 512):
+                rgb, alpha = random_art(w, h)
+                art = texture.quantise(rgb, alpha)
+                blob = texture.encode_old(art, "3ds-512", most)
+                stored = texels_of(blob)
+                self.assertEqual(pack._old(blob, "3ds-512", most)[:2], stored.shape[1::-1])
+                sh, sw = stored.shape[:2]
+                y, x = np.mgrid[0:h, 0:w]
+                placed = texture.Placed(0, True, (0.0, 0.0, 1.0, 1.0), w, h)
+                u, v = placed.map(x, y)
+                self.assertTrue((stored[(v * sh).astype(int), (u * sw).astype(int)] == art).all())
+
+    def test_wall_tiles_do_not_shift(self):
+        self.assertEqual((texture.power_side(64, 256), texture.power_side(31, 256)), (64, 128))
+        rows = np.arange(31, dtype=np.uint8)[:, None, None] * np.ones((1, 64, 4), np.uint8)
+        stored = texture.stretch(rows, 64, 128)[:, 0, 0]
+        fine = (np.arange(12800) + 0.5) / 12800                         # places down the tile
+        edges = np.flatnonzero(np.diff(stored[(fine * 128).astype(int)])) / 12800 * 31
+        self.assertLess(np.abs(edges - np.arange(1, 31)).max(), 1 / 6)
+
+    def test_same_bytes_as_tex3ds(self):
+        if not Path(texture.TEX3DS).exists():
+            self.skipTest("no tex3ds")
+        with tempfile.TemporaryDirectory() as tmp:
+            for w, h in ((64, 32), (8, 128)):
+                art = texture.quantise(*random_art(w, h))
+                Image.fromarray(art).save(f"{tmp}/a.png")
+                subprocess.run([texture.TEX3DS, "-f", "rgba5551", "-z", "none", "-o", f"{tmp}/a.t3x", f"{tmp}/a.png"], check=True)
+                self.assertEqual(texture.encode_old(art, "3ds-256", 256), Path(f"{tmp}/a.t3x").read_bytes())
+
+    def test_both_sets_share_the_layout(self):
+        t = texture.Textures(256)
+        art = {i: random_art(w, h, clear, i) for i, (w, h, clear) in
+               enumerate([(16, 16, True), (31, 9, True), (8, 8, False), (4, 4, True), (60, 24, False)])}
+        placed = t.add_atlas(art)
+        wall = t.add(*random_art(64, 31, False), wrap=True)
+        self.assertEqual([p.shape for p in t.old], [(128, 128, 4)] * wall.texture + [(31, 64, 4)])
+        for i, (rgb, alpha) in art.items():
+            u0, v0, u1, v1 = (int(128 * c) for c in placed[i].rect)
+            page, want = t.old[placed[i].texture], texture.quantise(rgb, alpha)
+            self.assertTrue((page[v0:v1, u0:u1] == want).all())
+            self.assertTrue((page[v0 - 1, u0:u1] == want[0]).all() and (page[v0:v1, u1] == want[:, -1]).all())
+
+
+class DetailTest(unittest.TestCase):
+    IMAGES = [(0, 0, 0.0, 0.0, 1.0, 1.0), (pack.NO_TEXTURE, 0, 0.0, 0.0, 0.0, 0.0)]
+
+    def check(self, blob, target="3ds-256", own=False):
+        return detail.check(blob, target, self.IMAGES, own)
+
+    def test_good(self):
+        blob = make_detail([make_mesh(1200, 0, (0, 1), (100, 155)), make_mesh(600), make_mesh(299)], handles=2)
+        self.assertEqual(self.check(blob), [1200, 600, 299])
+        self.assertEqual(self.check(make_detail([make_mesh(5, pack.HD_TEXTURE)]), own=True), [5])
+
+    def test_bad(self):
+        fine = make_detail([make_mesh(20), make_mesh(10)])
+        moved = bytearray(fine)
+        moved[16:20] = struct.pack("<I", struct.unpack_from("<I", fine, 16)[0] + 2)
+        index = bytearray(make_detail([make_mesh(20)]))
+        index[-2:] = struct.pack("<H", 3)
+        for name, blob in {
+                "too many levels": detail.HEADER.pack(5, 0, 1.0, 0, 0, 0, 0) + bytes(99),
+                "too many handles": make_detail([make_mesh(1)], handles=21),
+                "a handle too high": make_detail([make_mesh(1, handle=(2, 255))], handles=2),
+                "too much weight": make_detail([make_mesh(1, handle=(0, 1), weight=(128, 128))], handles=2),
+                "over budget": make_detail([make_mesh(1261)]),
+                "no triangles": make_detail([make_mesh(0)]),
+                "a second level as fine": make_detail([make_mesh(20), make_mesh(20)]),
+                "an image that is not there": make_detail([make_mesh(1, 2)]),
+                "an image without texture": make_detail([make_mesh(1, 1)]),
+                "a picture it does not have": make_detail([make_mesh(1, pack.HD_TEXTURE)]),
+                "larger than it says": make_detail([make_mesh(1)], radius=0.5),
+                "no radius": make_detail([make_mesh(1)], radius=float("nan")),
+                "cut off": fine[:-4], "bytes too many": fine + bytes(4), "an odd offset": bytes(moved),
+                "an index too high": bytes(index), "empty": b""}.items():
+            with self.subTest(name), self.assertRaises((ValueError, struct.error)):
+                self.check(blob)
+
+    def test_finer_level_is_for_linux(self):
+        fine, blob = make_detail([make_mesh(9001)], 3), make_detail([make_mesh(1200), make_mesh(601)], 3)
+        joined = detail.join(fine, blob)
+        self.assertEqual(self.check(joined, "linux"), [9001, 1200, 601])
+        with self.assertRaises(ValueError):
+            self.check(joined, "3ds-512")
+        for bad in (make_detail([make_mesh(9001)], 2), make_detail([make_mesh(9003 - i) for i in range(3)], 3)):
+            with self.assertRaises(ValueError):
+                detail.join(bad, blob)
+
+    def test_entries(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            t, images = texture.Textures(256), [texture.NOWHERE]
+            self.assertEqual(detail.entries(tmp, "linux", t, images, 147), {})
+            for folder in ("models", "textures"):
+                (Path(tmp) / folder).mkdir()
+            blob = make_detail([make_mesh(30, pack.HD_TEXTURE)])
+            (Path(tmp) / "models" / "012.bin").write_bytes(blob)
+            (Path(tmp) / "models" / "012.top.bin").write_bytes(make_detail([make_mesh(5000, pack.HD_TEXTURE)]))
+            with self.assertRaises(ValueError):                             # its picture is missing
+                detail.entries(tmp, "linux", texture.Textures(256), [], 147)
+            Image.fromarray(np.full((512, 512, 4), 200, np.uint8)).save(Path(tmp) / "textures" / "012.png")
+            self.assertEqual(detail.entries(tmp, "3ds-256", t, images, 147, top=True),
+                             {"hdtex/012": struct.pack("<H", 1), "hd/012": blob})
+            self.assertEqual((images[1].texture, images[1].alpha, t.pixels[0].shape, t.old), (0, True, (256, 256, 4), [None]))
+            self.assertEqual(set(t.encode("linux", tmp, "high")), {"tex/000"})
+            top = detail.entries(tmp, "linux", texture.Textures(256), [], 147, top=True)["hd/012"]
+            self.assertEqual(detail.HEADER.unpack_from(top)[0], 2)
+            (Path(tmp) / "models" / "147.bin").write_bytes(blob)
+            with self.assertRaises(ValueError):
+                detail.entries(tmp, "linux", t, images, 147)
+
+
 class PackTest(unittest.TestCase):
     def test_round_trip(self):
         entries = {"b": b"xyz", "a/1": bytes(300), "a": b""}
@@ -185,6 +353,85 @@ class PackTest(unittest.TestCase):
             data[16 + 64 + 24:16 + 64 + 28], data[16 + 32 + 24:16 + 32 + 28]
         with self.assertRaises(ValueError):
             pack.read(bytes(swapped))
+
+    def test_original_textures_come_last_too(self):
+        data = pack.build({"old/000": b"o", "tex/000": b"t", "sfx/00": b"s", "hdtex/000": b"h"})
+        at = {name: data.index(blob, 16 + 4 * 32) for name, blob in (("sfx", b"s"), ("hdtex", b"h"), ("tex", b"t"), ("old", b"o"))}
+        self.assertLess(max(at["sfx"], at["hdtex"]), min(at["tex"], at["old"]))
+        self.assertEqual(pack.read(data)["old/000"], b"o")
+
+    def test_a_rejected_file_changes_nothing(self):
+        def refuse(part):
+            self.assertEqual((part.read_bytes(), path.read_bytes()), (b"new", b"old"))
+            raise ValueError
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "n2o.pak"
+            pack.write_atomic(path, b"old")
+            with self.assertRaises(ValueError):
+                pack.write_atomic(path, b"new", refuse)
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["n2o.pak"])
+            self.assertEqual(path.read_bytes(), b"old")
+
+    def whole(self, target):
+        """Every entry a pack needs, from made-up art."""
+        size = 512 if target == "linux" else 256
+        t = texture.Textures(size)
+        placed = t.add_atlas({0: random_art(16, 16)})
+        wall = t.add(*random_art(64, 31, False), wrap=True)
+        images = [placed[0], texture.NOWHERE, t.add(*random_art(32, 32))]
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            for folder in ("models", "textures"):
+                (Path(tmp) / folder).mkdir()
+            (Path(tmp) / "models/003.bin").write_bytes(make_detail([make_mesh(7, pack.HD_TEXTURE)]))
+            Image.fromarray(np.full((512, 512, 4), 255, np.uint8)).save(Path(tmp) / "textures/003.png")
+            entries = detail.entries(tmp, target, t, images, pack.MODELS)
+            entries |= t.encode("linux", tmp, "low")
+        if target != "linux":                                               # tex3ds may not be installed
+            raw = sum((size >> i) ** 2 // 2 for i in range(6))
+            for i, art in enumerate(t.old):
+                clear = art is not None and bool((art[..., 3] == 0).any())
+                fmt = pack.T3X_ETC1A4 if clear else pack.T3X_ETC1
+                entries[f"tex/{i:03d}"] = pack.t3x_header(size, size, fmt, 5, raw << clear) + bytes(raw << clear)
+                if art is not None:
+                    entries[f"old/{i:03d}"] = texture.encode_old(art, target, size)
+        level = struct.pack("<3I", 0, 0, 12) + struct.pack("<I", 192) + bytes(0x1608 + 136 * 192)
+        silence = sound.encode_dsp(sound.library(self.tools.name), np.zeros(28), 11025)
+        entries |= {f"level/{i:02d}": level for i in range(pack.LEVELS)}
+        entries |= {f"walls/{i:02d}": wall.ref() * 256 for i in range(pack.LEVELS)}
+        entries |= {f"model/{i:03d}": pack.MODEL_HEADER.pack(0, 0, 0, 0.0) for i in range(pack.MODELS)}
+        entries |= {f"sfx/{i:02d}": silence for i in range(pack.SOUNDS)}
+        return entries | {"images": b"".join(i.ref() for i in images), "text/english": text.build(TextTest.LINES)}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tools = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tools.cleanup()
+
+    def test_check_a_whole_pack(self):
+        for target in ("linux", "3ds-256"):
+            size, entries = 512 if target == "linux" else 256, self.whole(target)
+            path = Path(self.tools.name) / "n2o.pak"
+
+            def problems(change):
+                path.write_bytes(pack.build({n: b for n, b in (entries | change).items() if b is not None}))
+                return pack.check(path, target, size, {})
+            self.assertEqual(problems({}), [])
+            wall, small, sprite = (entries[f"old/{i:03d}"] for i in (1, 0, 2))
+            for name, change in {
+                    "no original": {"old/001": None}, "an original too many": {"old/009": wall},
+                    "a tile of another size": {"old/001": texture.encode_old(np.full((32, 64, 4), 255, np.uint8), target, 64)},
+                    "a filtered page": {"old/000": texture.encode_old(np.zeros((256, 256, 4), np.uint8), target, 256)},
+                    "originals swapped": {"old/001": sprite}, "cut off": {"old/000": small[:-2]},
+                    "clear texels with a colour": {"old/002": sprite[:-1200] + b"\x08" * 1200},
+                    "no detailed model": {"hd/003": None}, "no picture": {"hdtex/003": None},
+                    "a picture that is not there": {"hdtex/003": struct.pack("<H", 99)},
+                    "a broken detailed model": {"hd/003": entries["hd/003"][:-4]},
+                    "an unknown entry": {"hd/3": b""}}.items():
+                with self.subTest(name, target=target):
+                    self.assertTrue(problems(change))
 
     def test_check_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -277,18 +524,62 @@ class ConvertTest(unittest.TestCase):
         for (w, h), small in {(32, 30): False, (31, 64): True, (32, 29): True, (128, 25): False}.items():
             self.assertEqual(n2o_convert.is_small(np.zeros((h, w))), small)
 
-    def test_upscaler_shrinks_from_the_master(self):
+    def test_upscaler(self):
         with tempfile.TemporaryDirectory() as tmp:
             rgb, alpha = np.full((16, 16, 3), 90, np.uint8), np.full((16, 16), 255, np.uint8)
-            from PIL import Image
-            Image.fromarray(np.full((256, 256, 4), 90, np.uint8)).save(
+
+            def scaler(folder=tmp, **options):
+                return n2o_hd.Upscaler(tmp, folder, 256, **options)
+            Image.fromarray(np.full((256, 256, 4), (60, 90, 120, 255), np.uint8)).save(
                 Path(tmp) / f"{n2o_hd.key_of(rgb, alpha, True)}.png")
-            out = n2o_hd.Upscaler(tmp, tmp, 256)(rgb, alpha, 256, 256, True)
+            out = scaler()(rgb, alpha, 256, 256, True)
             self.assertEqual(out.shape, (256, 256, 4))
-            self.assertEqual(set(out.ravel().tolist()), {90})
-            plain = n2o_hd.Upscaler(tmp, Path(tmp) / "none", 256, [(rgb, alpha, False)])
-            plain.prepare([(rgb, alpha, False)])                              # nothing to run on the GPU
+            self.assertEqual(np.unique(out[..., :3]).tolist(), [90])        # the upscaler's tint is gone
+            again = scaler()
+            again.finish = None                                             # kept from the first time
+            self.assertEqual(again(rgb, alpha, 256, 256, True).tolist(), out.tolist())
+            plain = scaler(Path(tmp) / "none", plain=[(rgb, alpha, False)])
+            plain.prepare([(rgb, alpha, False)])                            # nothing to run on the GPU
             self.assertEqual(plain(rgb, alpha, 32, 32, False)[0, 0].tolist(), [90, 90, 90, 255])
+
+    def test_match_restores_contrast_and_keeps_detail(self):
+        rng = np.random.default_rng(1)
+        rgb = rng.integers(60, 200, (31, 64, 3), dtype=np.uint8)
+        fine = rng.integers(-20, 21, (31 * 16, 64 * 16, 1))
+        big = np.clip(rgb.repeat(16, 0).repeat(16, 1) * 0.4 + 110 + fine, 0, 255).astype(np.uint8)
+        out = n2o_hd.match(big, rgb, True)
+
+        def error(picture):
+            return np.abs(picture.reshape(31, 16, 64, 16, 3).mean((1, 3)) - rgb).mean()
+        self.assertLess(error(out), error(big) / 2)
+        self.assertGreater(out[:16, :16].std(), 8)
+
+    def test_animation_frames_agree(self):
+        rng = np.random.default_rng(2)
+        first = (*random_art(64, 31, False), True)
+        out, out_first = (rng.integers(0, 256, (496, 512, 4), dtype=np.uint8) for _ in range(2))
+        rolled = np.roll(np.dstack(first[:2]), 5, 1)
+        self.assertTrue((n2o_hd.follow(out, rolled, first, out_first, True) == np.roll(out_first, 40, 1)).all())
+        moving = np.dstack(first[:2])
+        moving[:, :32] ^= 0x80
+        got = n2o_hd.follow(out, moving, first, out_first, True)
+        self.assertTrue((got[:, 300:470] == out_first[:, 300:470]).all() and (got[:, 40:210] == out[:, 40:210]).all())
+
+    def test_parts_of_an_image_share_its_colours(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rgb, alpha = random_art(16, 16, False)
+            half = np.where(np.arange(16) < 8, 255, 0).astype(np.uint8) * np.ones((16, 1), np.uint8)
+            whole, piece = (rgb, alpha, False), (rgb, half, False)
+            for image, shade in ((whole, 40), (piece, 220)):
+                Image.fromarray(np.full((256, 256, 4), shade, np.uint8)).save(Path(tmp) / f"{n2o_hd.key_of(*image)}.png")
+            scaler = n2o_hd.Upscaler(tmp, tmp, 512, colours=[(piece, whole)])
+            self.assertTrue((scaler(rgb, half, 64, 64, False)[..., :3] == scaler(rgb, alpha, 64, 64, False)[..., :3]).all())
+            self.assertEqual(set(scaler(rgb, half, 64, 64, False)[..., 3].ravel().tolist()), {220})
+
+    def test_soft_box(self):
+        share = n2o_hd.soft_box((4, 8, 16, 16), (16, 32), (64, 128))[..., 0]
+        self.assertEqual((share[40, 40], share[0, 0], share[-1, 40], share[40, -1]), (1, 0, 1, 0))
+        self.assertLess(np.abs(np.diff(share, axis=0)).max(), 0.2)
 
 
 if __name__ == "__main__":
