@@ -1,0 +1,9 @@
+# Adoption debt. Shrink only. rule|file|function|detail|count
+R2|n2o_reactive_plugin.c|n2o_reactive_drawotag|psx_mod_read_word|4
+R2|n2o_reactive_plugin.c|n2o_reactive_drawotag|psx_mod_write_word|1
+R2|n2o_reactive_plugin.c|n2o_restore_packets|psx_mod_read_word|1
+R2|n2o_reactive_plugin.c|n2o_restore_packets|psx_mod_write_word|1
+R2|n2o_tubes_plugin.c|n2o_tubes_vblank|psx_mod_read_byte|1
+R2|n2o_tubes_plugin.c|n2o_tubes_vblank|psx_mod_write_byte|1
+W4|n2o_gameplay_plugin.c|n2o_patch_insn|writes replacement|1
+W4|n2o_gameplay_plugin.c|n2o_starting_lives_vblank|writes s_lives_insn|1

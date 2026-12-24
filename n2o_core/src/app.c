@@ -1,0 +1,390 @@
+/* The core's life cycle: start, one frame, end. A frame runs the game's steps that are due, 60 a second and never a
+ * doubled one, then draws the moment between the last two (SPEC.md 4.2). */
+#include "game/view_local.h"
+#include "n2o/audio.h"
+#include "n2o/game/menu.h"
+#include "n2o/game/rules.h"
+#include "n2o/game/sound.h"
+#include "n2o/platform.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define STEP_SECONDS (1.0f / 60.0f)
+#define STEP_NS 16666667u
+#define MAX_CATCH_UP 5
+#define PACK "n2o.pak"
+#define SCRIPT_LINES 256
+#define FLY_SPEED 92                        /* units per step of the fly-through */
+
+/* What a frame number of a script holds down until the next line. */
+typedef struct { int step; uint32_t held; } script_line;
+
+static struct {
+    n2o_config config;
+    void *pack_data;
+    n2o_pack pack;
+    n2o_data data;
+    n2o_game before, now;
+    n2o_menu menu;
+    n2o_scene scene;
+    bool has_menu;                          /* module 7 is linked in and set the buttons */
+    bool playing, paused;
+    bool fly;                               /* no game, only a tube to fly through: tests, and packs without the game */
+    n2o_tube fly_tube;
+    n2o_texture fly_texture[ART_TEXTURES];
+    int32_t fly_z[2];
+    int level_key, level_serial;            /* what the walls were built from */
+    uint64_t last_step;
+    float test_time;
+    int frames, steps;
+    uint32_t held;
+    n2o_players players;
+    int stereo_depth;                       /* the menu's setting, as last given to the renderer */
+    int bonus;                              /* a script starts in the bonus version of its level, flown by player 1 or 2 */
+    script_line script[SCRIPT_LINES];
+    int script_count;
+} app;
+
+/* ---------------------------------------------------------------- scripts */
+
+/* "cross+left", or a number as in platform.h. */
+static uint32_t buttons_of(const char *text)
+{
+    static const struct { const char *name; uint32_t bit; } k_names[] = {
+        { "select", N2O_PAD_SELECT }, { "start", N2O_PAD_START }, { "up", N2O_PAD_UP }, { "right", N2O_PAD_RIGHT }, { "down", N2O_PAD_DOWN },
+        { "left", N2O_PAD_LEFT }, { "l2", N2O_PAD_L2 }, { "r2", N2O_PAD_R2 }, { "l1", N2O_PAD_L1 }, { "r1", N2O_PAD_R1 },
+        { "triangle", N2O_PAD_TRIANGLE }, { "circle", N2O_PAD_CIRCLE }, { "cross", N2O_PAD_CROSS }, { "square", N2O_PAD_SQUARE } };
+    if (*text >= '0' && *text <= '9')
+        return (uint32_t)strtoul(text, NULL, 0);
+    uint32_t held = 0;
+    while (*text) {
+        const size_t length = strcspn(text, "+");
+        for (size_t i = 0; i < sizeof k_names / sizeof *k_names; i++)
+            if (strlen(k_names[i].name) == length && !strncmp(text, k_names[i].name, length))
+                held |= k_names[i].bit;
+        text += length + (text[length] == '+');
+    }
+    return held;
+}
+
+/* Lines of "frame buttons": from that step on these are held, "-" for none. Also "fly", "players 0-2" and
+ * "bonus 1-2". # starts a comment. */
+static void read_script(const char *path)
+{
+    static char file[8192];                 /* opened here: plat_read_file only looks among the converted assets */
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (!f) {
+        if (path)
+            plat_log("script %s not found", path);
+        return;
+    }
+    const size_t size = fread(file, 1, sizeof file, f);
+    fclose(f);
+    for (size_t at = 0; at < size;) {
+        char line[96], word[2][40] = { "", "" };
+        size_t n = 0;
+        for (; at < size && file[at] != '\n'; at++)
+            if (n + 1 < sizeof line)
+                line[n++] = file[at];
+        at++;
+        line[n] = 0;
+        if (line[0] == '#' || sscanf(line, "%39s %39s", word[0], word[1]) < 1)
+            continue;
+        if (!strcmp(word[0], "fly"))
+            app.fly = true;
+        else if (!strcmp(word[0], "players"))
+            app.players = (n2o_players)(strtol(word[1], NULL, 10) % 3);
+        else if (!strcmp(word[0], "bonus"))
+            app.bonus = (int)(strtol(word[1], NULL, 10) % 3);
+        else if (app.script_count < SCRIPT_LINES)
+            app.script[app.script_count++] = (script_line){ (int)strtol(word[0], NULL, 10), buttons_of(word[1]) };
+    }
+}
+
+static uint32_t scripted(int step)
+{
+    uint32_t held = 0;
+    for (int i = 0; i < app.script_count && app.script[i].step <= step; i++)
+        held = app.script[i].held;
+    return held;
+}
+
+/* ---------------------------------------------------------------- the fly-through */
+
+static n2o_texture load_texture(int number)
+{
+    char name[24];
+    snprintf(name, sizeof name, "tex/%03d", number);
+    const n2o_pack_entry *e = n2o_pack_entry_of(&app.pack, name);
+    void *blob = e ? malloc(e->size) : NULL;
+    const n2o_texture texture = blob && plat_read_range(PACK, e->offset, blob, e->size) ? rd_texture_create(blob, e->size, true) : 0;
+    free(blob);
+    return texture;
+}
+
+static bool fly_level(int level)
+{
+    char name[24];
+    uint32_t size = 0, walls_size = 0;
+    snprintf(name, sizeof name, "walls/%02d", level);
+    const n2o_image_ref *walls = n2o_pack_find(&app.pack, name, &walls_size);
+    snprintf(name, sizeof name, "level/%02d", level);
+    const uint8_t *data = n2o_pack_find(&app.pack, name, &size);
+    if (!data || !walls || walls_size != N2O_TUBE_TILES * sizeof *walls) {
+        plat_log("level %d is not in the pack", level);
+        return false;
+    }
+    for (int i = 0; i < N2O_TUBE_TILES; i++)
+        if (walls[i].texture < ART_TEXTURES && !app.fly_texture[walls[i].texture])
+            app.fly_texture[walls[i].texture] = load_texture(walls[i].texture);
+    if (!n2o_level_parse(&app.data.level, &app.data.tables, data, size, level, false, N2O_NORMAL) ||
+        !n2o_tube_build_detail(&app.fly_tube, &app.data.level, walls, app.fly_texture, 2, NULL)) {
+        plat_log("level %d did not build", level);
+        return false;
+    }
+    plat_log("level %d: %d segments, %d ranges", level, app.data.level.segments, app.fly_tube.range_count);
+    return true;
+}
+
+static void fly_step(void)
+{
+    const int32_t lap = app.data.level.segments * N2O_SEGMENT;
+    app.fly_z[0] = app.fly_z[1];
+    app.fly_z[1] += FLY_SPEED;
+    if (app.fly_z[1] >= 2 * lap)            /* both together, so nothing is drawn between two laps */
+        for (int i = 0; i < 2; i++)
+            app.fly_z[i] -= lap;
+}
+
+static void fly_draw(float t)
+{
+    const float lap = (float)(app.data.level.segments * N2O_SEGMENT);
+    float place = n2o_lerp((float)app.fly_z[0], (float)app.fly_z[1], t);
+    place = (place >= lap ? place - lap : place) / (float)N2O_SEGMENT;
+    const int segment = (int)place;
+    const n2o_frame eye = n2o_level_frame(&app.data.level, segment, place - (float)segment);
+    const n2o_tube_place at = { eye.pos, 0, NULL };
+    static n2o_view view;
+    view = (n2o_view){ .view = n2o_mat_view(eye.right, eye.up, eye.fwd, n2o_v3(0.0f, 0.0f, 0.0f)), .tan_half_fov_y = 0.375f,
+        .z_near = 32.0f, .z_far = 16384.0f, .fade_a = 1.0f, .fade_b = -7680.0f,
+        .tube_fade = { 2140.0f / 4096.0f, -670.0f / 4096.0f, (130.0f - 660.0f) / 4096.0f, 220.0f / 4096.0f }, .convergence = 1536.0f };
+    static const float black[3] = { 0.0f, 0.0f, 0.0f };
+    const uint32_t n = n2o_tube_draws_at(&app.fly_tube, &at, segment, place - (float)segment, N2O_TUBE_VIEW, app.steps / 3 & 3, app.scene.world, N2O_SCENE_DRAWS);
+    rd_frame_begin(black);
+    rd_draw_3d(&view, app.scene.world, n);
+    rd_frame_end();
+}
+
+/* ---------------------------------------------------------------- play */
+
+/* The tube in memory; when it is another one its walls are built, between two frames. */
+static bool follow_level(void)
+{
+    const n2o_level *l = &app.data.level;
+    const int key = l->segments ? l->number << 4 | (int)l->reversed << 2 | (int)l->difficulty : -1;
+    if (key < 0 || (key == app.level_key && app.menu.level_serial == app.level_serial))
+        return key >= 0;
+    const bool same = key == app.level_key;     /* the same tube flown again */
+    app.level_key = key;
+    app.level_serial = app.menu.level_serial;
+    app.before = app.now;
+    n2o_view_reset();
+    n2o_sound_reset();
+    return same || n2o_art_level(&app.now);
+}
+
+/* What the controller means while module 7 has not said so: FLOW.md section 5, the original's first set-up. */
+static n2o_input default_input(const n2o_pad *pad, uint32_t before)
+{
+    static const uint32_t k_button[11] = { N2O_PAD_CROSS, N2O_PAD_CIRCLE, N2O_PAD_SQUARE, N2O_PAD_TRIANGLE, N2O_PAD_UP, N2O_PAD_R1,
+                                           N2O_PAD_L1, N2O_PAD_L2, N2O_PAD_R2, N2O_PAD_LEFT, N2O_PAD_RIGHT };
+    n2o_input in = { .steer = (int16_t)(pad->stick_x * 127.0f) };
+    for (int i = 0; i < 11; i++) {
+        if (pad->held & k_button[i])
+            in.held |= (uint16_t)(1 << i);
+        if (pad->held & ~before & k_button[i])
+            in.pressed |= (uint16_t)(1 << i);
+    }
+    return in;
+}
+
+/* Without menus one level follows the other. */
+static void go_on(uint32_t pressed)
+{
+    if (pressed & N2O_PAD_START) {
+        app.paused = !app.paused;
+        n2o_pause_set(&app.now, N2O_PAUSE_PAUSED, app.paused);
+    }
+    if ((app.now.pause_flags & N2O_PAUSE_HELP) != 0)        /* nobody shows the text */
+        n2o_help_done(&app.now);
+    switch (n2o_play_result(&app.now)) {
+    case N2O_LEVEL_DONE: app.playing = n2o_play_next(&app.now, (app.now.stage + 1) % N2O_LEVELS, 0); break;
+    case N2O_BONUS_DONE: app.playing = n2o_play_next(&app.now, app.now.stage, 0); break;
+    case N2O_GAME_OVER: app.playing = n2o_play_start(&app.now, app.now.stage, app.players); break;
+    default: break;
+    }
+}
+
+static bool play_step(const n2o_pad pads[2])
+{
+    n2o_input in[2] = { { 0 } };
+    const uint32_t pressed = pads[0].held & ~app.held;
+    memcpy(&app.before, &app.now, offsetof(n2o_game, events));
+    if (app.has_menu) {
+        n2o_menu_input(&app.menu, pads, n2o_menu_active(&app.menu), in);
+        n2o_menu_step(&app.menu, &app.now, in);
+        if (!n2o_menu_running(&app.menu))
+            return false;
+    } else {
+        in[0] = default_input(&pads[0], app.held);
+        in[1] = default_input(&pads[1], 0);
+        go_on(pressed);
+    }
+    n2o_level_run_request(&app.now);
+    if (!follow_level())
+        return app.has_menu;                /* a menu may stand without a tube */
+    n2o_step(&app.now, in);
+    n2o_view_events(&app.now);
+    n2o_sound_step(&app.now, app.now.events, app.now.event_count);
+    for (int who = 0; who < 2; who++)
+        plat_rumble(who, n2o_sound_rumble(who));
+    return follow_level();
+}
+
+static void play_draw(float t)
+{
+    n2o_scene *s = &app.scene;
+    if (app.has_menu && app.menu.depth != app.stereo_depth) {
+        app.stereo_depth = app.menu.depth;
+        rd_stereo_depth((float)app.stereo_depth / 5.0f);
+    }
+    n2o_scene_clear(s);
+    rd_frame_begin(s->clear);
+    if (app.level_key >= 0 && (!app.has_menu || n2o_menu_world(&app.now))) {
+        for (int view = 0; view < (app.now.split ? 2 : 1); view++)
+            n2o_view_build(&app.before, &app.now, t, view, s);
+        n2o_hud_build(&app.now, s);
+    }
+    if (app.has_menu)
+        n2o_menu_build(&app.menu, s);
+    n2o_scene_flush(s);
+    n2o_scene_draw(s);
+    rd_frame_end();
+}
+
+static bool start_play(int stage)
+{
+    app.has_menu = false;
+    if (!n2o_art_load(&app.pack))
+        return false;
+    n2o_game_init(&app.now, &app.data, 0x3D1);
+    n2o_menu_init(&app.menu, &app.pack);
+    app.has_menu = app.menu.buttons[0][0] != 0;
+    n2o_sound_options(&app.menu);
+    if (app.has_menu && stage < 0) {
+        n2o_menu_open(&app.menu, N2O_PAGE_TITLE);
+        return true;
+    }
+    app.menu.page = N2O_PAGE_NONE;
+    app.now.help_code = -1;                 /* no lessons in a level started by hand */
+    app.playing = n2o_play_start(&app.now, stage < 0 ? 0 : stage, app.players);
+    if (app.playing && app.bonus)
+        app.playing = n2o_play_next(&app.now, app.now.stage, app.bonus);
+    return app.playing && follow_level();
+}
+
+/* ---------------------------------------------------------------- calls of the targets */
+
+bool n2o_app_init(const n2o_config *config)
+{
+    memset(&app, 0, sizeof app);
+    app.config = *config;
+    app.level_key = app.stereo_depth = -1;
+    app.pack_data = n2o_pack_load(&app.pack, PACK);
+    if (!app.pack_data) {
+        plat_log("n2o.pak is missing or invalid: run tools/assets/n2o_convert.py");
+        return false;
+    }
+    read_script(config->script_path);
+    if (!n2o_data_init(&app.data, &app.pack)) {
+        plat_log("n2o.pak has no game tables: only flying through its tubes");
+        app.fly = true;
+    }
+    if (!rd_init())
+        return false;
+    if (!au_init(&app.pack))
+        plat_log("audio unavailable; running silent");
+    const int stage = config->start_level < 30 ? config->start_level : 0;
+    if (!(app.fly ? fly_level(stage < 0 ? 0 : stage) : start_play(stage)))
+        return false;
+    if (!app.has_menu)
+        au_music_play(0, true);
+    app.last_step = plat_time_ns();
+    return true;
+}
+
+static int run_steps(void)
+{
+    if (app.config.fixed_dt > 0.0f) {
+        int steps = 0;
+        for (app.test_time += app.config.fixed_dt; app.test_time >= STEP_SECONDS - 1e-5f; steps++)
+            app.test_time -= STEP_SECONDS;
+        return steps;
+    }
+    const uint64_t now = plat_time_ns();
+    int steps = 0;
+    while (now - app.last_step >= STEP_NS && steps < MAX_CATCH_UP) {
+        app.last_step += STEP_NS;
+        steps++;
+    }
+    if (now - app.last_step >= STEP_NS)          /* do not bank a fast-forward */
+        app.last_step = now;
+    return steps;
+}
+
+static void report(void)
+{
+    uint32_t most = 0;
+    for (uint32_t i = 0; i < app.scene.world_count[0] + app.scene.world_count[1]; i++)
+        most += app.scene.world[i].index_count;
+    plat_log("done: %d frames, %d steps, %u + %u draws, %u indices, %u vertices made", app.frames, app.steps,
+             (unsigned)(app.scene.world_count[0] + app.scene.world_count[1]), (unsigned)app.scene.flat_count, (unsigned)most, (unsigned)n2o_shapes_sent());
+}
+
+bool n2o_app_frame(const n2o_pad pads[2])
+{
+    for (int steps = run_steps(); steps > 0; steps--, app.steps++) {
+        n2o_pad pad[2] = { pads[0], pads[1] };
+        if (app.script_count)
+            pad[0].held |= scripted(app.steps);
+        if (app.fly)
+            fly_step();
+        else if (!play_step(pad))
+            return false;
+        app.held = pad[0].held;
+    }
+    const float t = n2o_clamp(app.config.fixed_dt > 0.0f ? app.test_time / STEP_SECONDS : (float)(plat_time_ns() - app.last_step) / (float)STEP_NS, 0.0f, 1.0f);
+    if (app.fly)
+        fly_draw(t);
+    else
+        play_draw(t);
+    app.frames++;
+    if (app.config.max_frames && app.frames >= app.config.max_frames) {
+        if (app.config.capture_path && !rd_capture(app.config.capture_path))
+            plat_log("capture to %s failed", app.config.capture_path);
+        report();
+        return false;
+    }
+    return true;
+}
+
+void n2o_app_shutdown(void)
+{
+    au_shutdown();
+    n2o_tube_free(&app.fly_tube);
+    n2o_art_free();
+    rd_shutdown();
+    free(app.pack_data);
+}

@@ -1,0 +1,109 @@
+; patch2.g.pica for the moving tunnel: the same surface, but the corners' colours arrive faded and everything between
+; them is their mean, as walls.c makes them. See there for the inputs and the order of the vertices.
+
+.gsh point c0
+.constf k(0.5, 0.0, 1.0, 0.0)
+.alias half k.xxxx
+.out o_pos position
+.out o_col color
+.out o_uv texcoord0
+
+; positions: r2 near, r3 far, r4 left, r5 right, r6 centre
+; colours: r7 r10 corners (copies), r11 near, r12 far, r13 left, r14 right, r15 centre; r0.xy: the centre's texture coordinates
+.entry cut
+.proc cut
+	mov r0, v0
+	mov r1, v12
+	add r2, v4, r0
+	mad r2, r2, half, v1
+	add r3, v8, r1
+	mad r3, r3, half, v13
+	add r4, v8, r0
+	mad r4, r4, half, v9
+	add r5, v4, r1
+	mad r5, r5, half, v5
+	add r6, r2, r3
+	add r6, v9, r6
+	add r6, v5, r6
+	mul r6, half, r6
+
+	mov r7, v2
+	mov r10, v14
+	add r11, v6, r7
+	mul r11, half, r11
+	add r12, v10, r10
+	mul r12, half, r12
+	add r13, v10, r7
+	mul r13, half, r13
+	add r14, v6, r10
+	mul r14, half, r14
+	add r15, r11, r12
+	mul r15, half, r15
+
+	mov r0, v7
+	add r0, v11, r0
+	mul r0, half, r0
+
+	setemit 0                      ; near right corner
+	mov o_pos, v4
+	mov o_col, v6
+	mov o_uv, v7
+	emit
+	setemit 1                      ; right
+	mov o_pos, r5
+	mov o_col, r14
+	mov o_uv.xzw, v7.xzzw
+	mov o_uv.y, r0.y
+	emit
+	setemit 2, prim                ; near
+	mov o_pos, r2
+	mov o_col, r11
+	mov o_uv.xzw, r0.xzzw
+	mov o_uv.y, v3.y
+	emit
+	setemit 0, prim                ; centre
+	mov o_pos, r6
+	mov o_col, r15
+	mov o_uv, r0
+	emit
+	setemit 1, prim                ; near left corner
+	mov o_pos, v0
+	mov o_col, v2
+	mov o_uv, v3
+	emit
+	setemit 2, prim                ; left
+	mov o_pos, r4
+	mov o_col, r13
+	mov o_uv.xzw, v3.xzzw
+	mov o_uv.y, r0.y
+	emit
+	setemit 1, prim                ; far
+	mov o_pos, r3
+	mov o_col, r12
+	mov o_uv.xzw, r0.xzzw
+	mov o_uv.y, v11.y
+	emit
+	setemit 0, prim                ; far left corner
+	mov o_pos, v8
+	mov o_col, v10
+	mov o_uv, v11
+	emit
+	setemit 0                      ; centre again
+	mov o_pos, r6
+	mov o_col, r15
+	mov o_uv, r0
+	emit
+	setemit 2, prim                ; far right corner
+	mov o_pos, v12
+	mov o_col, v14
+	mov o_uv.xzw, v7.xzzw
+	mov o_uv.y, v11.y
+	emit
+	setemit 1, prim                ; right again
+	mov o_pos, r5
+	mov o_col, r14
+	mov o_uv.xzw, v7.xzzw
+	mov o_uv.y, r0.y
+	emit
+	end
+.end

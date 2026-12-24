@@ -1,0 +1,165 @@
+# How the converter reads the disc
+
+USA disc, SLUS-00637. Addresses are in `N2O.EXE` (load address `0x80021500` at file offset
+`0x800`). "From the code" means read off the game's own instructions; anything else says so.
+
+## 1. Models: `SHIP.TMD`
+
+A TMD (id 0x41, 147 objects, offsets from the object table). Vertices and normals are
+`s16 x, y, z, pad`; normals have length 4096. Each primitive has the usual 4-byte header
+`olen, ilen, flag, mode` and `ilen` words.
+
+At load, `func_80055C2C` sorts each object's primitives by type and scales their indices by 8.
+Its fixed offsets give the packet layouts below **from the code**. Drawing: `func_80045214` calls
+`func_8004532C` for objects with normals and `func_8004A46C` for objects without.
+
+`mode` bits: `0x10` one colour per vertex (or one normal), `0x08` quad, `0x04` textured, `0x02`
+semi-transparent. `flag` bits: `0x02` two-sided, `0x04` one colour per vertex although lit, `0x60`
+PS1 blend mode for untextured primitives. Textured ones take it from the texture page.
+
+Words: `T` = one texture word per vertex, `C` = colour, then 16-bit indices, padded to a word.
+
+| Mode (without bit 1) | Primitive | Words before the indices | Indices |
+|---|---|---|---|
+| 0x20, 0x28 | lit | C, or C per vertex with flag 4 | n, v... |
+| 0x30, 0x38 | lit, smooth | C, or C per vertex with flag 4 | n v, n v... |
+| 0x24, 0x2C | lit, textured | T per vertex | n, v... |
+| 0x34, 0x3C | lit, textured, smooth | T per vertex | n v, n v... |
+| 0x21, 0x29 | not lit | C | v... |
+| 0x31, 0x39 | not lit | C per vertex | v... |
+| 0x25, 0x2D | not lit, textured | T per vertex, C | v... |
+| 0x35, 0x3D | not lit, textured | T per vertex, C per vertex | v... |
+| **0x40, 0x48, 0x4C** | line of 2, 3, 4 points | C | v... |
+| **0x50, 0x58, 0x5C** | same, shaded | C per vertex | v... |
+| **0x85, 0x8D** | lit, textured, coloured | T per vertex, C | n, v... |
+| **0x84, 0x8C** | same, smooth | T per vertex, C | n v, n v... |
+| **0x95, 0x9D** | lit, textured, coloured | T per vertex, C per vertex | n, v... |
+| **0x94, 0x9C** | same, smooth | T per vertex, C per vertex | n v, n v... |
+| **0xA4** | sprite | T, T, size, C | v |
+
+Bold modes are the game's own. The first texture word is `u, v, palette`, the second
+`u, v, texture page`; later ones are `u, v`.
+
+- **Culling:** drawn when the PS1 cross product is positive: clockwise on screen, vertices in
+  order; quads are Z-shaped (0 1 2, 1 3 2). Flipping y also flips the handedness, so the picture and
+  the winding stay the same.
+- **Two-sided and lit:** the game lights the back with the normal negated. The converter writes a
+  second, reversed face, so no renderer needs to know.
+- **Light:** `vertex colour * lights` (GTE NCCS/NCCT). Lit textured primitives without a colour use
+  128, 128, 128.
+- **Depth fade:** only objects *without* normals fade to the far colour (GTE DPCS/DPCT), except modes
+  0x21, 0x29, 0x58 and 0x5C. The converter sets `N2O_DRAW_FADE` per range accordingly.
+- **Lines** are 1 pixel wide in the original. The pack holds two crossed strips per segment, 1.2% of
+  the model's radius wide. **That width is a guess.**
+- **Sprites** face the camera; `size` is the half width and half height in view units, not scaled by
+  the model. The pack holds them as a quad in the model's xy plane, in a two-sided range of its own.
+  To turn one to the camera, take four consecutive corners' centre and half extents.
+
+### In the pack
+
+Vertices hold final texture coordinates, so `n2o_model_range.image` only names the texture: ranges
+of several images on one atlas page are merged. Texel `x` maps to its centre, `(x + 0.5) / width`.
+Colour alpha is 128 for textured vertices and 255 for others.
+
+## 2. Images: `SHIP.TIM`
+
+258 TIMs end to end: 246 with 16 colours, 3 with 256, 9 with direct 16-bit colour. None overlap in
+video memory, and every textured model primitive lands inside exactly one image and uses that
+image's own palette (checked for all of them at conversion).
+
+**Colour 0x0000 is transparent.** Everything else is opaque unless the primitive is
+semi-transparent.
+
+**STP (bit 15)** matters only for semi-transparent primitives, as on any PS1: texels with the bit
+blend, texels without it are drawn solid. The game relies on this: 11 of the images its
+semi-transparent model polygons use have both kinds. Those polygons become two ranges, a cut-out
+one with the solid texels and a blended one with the rest. Opaque primitives ignore the bit.
+
+Blended ranges weight the source by the texture's alpha, so clear texels add nothing.
+
+### `images`
+
+| Number | Picture |
+|---|---|
+| 0-257 | the TIMs in file order |
+| 258-279 | image 116 (the big font) with palette rows 0-21 of image 88 |
+| 280 and up | for each mixed image drawn semi-transparently by a model, in image order: solid part, blended part |
+
+- Image 88 is 22 palettes. The text code around `0x8005F770` draws image 116 with them (from the
+  code for rows 0-5 and 7; the others are assumed to be used the same way).
+- Image 121 is 256 x 16 colours of palettes. No code that uses it was found, and it is left out
+  (`N2O_NO_TEXTURE`).
+- Images 23 and 203 hold 16 rotated copies of one 16-colour ramp, so they may be palette animations.
+  They are kept as pictures; their use was not traced.
+
+### Atlas pages
+
+Images under 32x30 share pages, 4 texels per original texel at 512 and 2 at 256, with two original
+texels of copied edge on every side. The smallest mip levels of a page still mix neighbours.
+
+## 3. Walls
+
+Layout: `tools/trm/n2o_tubes.py`. From the code (`0x80041608`-`0x80041804`, `0x80042590`):
+
+- A panel's texture byte indexes a 256-entry table at `T+0x204`; the quad shows the whole 64x31 tile.
+- Values 224-255 are animations of four consecutive frames. `walls/NN` has an entry for every value,
+  0-255. Every tile and frame that a visible panel uses exists (checked at conversion); some hidden
+  panels name tiles that do not.
+- Tiles are stored unflipped, v = 0 at the top row. Orientation bit 0 mirrors u and bit 1 mirrors v;
+  it is not a rotation. At 0, the top row is at the panel's own ring and the left edge at side i.
+- Quads are shaded between four panel colours: this panel, side i+1, and the same two one ring on.
+- Two more tables, `T+0xA04` and `T+0x1204`, name a 32x14 and a 4x4 version for distance. Their
+  average colours are within 12/255 of the big tile's, except level 12 (tiles 4-7), where they are up
+  to about 60% darker, level 18 tile 3 and slightly level 20 tile 7 and level 21 tile 1. The pack's mips
+  do not reproduce those.
+
+## 4. Sound
+
+`PSXSND.SND`: 52 `u32 offset, size` pairs, then PS1 ADPCM in 16-byte blocks. Flag 1 ends a sound and
+the last block (flag 7) is the usual silent parking block, so 0-50 play once. Sample 51 loops from
+start to end.
+
+`func_8004BCE4` gives every sound SPU pitch 0x400 (11025 Hz), changes some, and adds sounds 52-70
+that replay a sample of the file at another pitch. `n2o_sound.py` holds both tables; the pack has all
+71 as `sfx/00`-`sfx/70`. Two pitches change at run time: sound 17 is 0x400-0x43F at random
+(`0x80038C94`), and sound 37 steps through 28 pitches from 0x400 to 0x1AF0 at `0x8008F790`
+(`func_8004C594`). Sound 61 is also set at run time (`func_8004C528`).
+
+`.dsp`: the standard 96-byte big-endian header, then 8-byte frames of 14 samples. A looped file's
+first frame is encoded from the history left by its last one, and both header histories hold it.
+
+Music: CD tracks from INDEX 01, left and right averaged, 32000 Hz, no loop flag. One gain for all
+tracks keeps their balance; it is below 1 because the resampler overshoots the CD's full-scale
+master.
+
+## 5. Textures in the pack
+
+- Every texture is square: 256 in `linux` and `3ds-256`, 512 in `3ds-512`; `--hd` makes `linux` 512.
+  Mips go down to 8x8.
+- 3DS textures are plain `tex3ds` output, so the image's top row is at t = 1: shaders use `1 - v`.
+- `--hd` runs Real-ESRGAN twice and shrinks to a 512 master; 256 is that master halved. Off by
+  default until the owner approves `build-assets/contact_sheet.png`.
+- The upscaler mangles small lettering, so `n2o_hd.py` lists pictures that keep the Lanczos resize:
+  images 49, 70, 97, 114, 118, 119, 120, 225, 226 and 240, and level 2 tiles 4 and 6. It also
+  smooths away fine grain, such as the road of level 10 and the cloth of level 20.
+
+## 6. Text: `LANG\ELANG.TXT`
+
+Lines `ENG00101 "Press % to start"`; `;` starts a comment, a `-` ends the file. From the loader (`func_8006F644`): tabs
+count as spaces, of several spaces in a row one is kept, a string may hold line breaks.
+
+`text/english`: `u32 count`, then `count` pairs of `u32 number, u32 offset` sorted by number, the offset counted from the
+start of the entry, then the strings, one byte a letter, each ended by a NUL. All 348 lines are kept, with their marks:
+
+| Mark | Where | Meaning |
+|---|---|---|
+| `^ # @ %` | everywhere | the triangle, square, circle and cross buttons |
+| `[ ]` | everywhere | what is between them is drawn in white |
+| `\0` | 601-647 | new line |
+| `\1`-`\4` | 601-647 | the same four buttons |
+| `\5` | 601-647 | narrow margins on or off |
+| `\6`-`\9` | 601-647 | arrow up, down, left, right |
+| `/0` | 1001 | new line |
+| `/1 /2 /3 /4 /5` | 1001 | left title, right name, centred header, title, name |
+
+The letters' places in image 113 are in `n2o_core/src/game/flat.c`; no font table is in the pack.

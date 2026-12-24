@@ -1,0 +1,46 @@
+/* What the core needs from a target besides drawing and sound. */
+#ifndef N2O_PLATFORM_H
+#define N2O_PLATFORM_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* The PS1 pad, bit set = held. */
+enum {
+    N2O_PAD_SELECT = 1 << 0, N2O_PAD_START = 1 << 3,
+    N2O_PAD_UP = 1 << 4, N2O_PAD_RIGHT = 1 << 5, N2O_PAD_DOWN = 1 << 6, N2O_PAD_LEFT = 1 << 7,
+    N2O_PAD_L2 = 1 << 8, N2O_PAD_R2 = 1 << 9, N2O_PAD_L1 = 1 << 10, N2O_PAD_R1 = 1 << 11,
+    N2O_PAD_TRIANGLE = 1 << 12, N2O_PAD_CIRCLE = 1 << 13, N2O_PAD_CROSS = 1 << 14, N2O_PAD_SQUARE = 1 << 15,
+};
+typedef struct { uint32_t held; float stick_x, stick_y; } n2o_pad;   /* stick -1..1, y up */
+
+void plat_log(const char* format, ...) __attribute__((format(printf, 1, 2)));
+uint64_t plat_time_ns(void);    /* monotonic */
+/* Vibration of player `who` (0 or 1): 0 none, 1 light, 2 strong. Call every step; the 3DS has none. */
+void plat_rumble(int who, int strength);
+/* Any thread. Whole file into malloc'd memory, relative to the data directory; NULL if missing or short. */
+void* plat_read_file(const char* path, size_t* size);
+/* Any thread. `size` bytes at `offset` of such a file; false if they are not all there. */
+bool plat_read_range(const char* path, uint32_t offset, void* data, uint32_t size);
+/* 0 if missing. */
+uint32_t plat_file_size(const char* path);
+/* Saves live outside the read-only data. */
+bool plat_save_write(const char* name, const void* data, size_t size);
+bool plat_save_read(const char* name, void* data, size_t size);
+
+/* The core's whole life, called by each target's main(). */
+typedef struct {
+    int start_level;            /* -1: normal boot */
+    int max_frames;             /* 0: run until quit */
+    const char* capture_path;   /* NULL, or where to write the last frame of a max_frames run */
+    const char* script_path;    /* NULL, or a scripted input file (tests) */
+    float fixed_dt;             /* 0: real clock; else seconds per rendered frame (tests) */
+} n2o_config;
+
+bool n2o_app_init(const n2o_config* config);
+/* One rendered frame. pads[1] is all zero without a second controller. False = quit. */
+bool n2o_app_frame(const n2o_pad pads[2]);
+void n2o_app_shutdown(void);
+
+#endif

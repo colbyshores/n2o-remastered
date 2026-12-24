@@ -1,0 +1,632 @@
+/* render.h on Citro3D. The core's draw lists are kept by pointer and drawn once per eye at
+ * rd_frame_end; vertices are transformed, lit and faded in shaders/n2o.v.pica. */
+#include "n2o/platform.h"
+#include "n2o/render.h"
+#include "port_3ds.h"
+
+#include <3ds.h>
+#include <citro3d.h>
+#include <tex3ds.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "n2o_shbin.h"
+
+#define SCREEN_W 400
+#define SCREEN_H 240
+#define MAX_MESHES 1024u
+#define MAX_TEXTURES 1024u
+#define MAX_PASSES 16u
+#define MAX_DYNAMIC 1024u
+#define DYNAMIC_FLAG 0x8000u
+
+/* Both eyes share this buffer and overflowing it is a silent svcBreak. A draw that changes every
+ * piece of state needs under 200 words; draws are dropped and counted once less than
+ * COMMAND_RESERVE words are left. */
+#define COMMAND_BYTES (1024u * 1024u)
+#define COMMAND_RESERVE 1024u
+
+/* libctru rebuilds the whole linear heap over live data if an allocation empties it exactly. */
+#define LINEAR_MARGIN (64u * 1024u)
+
+/* Total left/right disparity of something infinitely far away, slider at the top. Small on purpose:
+ * bright walls on black ghost. To be tuned on a console. */
+#define STEREO_FAR_PIXELS 10.0f
+
+#define TRANSFER_FLAGS (GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8))
+
+typedef struct { n2o_vertex* vertices; uint16_t* indices; uint32_t index_count; } gpu_mesh;
+typedef struct { bool flat; n2o_view view; const n2o_draw* draws; uint32_t count; } draw_pass;
+
+static struct {
+    bool ready, in_frame, gpu_busy, stereo;
+    DVLB_s* dvlb;
+    shaderProgram_s program;
+    C3D_RenderTarget* target[2];
+    C3D_AttrInfo attributes;
+    struct {
+        int mv, proj, origin, tint, light_dir, light_color, ambient, far_color, fade, tube_fade, ring, lit, faded, in_tube;
+    } u;
+    gpu_mesh meshes[MAX_MESHES];            /* [0] unused */
+    C3D_Tex textures[MAX_TEXTURES];         /* [0] unused; free when data is NULL */
+    n2o_vertex* dynamic_vertices;
+    uint16_t* dynamic_indices;
+    uint32_t dynamic_vertex_count, dynamic_index_count, dynamic_count;
+    gpu_mesh dynamic[MAX_DYNAMIC];
+    draw_pass passes[MAX_PASSES];
+    uint32_t pass_count;
+    u32 clear_color;
+    rd_c3d_totals totals;
+} rd;
+
+/* What the command list being recorded has already set. */
+static struct {
+    const n2o_draw* model_of;               /* draw whose model matrix is loaded */
+    const gpu_mesh* mesh;
+    int texture, blend, cull, lit, faded, in_tube;
+    float tint[4], path;
+} bound;
+
+/* ---- life cycle ---- */
+
+bool rd_init(void)
+{
+    memset(&rd, 0, sizeof rd);
+    if (!C3D_Init(COMMAND_BYTES)) {
+        plat_log("render: C3D_Init failed (%lu bytes of linear memory free)", (unsigned long)linearSpaceFree());
+        return false;
+    }
+    rd.ready = true;
+    for (int eye = 0; eye < 2; eye++) {
+        rd.target[eye] = C3D_RenderTargetCreate(SCREEN_H, SCREEN_W, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+        if (!rd.target[eye]) {
+            plat_log("render: no video memory for eye %d", eye);
+            return false;
+        }
+        C3D_RenderTargetSetOutput(rd.target[eye], GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, TRANSFER_FLAGS);
+    }
+    rd.dvlb = DVLB_ParseFile((u32*)(uintptr_t)n2o_shbin, n2o_shbin_size);
+    if (!rd.dvlb || R_FAILED(shaderProgramInit(&rd.program)) ||
+        R_FAILED(shaderProgramSetVsh(&rd.program, &rd.dvlb->DVLE[0]))) {
+        plat_log("render: the vertex shader did not load");
+        return false;
+    }
+    struct { const char* name; int* at; } const names[] = {
+        { "mv", &rd.u.mv }, { "proj", &rd.u.proj }, { "origin", &rd.u.origin }, { "tint", &rd.u.tint },
+        { "lightdir", &rd.u.light_dir }, { "lightcol", &rd.u.light_color }, { "ambient", &rd.u.ambient },
+        { "farcol", &rd.u.far_color }, { "fade", &rd.u.fade }, { "lit", &rd.u.lit }, { "faded", &rd.u.faded },
+        { "tubefade", &rd.u.tube_fade }, { "ring", &rd.u.ring }, { "intube", &rd.u.in_tube },
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        *names[i].at = shaderInstanceGetUniformLocation(rd.program.vertexShader, names[i].name);
+        if (*names[i].at < 0) {
+            plat_log("render: shader uniform %s is missing", names[i].name);
+            return false;
+        }
+    }
+    AttrInfo_Init(&rd.attributes);
+    AttrInfo_AddLoader(&rd.attributes, 0, GPU_FLOAT, 3);
+    AttrInfo_AddLoader(&rd.attributes, 1, GPU_FLOAT, 2);
+    AttrInfo_AddLoader(&rd.attributes, 2, GPU_UNSIGNED_BYTE, 4);
+    AttrInfo_AddLoader(&rd.attributes, 3, GPU_BYTE, 4);
+
+    rd.dynamic_vertices = linearAlloc(N2O_MAX_DYNAMIC_VERTICES * sizeof *rd.dynamic_vertices);
+    rd.dynamic_indices = linearAlloc(N2O_MAX_DYNAMIC_INDICES * sizeof *rd.dynamic_indices);
+    if (!rd.dynamic_vertices || !rd.dynamic_indices) {
+        plat_log("render: no linear memory for the dynamic mesh buffer");
+        return false;
+    }
+    plat_log("render: citro3d ready, %lu KB linear, %lu KB video memory free",
+             (unsigned long)linearSpaceFree() / 1024u, (unsigned long)vramSpaceFree() / 1024u);
+    return true;
+}
+
+/* The last frame may still be drawing from memory about to be freed. */
+static void wait_for_gpu(void)
+{
+    /* After HOME -> Close the GPU belongs to the menu and this would never return. */
+    if (rd.gpu_busy && !rd.in_frame && !aptShouldClose()) {
+        C3D_FrameBegin(0);
+        C3D_FrameEnd(0);
+    }
+    rd.gpu_busy = false;
+}
+
+void rd_shutdown(void)
+{
+    if (!rd.ready)
+        return;
+    wait_for_gpu();
+    for (uint32_t i = 1; i < MAX_MESHES; i++)
+        rd_mesh_destroy((n2o_mesh)i);
+    for (uint32_t i = 1; i < MAX_TEXTURES; i++)
+        rd_texture_destroy((n2o_texture)i);
+    linearFree(rd.dynamic_vertices);
+    linearFree(rd.dynamic_indices);
+    if (rd.dvlb) {
+        shaderProgramFree(&rd.program);
+        DVLB_Free(rd.dvlb);
+    }
+    for (int eye = 0; eye < 2; eye++)
+        if (rd.target[eye])
+            C3D_RenderTargetDelete(rd.target[eye]);
+    C3D_Fini();
+    rd.ready = false;
+}
+
+static float depth_factor = 1.0f;
+void rd_stereo_depth(float factor) { depth_factor = n2o_clamp(factor, 0.0f, 2.0f); }
+
+void rd_size(int* width, int* height)
+{
+    *width = SCREEN_W;
+    *height = SCREEN_H;
+}
+
+/* ---- meshes and textures ---- */
+
+static bool linear_room(uint32_t bytes, const char* what)
+{
+    const u32 left = linearSpaceFree();
+    if (left > bytes + LINEAR_MARGIN)
+        return true;
+    plat_log("render: no linear memory for a %s of %lu bytes (%lu free)", what, (unsigned long)bytes, (unsigned long)left);
+    return false;
+}
+
+n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
+                        const uint16_t* indices, uint32_t index_count)
+{
+    const uint32_t vertex_bytes = vertex_count * sizeof *vertices, index_bytes = index_count * sizeof *indices;
+    uint32_t slot = 1;
+    while (slot < MAX_MESHES && rd.meshes[slot].vertices)
+        slot++;
+    if (slot == MAX_MESHES || !vertex_count || !index_count || !linear_room(vertex_bytes + index_bytes, "mesh"))
+        return 0;
+    gpu_mesh* m = &rd.meshes[slot];
+    m->vertices = linearAlloc(vertex_bytes);
+    m->indices = linearAlloc(index_bytes);
+    if (!m->vertices || !m->indices) {
+        linearFree(m->vertices);
+        linearFree(m->indices);
+        *m = (gpu_mesh){ 0 };
+        return 0;
+    }
+    memcpy(m->vertices, vertices, vertex_bytes);
+    memcpy(m->indices, indices, index_bytes);
+    GSPGPU_FlushDataCache(m->vertices, vertex_bytes);
+    GSPGPU_FlushDataCache(m->indices, index_bytes);
+    m->index_count = index_count;
+    return (n2o_mesh)slot;
+}
+
+void rd_mesh_destroy(n2o_mesh mesh)
+{
+    if (!mesh || mesh >= MAX_MESHES || !rd.meshes[mesh].vertices)
+        return;
+    wait_for_gpu();
+    linearFree(rd.meshes[mesh].vertices);
+    linearFree(rd.meshes[mesh].indices);
+    rd.meshes[mesh] = (gpu_mesh){ 0 };
+}
+
+/* The console misreads the mip levels of a non-square ETC1 texture below a short side of 16 (the
+ * emulator does not), so sampling stops there. ETC1A4 and square textures are fine. */
+static int sampled_mip_limit(const C3D_Tex* t)
+{
+    if (t->fmt != GPU_ETC1 || t->width == t->height)
+        return t->maxLevel;
+    const unsigned side = t->width < t->height ? t->width : t->height;
+    int limit = 0;
+    while (limit < t->maxLevel && side >> (limit + 1) >= 16u)
+        limit++;
+    return limit;
+}
+
+n2o_texture rd_texture_create(const void* blob, uint32_t size, bool repeat)
+{
+    uint32_t slot = 1;
+    while (slot < MAX_TEXTURES && rd.textures[slot].data)
+        slot++;
+    if (slot == MAX_TEXTURES || !blob || !linear_room(size, "texture"))
+        return 0;
+    C3D_Tex* t = &rd.textures[slot];
+    Tex3DS_Texture info = Tex3DS_TextureImport(blob, size, t, NULL, false);
+    if (!info) {
+        memset(t, 0, sizeof *t);
+        return 0;
+    }
+    Tex3DS_TextureFree(info);
+    C3D_TexFlush(t);
+    const GPU_TEXTURE_WRAP_PARAM wrap = repeat ? GPU_REPEAT : GPU_CLAMP_TO_EDGE;
+    C3D_TexSetFilter(t, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetFilterMipmap(t, GPU_LINEAR);
+    C3D_TexSetWrap(t, wrap, wrap);
+    t->maxLevel = (u8)sampled_mip_limit(t);
+    return (n2o_texture)slot;
+}
+
+void rd_texture_destroy(n2o_texture texture)
+{
+    if (!texture || texture >= MAX_TEXTURES || !rd.textures[texture].data)
+        return;
+    wait_for_gpu();
+    C3D_TexDelete(&rd.textures[texture]);
+    memset(&rd.textures[texture], 0, sizeof rd.textures[texture]);
+}
+
+n2o_mesh rd_mesh_dynamic(const n2o_vertex* vertices, uint32_t vertex_count,
+                         const uint16_t* indices, uint32_t index_count)
+{
+    if (!rd.in_frame || !vertex_count || !index_count || rd.dynamic_count == MAX_DYNAMIC ||
+        vertex_count > N2O_MAX_DYNAMIC_VERTICES - rd.dynamic_vertex_count ||
+        index_count > N2O_MAX_DYNAMIC_INDICES - rd.dynamic_index_count)
+        return 0;
+    gpu_mesh* m = &rd.dynamic[rd.dynamic_count];
+    m->vertices = rd.dynamic_vertices + rd.dynamic_vertex_count;
+    m->indices = rd.dynamic_indices + rd.dynamic_index_count;
+    m->index_count = index_count;
+    memcpy(m->vertices, vertices, vertex_count * sizeof *vertices);
+    memcpy(m->indices, indices, index_count * sizeof *indices);
+    rd.dynamic_vertex_count += vertex_count;
+    rd.dynamic_index_count += index_count;
+    return (n2o_mesh)(DYNAMIC_FLAG | rd.dynamic_count++);
+}
+
+/* ---- recording one eye ---- */
+
+static void set_uniform(int at, float x, float y, float z, float w)
+{
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, at, x, y, z, w);
+}
+
+static void set_viewport(const int v[4])
+{
+    /* The panel is mounted sideways: framebuffer x runs up the screen, y from right to left. */
+    if (v[2] <= 0)
+        C3D_SetViewport(0, 0, SCREEN_H, SCREEN_W);
+    else
+        C3D_SetViewport((u32)(SCREEN_H - v[1] - v[3]), (u32)(SCREEN_W - v[0] - v[2]), (u32)v[3], (u32)v[2]);
+}
+
+/* Clip space for the sideways panel: clip.x = screen up, clip.y = -(screen right). Depth runs from
+ * -1 at z_near to 0 at z_far, which citro3d's depth map turns into 1 .. 0 (nearer is greater).
+ *
+ * disparity: this eye's horizontal shift, as a fraction of half the viewport's width, of a point
+ * infinitely far away. A point at `convergence` does not shift. That is an off-axis pair of cameras
+ * whose separation is given in pixels, so a change of field of view cannot blow it up. */
+static void set_view(const n2o_view* v, float disparity)
+{
+    const int w = v->viewport[2] > 0 ? v->viewport[2] : SCREEN_W;
+    const int h = v->viewport[2] > 0 ? v->viewport[3] : SCREEN_H;
+    const float sy = 1.0f / v->tan_half_fov_y, sx = sy * (float)h / (float)w;
+    const float n = v->z_near, f = v->z_far, d = 1.0f / (f - n);
+    set_viewport(v->viewport);
+    set_uniform(rd.u.proj + 0, 0.0f, sy, 0.0f, 0.0f);
+    set_uniform(rd.u.proj + 1, -sx, 0.0f, -disparity, disparity * v->convergence);
+    set_uniform(rd.u.proj + 2, 0.0f, 0.0f, n * d, -n * f * d);
+    set_uniform(rd.u.proj + 3, 0.0f, 0.0f, 1.0f, 0.0f);
+
+    for (int i = 0; i < 3; i++) {               /* lights go to eye space, where the normals are */
+        const float* l = v->light_dir[i];
+        const float (*m)[4] = v->view.m;
+        set_uniform(rd.u.light_dir + i, m[0][0] * l[0] + m[0][1] * l[1] + m[0][2] * l[2],
+                    m[1][0] * l[0] + m[1][1] * l[1] + m[1][2] * l[2],
+                    m[2][0] * l[0] + m[2][1] * l[1] + m[2][2] * l[2], 0.0f);
+        set_uniform(rd.u.light_color + i, v->light_color[i][0], v->light_color[i][1], v->light_color[i][2], 0.0f);
+    }
+    set_uniform(rd.u.ambient, v->ambient[0], v->ambient[1], v->ambient[2], 0.0f);
+    set_uniform(rd.u.far_color, v->far_color[0], v->far_color[1], v->far_color[2], 0.0f);
+    set_uniform(rd.u.fade, v->fade_a, v->fade_b, n, 0.0f);
+    set_uniform(rd.u.tube_fade, v->tube_fade[0], v->tube_fade[1], v->tube_fade[2], v->tube_fade[3]);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+}
+
+/* The virtual 320x240 screen, y down, centred. Depth sits inside [-1,0]: 0 is a clip plane. */
+static void set_view_2d(void)
+{
+    static const int whole[4] = { 0, 0, 0, 0 };
+    set_viewport(whole);
+    set_uniform(rd.u.proj + 0, 0.0f, -2.0f / (float)SCREEN_H, 0.0f, 1.0f);
+    set_uniform(rd.u.proj + 1, -2.0f / (float)SCREEN_W, 0.0f, 0.0f, 320.0f / (float)SCREEN_W);
+    set_uniform(rd.u.proj + 2, 0.0f, 0.0f, 0.0f, -0.5f);
+    set_uniform(rd.u.proj + 3, 0.0f, 0.0f, 0.0f, 1.0f);
+}
+
+static float snap16(float v)                    /* to a multiple of 16, exact in the shader's 24 bits */
+{
+    const float big = 201326592.0f;             /* 1.5 * 2^27: one unit in the last place is 16 */
+    return (v + big) - big;
+}
+
+static void set_model(const draw_pass* pass, const n2o_draw* draw)
+{
+    if (bound.model_of && !memcmp(&bound.model_of->model, &draw->model, sizeof draw->model))
+        return;
+    bound.model_of = draw;
+    n2o_mat34 mv = draw->model;
+    n2o_vec3 origin = { 0.0f, 0.0f, 0.0f };
+    if (!pass->flat) {
+        mv = n2o_mat_mul(&pass->view.view, &draw->model);
+        const float (*m)[4] = mv.m;
+        const float scale2 = m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[0][2] * m[0][2];
+        if (scale2 > 0.0f) {                    /* the eye in model space; any origin is correct */
+            const float k = -1.0f / scale2;
+            origin = n2o_v3(snap16((m[0][0] * m[0][3] + m[1][0] * m[1][3] + m[2][0] * m[2][3]) * k),
+                            snap16((m[0][1] * m[0][3] + m[1][1] * m[1][3] + m[2][1] * m[2][3]) * k),
+                            snap16((m[0][2] * m[0][3] + m[1][2] * m[1][3] + m[2][2] * m[2][3]) * k));
+            const n2o_vec3 t = n2o_mat_point(&mv, origin);
+            mv.m[0][3] = t.x; mv.m[1][3] = t.y; mv.m[2][3] = t.z;
+        }
+    }
+    for (int i = 0; i < 3; i++)
+        set_uniform(rd.u.mv + i, mv.m[i][0], mv.m[i][1], mv.m[i][2], mv.m[i][3]);
+    set_uniform(rd.u.origin, origin.x, origin.y, origin.z, 0.0f);
+}
+
+static void set_blend(int blend, bool flat)
+{
+    if (blend == bound.blend)
+        return;
+    bound.blend = blend;
+    const bool opaque = blend <= N2O_BLEND_CUTOUT;
+    if (flat)
+        C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    else
+        C3D_DepthTest(true, GPU_GEQUAL, opaque ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
+    if (blend == N2O_BLEND_CUTOUT)
+        C3D_AlphaTest(true, GPU_GEQUAL, 128);
+    else                                        /* the console can draw alpha 0 as solid when blending */
+        C3D_AlphaTest(!opaque, GPU_GREATER, 0);
+    const GPU_BLENDEQUATION equation = blend == N2O_BLEND_SUB ? GPU_BLEND_REVERSE_SUBTRACT : GPU_BLEND_ADD;
+    const bool over = blend == N2O_BLEND_MIX || blend == N2O_BLEND_ALPHA;
+    const GPU_BLENDFACTOR src = opaque ? GPU_ONE : GPU_SRC_ALPHA;
+    const GPU_BLENDFACTOR dst = opaque ? GPU_ZERO : over ? GPU_ONE_MINUS_SRC_ALPHA : GPU_ONE;
+    C3D_AlphaBlend(equation, GPU_BLEND_ADD, src, dst, GPU_ONE, GPU_ZERO);
+
+    /* MIX draws half of the source and ADD_QUARTER a quarter: a second stage, because the first one's
+     * alpha saturates and the fraction is taken after that. */
+    const u32 weight = blend == N2O_BLEND_MIX ? 128u : blend == N2O_BLEND_ADD_QUARTER ? 64u : 255u;
+    C3D_TexEnv* env = C3D_GetTexEnv(1);
+    C3D_TexEnvInit(env);
+    if (weight != 255u) {
+        C3D_TexEnvSrc(env, C3D_Alpha, GPU_PREVIOUS, GPU_CONSTANT, GPU_CONSTANT);
+        C3D_TexEnvFunc(env, C3D_Alpha, GPU_MODULATE);
+        C3D_TexEnvColor(env, weight << 24);
+    }
+}
+
+static void set_texture(int texture)
+{
+    if (texture == bound.texture)
+        return;
+    if ((texture != 0) != (bound.texture > 0) || bound.texture < 0) {
+        C3D_TexEnv* env = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env);
+        if (texture) {                          /* texel * colour * 2 */
+            C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+            C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_2);
+        } else {
+            C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+        }
+    }
+    bound.texture = texture;
+    if (texture)
+        C3D_TexBind(0, &rd.textures[texture]);
+}
+
+static void set_flag(int at, int* now, bool on)
+{
+    if (*now != (int)on) {
+        *now = on;
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER, at, on);
+    }
+}
+
+static const gpu_mesh* find_mesh(n2o_mesh mesh)
+{
+    if (mesh & DYNAMIC_FLAG)
+        return (mesh & ~DYNAMIC_FLAG) < rd.dynamic_count ? &rd.dynamic[mesh & ~DYNAMIC_FLAG] : NULL;
+    return mesh && mesh < MAX_MESHES && rd.meshes[mesh].vertices ? &rd.meshes[mesh] : NULL;
+}
+
+static void record_draw(const draw_pass* pass, const n2o_draw* d)
+{
+    const gpu_mesh* mesh = find_mesh(d->mesh);
+    if (!mesh || !d->index_count || d->blend >= N2O_BLEND_COUNT || d->first_index > mesh->index_count ||
+        d->index_count > mesh->index_count - d->first_index || gpuCmdBufSize - gpuCmdBufOffset < COMMAND_RESERVE) {
+        rd.totals.dropped++;
+        return;
+    }
+    set_model(pass, d);
+    set_blend(d->blend, pass->flat);
+    set_texture(d->texture < MAX_TEXTURES && rd.textures[d->texture].data ? d->texture : 0);
+    const int flags = pass->flat ? 0 : d->flags & N2O_DRAW_FADE_TUBE ? N2O_DRAW_FADE_TUBE : d->flags;
+    set_flag(rd.u.lit, &bound.lit, flags & N2O_DRAW_LIT);
+    set_flag(rd.u.faded, &bound.faded, flags & N2O_DRAW_FADE);
+    set_flag(rd.u.in_tube, &bound.in_tube, flags & N2O_DRAW_FADE_TUBE);
+    if (flags & N2O_DRAW_FADE_TUBE && !(d->path == bound.path)) {       /* true for the initial NaN too */
+        bound.path = d->path;
+        set_uniform(rd.u.ring, 1.0f, 128.0f, 1.0f / 127.0f, d->path);
+    }
+
+    /* PICA names the winding it culls as counter-clockwise only; clockwise is the front here. */
+    const int cull = pass->flat || d->flags & N2O_DRAW_TWO_SIDED ? GPU_CULL_NONE : GPU_CULL_FRONT_CCW;
+    if (cull != bound.cull) {
+        bound.cull = cull;
+        C3D_CullFace((GPU_CULLMODE)cull);
+    }
+    if (memcmp(d->color, bound.tint, sizeof bound.tint)) {
+        memcpy(bound.tint, d->color, sizeof bound.tint);
+        set_uniform(rd.u.tint, d->color[0], d->color[1], d->color[2], d->color[3]);
+    }
+    if (mesh != bound.mesh) {
+        bound.mesh = mesh;
+        C3D_BufInfo* buffers = C3D_GetBufInfo();    /* every time: the getter is what marks it dirty */
+        BufInfo_Init(buffers);
+        BufInfo_Add(buffers, mesh->vertices, sizeof *mesh->vertices, 4, 0x3210);
+    }
+    C3D_DrawElements(GPU_TRIANGLES, (int)d->index_count, C3D_UNSIGNED_SHORT, mesh->indices + d->first_index);
+    rd.totals.draws++;
+    rd.totals.vertices += d->index_count;
+}
+
+static void record_eye(int eye, float disparity)
+{
+    C3D_RenderTargetClear(rd.target[eye], C3D_CLEAR_ALL, rd.clear_color, 0);
+    C3D_FrameDrawOn(rd.target[eye]);
+    for (uint32_t p = 0; p < rd.pass_count; p++) {
+        const draw_pass* pass = &rd.passes[p];
+        bound.model_of = NULL;
+        bound.blend = -1;
+        if (pass->flat) {
+            set_view_2d();
+            for (uint32_t i = 0; i < pass->count; i++)
+                record_draw(pass, &pass->draws[i]);
+            continue;
+        }
+        set_view(&pass->view, pass->view.convergence > 0.0f ? disparity : 0.0f);
+        /* Solid surfaces first, whatever the list's order; blended ones keep theirs. */
+        bool blended = false;
+        for (uint32_t i = 0; i < pass->count; i++) {
+            if (pass->draws[i].blend <= N2O_BLEND_CUTOUT)
+                record_draw(pass, &pass->draws[i]);
+            else
+                blended = true;
+        }
+        for (uint32_t i = 0; blended && i < pass->count; i++)
+            if (pass->draws[i].blend > N2O_BLEND_CUTOUT)
+                record_draw(pass, &pass->draws[i]);
+    }
+}
+
+/* ---- the frame ---- */
+
+static u32 color_byte(float v) { return (u32)(n2o_clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
+
+void rd_frame_begin(const float clear_color[3])
+{
+    const u64 before = svcGetSystemTick();
+    C3D_FrameBegin(0);                          /* waits for the GPU, so the dynamic buffer is ours again */
+    rd.totals.wait_ticks += svcGetSystemTick() - before;
+    rd.totals.gpu_us += (uint32_t)(C3D_GetDrawingTime() * 1000.0f);
+    rd.in_frame = true;
+    rd.clear_color = color_byte(clear_color[0]) << 24 | color_byte(clear_color[1]) << 16 |
+                     color_byte(clear_color[2]) << 8 | 0xFFu;
+    rd.pass_count = rd.dynamic_count = rd.dynamic_vertex_count = rd.dynamic_index_count = 0;
+}
+
+static void add_pass(const n2o_view* view, const n2o_draw* draws, uint32_t count)
+{
+    if (!rd.in_frame || !count)
+        return;
+    if (rd.pass_count == MAX_PASSES) {
+        rd.totals.dropped += count;
+        return;
+    }
+    draw_pass* p = &rd.passes[rd.pass_count++];
+    p->flat = !view;
+    p->draws = draws;
+    p->count = count;
+    if (view)
+        p->view = *view;
+}
+
+void rd_draw_3d(const n2o_view* view, const n2o_draw* draws, uint32_t count) { add_pass(view, draws, count); }
+void rd_draw_2d(const n2o_draw* draws, uint32_t count) { add_pass(NULL, draws, count); }
+
+void rd_frame_end(void)
+{
+    if (!rd.in_frame)
+        return;
+#if N2O_HW_STEREO                               /* nobody can move the appliance's slider */
+    float slider = depth_factor;
+#else
+    float slider = osGet3DSliderState() * depth_factor;
+#endif
+    if (!(slider > 0.02f))                      /* also catches the emulator's NaN */
+        slider = 0.0f;
+    else if (slider > 2.0f)                     /* the depth setting may go past the slider's top */
+        slider = 2.0f;
+    const bool stereo = slider > 0.0f;
+    if (stereo != rd.stereo) {
+        rd.stereo = stereo;
+        gfxSet3D(stereo);
+    }
+    if (rd.dynamic_count) {
+        GSPGPU_FlushDataCache(rd.dynamic_vertices, rd.dynamic_vertex_count * sizeof *rd.dynamic_vertices);
+        GSPGPU_FlushDataCache(rd.dynamic_indices, rd.dynamic_index_count * sizeof *rd.dynamic_indices);
+    }
+    if (rd.dynamic_vertex_count > rd.totals.dynamic_vertices_peak)
+        rd.totals.dynamic_vertices_peak = rd.dynamic_vertex_count;
+
+    memset(&bound, 0xFF, sizeof bound);         /* nothing is known: every field reads as "set it" */
+    bound.model_of = NULL;
+    bound.mesh = NULL;
+    C3D_BindProgram(&rd.program);
+    C3D_SetAttrInfo(&rd.attributes);
+
+    /* Far things go behind the glass: the left eye sees them further left. */
+    const float disparity = slider * STEREO_FAR_PIXELS / (float)SCREEN_W;
+    record_eye(0, stereo ? -disparity : 0.0f);
+    if (stereo)
+        record_eye(1, disparity);
+
+    rd.totals.eyes = stereo ? 2 : 1;
+    rd.totals.command_words = COMMAND_BYTES / 4u;
+    C3D_FrameEnd(0);
+    const uint32_t used = (uint32_t)(C3D_GetCmdBufUsage() * (float)(COMMAND_BYTES / 4u));
+    if (used > rd.totals.command_words_peak)
+        rd.totals.command_words_peak = used;
+    rd.in_frame = false;
+    rd.gpu_busy = true;
+}
+
+void rd_c3d_stats(rd_c3d_totals* out)
+{
+    *out = rd.totals;
+    memset(&rd.totals, 0, sizeof rd.totals);
+}
+
+/* ---- tests ---- */
+
+static bool capture_eye(int eye, const char* path)
+{
+    const u32 bytes = SCREEN_W * SCREEN_H * 3;
+    u8* raw = linearAlloc(bytes);
+    u8* row = malloc(SCREEN_W * 3);
+    FILE* file = raw && row ? fopen(path, "wb") : NULL;
+    bool ok = file != NULL;
+    if (ok) {
+        const u32 dim = GX_BUFFER_DIM(SCREEN_H, SCREEN_W);
+        GSPGPU_FlushDataCache(raw, bytes);
+        C3D_SyncDisplayTransfer(rd.target[eye]->frameBuf.colorBuf, dim, (u32*)(void*)raw, dim, TRANSFER_FLAGS);
+        GSPGPU_InvalidateDataCache(raw, bytes);
+        ok = fprintf(file, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H) > 0;
+        for (int y = 0; ok && y < SCREEN_H; y++) {
+            for (int x = 0; x < SCREEN_W; x++) {        /* columns, bottom pixel first, stored B G R */
+                const u8* p = raw + 3 * (x * SCREEN_H + (SCREEN_H - 1 - y));
+                row[3 * x] = p[2]; row[3 * x + 1] = p[1]; row[3 * x + 2] = p[0];
+            }
+            ok = fwrite(row, 3, SCREEN_W, file) == SCREEN_W;
+        }
+    }
+    if (file && fclose(file) != 0)
+        ok = false;
+    free(row);
+    linearFree(raw);
+    return ok;
+}
+
+bool rd_capture(const char* path)
+{
+    if (!rd.ready || rd.in_frame || !path)
+        return false;
+    wait_for_gpu();
+    char right[256];
+    snprintf(right, sizeof right, "%s.right.ppm", path);
+    return capture_eye(0, path) && (!rd.stereo || capture_eye(1, right));
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "provisional": true,
+  "captured": null,
+  "capture_note": "STATIC SEED, NOT A PROFILE. Classified by reading src/mods and applying AGENTS.md section 2's 256-times-per-frame criterion. To promote: take a real capture, summarise it in the capture_note with console/CPU, scene, mods and options, set provisional=false and captured to its date, and re-derive the seed from it.",
+  "seed": [
+    {
+      "file": "n2o_reactive_plugin.c",
+      "symbols": ["n2o_reactive_follow"],
+      "why": "once per audio sample (44.1 kHz, about 736 per guest vblank), per tap"
+    },
+    {
+      "file": "n2o_reactive_plugin.c",
+      "symbols": ["n2o_reactive_drawotag", "n2o_restore_packets"],
+      "why": "walks the frame's GPU packet list and its edit list (up to 20000 packets, 32768 edits)"
+    },
+    {
+      "file": "n2o_tubes_plugin.c",
+      "symbols": ["n2o_tubes_vblank"],
+      "why": "480 guest byte reads every vblank while custom enemy tables are mounted"
+    }
+  ]
+}

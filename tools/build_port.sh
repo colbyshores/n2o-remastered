@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# build_port.sh -- build the native port (SPEC.md). Separate from tools/build.sh, the recompiled game.
+#   tools/build_port.sh doctor     what is installed, what is missing, and which step needs it
+#   tools/build_port.sh disc       check your disc and lay it out as disc/n2o.cue (N2O_DISC=/path/to/game.cue)
+#   tools/build_port.sh assets     convert the disc into build-assets/, for each target that is out of date
+#   tools/build_port.sh linux      build-linux/n2o
+#   tools/build_port.sh 3ds        build-3ds/n2o.3dsx
+#   tools/build_port.sh cia        build-3ds/n2o.cia
+#   tools/build_port.sh hw         build-3ds-hw/n2o.3dsx: runs by itself on a console, then leaves its log
+#                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1)
+#   tools/build_port.sh test       core, audio and Linux renderer tests
+#   tools/build_port.sh test-game  game rules against the original code (slow the first time)
+#   tools/build_port.sh emulator   run the 3DS build in Mandarine, off screen (more options: n2o_3ds/tools/emurun.sh)
+#   tools/build_port.sh all        checks, disc, assets, test, linux, 3ds
+# Settings: N2O_ART=plain|hd  original art enlarged (default), or upscaled with Real-ESRGAN (needs a Vulkan GPU)
+#           N2O_JOBS=4        parallel jobs; everything runs at low priority
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export N2O_JOBS=${N2O_JOBS:-4}
+PY=${PYTHON:-python3}
+ART=${N2O_ART:-plain}
+DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
+TARGETS="linux 3ds-256 3ds-512"
+low() { nice -n 15 "$@"; }
+step() { echo "=== $(date +%T) $*"; }
+
+build_doctor() {
+	local missing=0
+	need() { # STEP NAME COMMAND...
+		local steps=$1 name=$2; shift 2
+		if "$@" >/dev/null 2>&1; then printf 'ok       %-26s %s\n' "$name" "$steps"
+		else printf 'MISSING  %-26s needed for: %s\n' "$name" "$steps"; missing=1; fi
+	}
+	need "everything" "C compiler, make" sh -c 'cc --version && make --version'
+	need "everything" "Python 3.11+" "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))'
+	need "assets" "Python numpy, Pillow" "$PY" -c 'import numpy, PIL'
+	need "assets" "Python capstone" "$PY" -c 'import capstone'
+	need "assets" "ffmpeg" ffmpeg -version
+	need "assets (3DS), 3ds, cia" "devkitPro tex3ds" test -x "$DEVKITPRO/tools/bin/tex3ds"
+	need "3ds, cia" "devkitARM, libctru, citro3d" sh -c "test -x $DEVKITPRO/devkitARM/bin/arm-none-eabi-gcc && test -f $DEVKITPRO/libctru/lib/libcitro3d.a"
+	need "linux, test" "SDL3" pkg-config --exists sdl3
+	need "linux, test" "Vulkan 1.3 headers" pkg-config --exists 'vulkan >= 1.3'
+	need "linux, test" "glslangValidator" glslangValidator --version
+	need "test" "Vulkan validation layer" sh -c 'ls /usr/share/vulkan/explicit_layer.d/*validation*.json /etc/vulkan/explicit_layer.d/*validation*.json 2>/dev/null | grep -q .'
+	need "cia" "makerom" test -x "${MAKEROM:-../forsaken/tools/makerom}"
+	need "cia" "bannertool" test -x "${BANNERTOOL:-../forsaken/tools/bannertool}"
+	need "emulator" "Mandarine" test -x "${MANDARINE:-../mandarine.AppImage}"
+	need "emulator" "Xvfb, xdpyinfo" sh -c 'command -v Xvfb && command -v xdpyinfo'
+	need "assets, test-game" "disc/n2o.cue" test -f disc/n2o.cue
+	[ "$missing" = 0 ] && echo "PASS: nothing missing" || echo "Some steps will not work. See README.md."
+}
+
+build_disc() {
+	if [ -n "${N2O_DISC:-}" ]; then
+		low "$PY" psxrecomp/tools/prepare_disc.py --config game.toml --project-root . "$N2O_DISC"
+	elif [ -f disc/n2o.cue ]; then echo "disc/n2o.cue is already there"
+	else echo "Set N2O_DISC to your own USA disc's .cue"; return 1; fi
+}
+
+# What a converted pack depends on: the converter, the table list, the art choice and the disc.
+assets_key() {
+	{ echo "$ART"; cat tools/assets/*.py tools/assets/*.c tools/trm/*.py n2o_core/src/game/tables.py disc/n2o.cue
+	  stat -c '%s %Y' disc/*.bin; } | sha256sum | cut -d' ' -f1
+}
+build_assets() {
+	[ -f disc/n2o.cue ] || build_disc
+	case $ART in plain) local art=() ;; hd) local art=(--hd) ;; *) echo "N2O_ART is plain or hd"; return 2 ;; esac
+	local key target out
+	key=$(assets_key)
+	for target in $TARGETS; do
+		out=build-assets/$target
+		if [ -f "$out/n2o.pak" ] && [ "$(cat "$out/made-from" 2>/dev/null)" = "$key" ]; then
+			echo "$out is up to date ($ART art)"; continue
+		fi
+		step "$out ($ART art)"
+		rm -f "$out/made-from"
+		low "$PY" tools/assets/n2o_convert.py --disc disc/n2o.cue --target "$target" --out "$out" "${art[@]}"
+		low "$PY" tools/assets/n2o_convert.py --check --target "$target" --out "$out"
+		echo "$key" >"$out/made-from"
+	done
+}
+
+build_test() {
+	mkdir -p build-test
+	low "${CC:-cc}" -std=gnu11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+		-Wall -Wextra -Werror -Wdouble-promotion -In2o_core/include \
+		n2o_core/tests/test_core.c n2o_core/src/math.c n2o_core/src/pack.c n2o_core/src/tube.c \
+		-o build-test/test_core -lm
+	build-test/test_core
+	low "$PY" tools/assets/test_convert.py
+	low n2o_core/tests/audio/run.sh
+	low make -C n2o_linux -j"$N2O_JOBS" test
+}
+build_test_game() { low n2o_core/tests/game/run.sh; }
+build_linux() { low make -C n2o_linux -j"$N2O_JOBS"; }
+build_3ds() { low make -C n2o_3ds -j"$N2O_JOBS"; }
+build_cia() { low make -C n2o_3ds -j"$N2O_JOBS" cia; }
+build_hw() { low make -C n2o_3ds -j"$N2O_JOBS" HW=1 OUT="$PWD/build-3ds-hw"; }
+build_emulator() { low n2o_3ds/tools/emurun.sh "$@"; }
+build_checks() { tools/perf/check.sh --quick; }
+build_all() { for s in checks disc assets test linux 3ds; do step "$s"; "build_$s"; done; step done; }
+
+command=${1:-help}; shift || true
+case $command in
+doctor | disc | assets | linux | 3ds | cia | hw | test | emulator | all) "build_$command" "$@" ;;
+test-game) build_test_game ;;
+*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

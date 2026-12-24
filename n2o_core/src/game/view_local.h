@@ -1,0 +1,202 @@
+/* Module 6, private to view*.c, place.c, walls.c, effects.c, hud.c and app.c. */
+#ifndef N2O_GAME_VIEW_LOCAL_H
+#define N2O_GAME_VIEW_LOCAL_H
+
+#include "n2o/game/events.h"
+#include "n2o/game/path.h"
+#include "n2o/game/view.h"
+
+/* ---------------------------------------------------------------- art: view_art.c */
+
+#define ART_MODELS 147
+#define ART_IMAGES 320
+#define ART_TEXTURES 512
+#define ART_GROUPS 24                       /* parts of a model that move by themselves, view_anim.c */
+
+typedef struct art_line { n2o_vec3 a, b; uint32_t ca, cb; uint8_t group_a, group_b, blend; bool fades; } art_line;
+
+typedef struct art_model {
+    n2o_mesh mesh;
+    uint16_t vertex_count, range_count;
+    uint32_t index_count;
+    const n2o_model_range *ranges;          /* in the pack */
+    const n2o_vertex *vertices;
+    const uint16_t *indices;
+    uint32_t sprites;                       /* bit r: range r is pictures that face the camera */
+    float radius;
+    struct art_line *lines;                 /* its one-pixel lines, which the mesh holds as ribbons too thin to be seen far away */
+    int line_count;
+    const uint8_t *group;                   /* per vertex: 0 = fixed, else 1 + number of the moving part; NULL: none move */
+} art_model;
+
+struct n2o_art {
+    const n2o_pack *pack;
+    art_model model[ART_MODELS];
+    const n2o_image_ref *image;
+    int image_count;
+    n2o_texture texture[ART_TEXTURES];
+    bool wall_texture[ART_TEXTURES];        /* belongs to the level, freed with it */
+    const n2o_image_ref *wall;              /* of the level, [256] */
+    n2o_tube tube;
+    uint8_t moving[N2O_SEGMENTS_MAX];       /* 1: this segment's panels are made anew each frame (walls.c) */
+    bool level_ready;
+};
+extern n2o_art n2o_the_art;
+
+/* 0: by the size of the screen. 1, 2 or 4: how finely walls are cut (SPEC.md 5.6). For app.c and tests. */
+extern int n2o_wall_detail;
+
+/* ---------------------------------------------------------------- moving parts of models: view_anim.c */
+
+typedef struct { float x, y, z; } anim_move;        /* model axes, y up */
+/* Which vertex belongs to which part; called once per model after loading. `out` has vertex_count bytes. False: nothing
+ * of this model moves. */
+bool n2o_anim_groups(int model, const n2o_vertex *vertices, uint32_t count, uint8_t *out);
+/* Where the parts are now. `clock`: steps of the game, `timer`: the object's own. Returns how much the body bobs (units
+ * down), and false in *moves when the model stands as it was made. */
+float n2o_anim_pose(int model, float clock, float timer, anim_move out[ART_GROUPS], bool *moves);
+
+/* ---------------------------------------------------------------- one view being built: view.c */
+
+#define VIEW_VERTICES 6800                  /* of N2O_MAX_DYNAMIC_VERTICES; the rest is for the flat list */
+#define VIEW_INDICES 21000
+#define VIEW_SHAPES 4096
+#define VIEW_KEYS 48
+#define VIEW_BEHIND 4                       /* rings drawn behind the camera's own, at most */
+#define VIEW_FAR 14080.0f                   /* 0x3700: the original draws nothing beyond it */
+
+typedef struct view_ctx {
+    const n2o_game *before, *now;
+    float t;
+    int view;
+    n2o_scene *out;
+    uint32_t first;                         /* this view's first entry of out->world */
+    float clock;                            /* steps, between the two states */
+    float h;                                /* projection: pixels of 240 at distance 1 */
+    float cam_z;                            /* along the tube, near now's camera */
+    int segment;                            /* the ring at or behind the camera, and how far past it */
+    float fraction;
+    int behind;                             /* rings to draw before that one: the eye stands behind the camera's place */
+    n2o_vec3 origin;                        /* everything handed to the renderer is relative to this point */
+    n2o_vec3 eye, right, up, fwd;           /* of the camera, relative to origin */
+    float fade[4];                          /* of the tube, as n2o_view.tube_fade */
+    n2o_outline moving_outline[16];         /* cross-sections now, when they move */
+    bool shapes_move;
+} view_ctx;
+
+/* The two states, seen from the camera's lap. */
+n2o_frame n2o_ctx_path(const view_ctx *c, float z);                             /* relative to c->origin */
+/* On the rounded wall at (z, lane), `height` units towards the axis. up: away from the wall. */
+n2o_frame n2o_ctx_place(const view_ctx *c, float z, float lane, float height);
+/* The outline of shape s now. */
+const n2o_outline *n2o_ctx_outline(const view_ctx *c, int s);
+static inline float n2o_ctx_depth(const view_ctx *c, n2o_vec3 p) { return n2o_dot(n2o_sub(p, c->eye), c->fwd); }
+
+static inline float n2o_wrap_lane(float lane) { return lane < 0.0f ? lane + 4096.0f : lane >= 4096.0f ? lane - 4096.0f : lane; }
+
+/* A value of 16 bits between two steps, the short way; now's when it jumped. */
+float n2o_mix16(int before, int now, float t, int most);
+
+/* sin and cos from a table; angles in turns / 4096, any size. */
+float n2o_fast_sin(float angle);
+static inline float n2o_fast_cos(float angle) { return n2o_fast_sin(angle + 1024.0f); }
+
+/* Local axes as the original's effects have them: x and z turned half round against the tube, y down. */
+static inline n2o_vec3 n2o_local(const n2o_frame *f, float x, float y, float z)
+{
+    return n2o_v3(f->pos.x + f->right.x * x - f->up.x * y + f->fwd.x * z, f->pos.y + f->right.y * x - f->up.y * y + f->fwd.y * z,
+                  f->pos.z + f->right.z * x - f->up.z * y + f->fwd.z * z);
+}
+/* The original's rotations of a frame, angles in 4096ths, as if multiplied from the right. */
+n2o_frame n2o_turn_x(n2o_frame f, float angle);
+n2o_frame n2o_turn_y_axis(n2o_frame f, float angle);
+n2o_frame n2o_turn_z(n2o_frame f, float angle);
+
+/* ---- shapes made each frame: view_shape.c. Colours are the original's words, 0xBBGGRR, 0x80 = unchanged picture. */
+void n2o_draw_quad(view_ctx *c, const n2o_vec3 p[4], const art_part *part, const uint32_t color[4], n2o_blend blend);  /* Z order */
+n2o_vertex *n2o_shape_grid(int n, n2o_texture texture, n2o_blend blend);     /* (n + 1)^2 vertices for the caller to fill */
+void n2o_draw_quad_uv(view_ctx *c, const n2o_vec3 p[4], n2o_texture texture, const float u[4], const float v[4], uint32_t color, n2o_blend blend);
+void n2o_draw_triangle(view_ctx *c, const n2o_vec3 p[3], const uint32_t color[3], n2o_blend blend);
+void n2o_draw_line(view_ctx *c, n2o_vec3 a, n2o_vec3 b, uint32_t ca, uint32_t cb);      /* one pixel wide, added */
+void n2o_draw_line_as(view_ctx *c, n2o_vec3 a, n2o_vec3 b, uint32_t ca, uint32_t cb, n2o_blend blend);
+/* A picture facing the camera; half sizes in units. */
+void n2o_draw_sprite(view_ctx *c, n2o_vec3 at, float half_w, float half_h, const art_part *part, uint32_t color, n2o_blend blend);
+/* The original's sprites are `size / depth` pixels large, `most` at the most (0: no limit). */
+void n2o_draw_spark(view_ctx *c, n2o_vec3 at, float size, float most, int image, uint32_t color);
+uint32_t n2o_gray(float v);                 /* 0-255 -> 0xVVVVVV */
+uint32_t n2o_rgb(float r, float g, float b);
+
+void n2o_shapes_begin(const view_ctx *c);
+void n2o_shapes_walls(void);                /* from here on the part of the budget kept for the walls may be used */
+void n2o_shapes_clear(void);                /* a new frame */
+void n2o_shapes_end(view_ctx *c);           /* hands them over and adds their draws */
+uint32_t n2o_shapes_sent(void);             /* vertices given to the renderer since n2o_scene_clear */
+
+/* ---- models */
+typedef struct {
+    float scale[3];                         /* x, y (up), z of the model; 0: 1 */
+    const float *color;                     /* NULL: unchanged */
+    const anim_move *move;                  /* parts that moved; needs dynamic vertices */
+    uint8_t part;                           /* MODEL_* */
+} model_look;
+enum { MODEL_ALL, MODEL_SOLID, MODEL_BLENDED };
+void n2o_draw_model(view_ctx *c, int model, const n2o_frame *f, const model_look *look);
+/* 80056CEC: its triangles vanish one after another; triangle n is gone when start + n * step reaches 128. */
+void n2o_draw_exploding(view_ctx *c, int model, const n2o_frame *f, const model_look *look, uint32_t color, float step, float start);
+/* Its triangles fly apart (types 45 and 47). */
+void n2o_draw_shattered(view_ctx *c, int model, const n2o_frame *f, float distance, float strength);
+
+/* ---- parts of a view */
+void n2o_draw_objects(view_ctx *c);                                             /* place.c */
+void n2o_draw_ship(view_ctx *c, int who);
+/* A frame at (z, lane), `height` above the wall, turned as objects with these flags are (place.c). */
+n2o_frame n2o_stand(view_ctx *c, float z, float lane, float height, uint16_t flags, float timer, float state);
+void n2o_draw_glow(view_ctx *c, n2o_vec3 at, float fade, bool cold);            /* 800527B4, a lens flare; fade 0-4096 */
+void n2o_draw_effects(view_ctx *c);                                             /* effects.c */
+void n2o_draw_shot(view_ctx *c, const n2o_object *o, const n2o_frame *f, const n2o_frame *centre, float timer, float state, float z);
+void n2o_walls_prepare(view_ctx *c);                                            /* walls.c: the outlines now */
+void n2o_trails_reset(void);                                                    /* view_shots.c: where the homing shots were */
+void n2o_trails_step(const n2o_game *g);
+/* A curtain of fire along edges `first` .. first + count - 1 of the outline at z: from the wall inwards to `inside` of the
+ * way back to `from`; `grown` below 1 is still opening. strength[count + 1]: 0-255 per point. */
+void n2o_draw_curtain(view_ctx *c, const n2o_frame *path, n2o_vec3 from, float z, float grown, float inside, int first, int count,
+                      const float *strength, float scroll);
+void n2o_walls_level(void);                                                     /* once for each tube */
+void n2o_draw_walls(view_ctx *c);                                               /* walls.c: moving panels, light, tube */
+void n2o_draw_stars(view_ctx *c);
+
+/* ---- light on the wall, 25 rings x 16 points. ring: along the tube in segments (z / 512), like the original's
+ * object at +0.5: cells `dr` rings and `dc` points away get r, g, b (0-255) more. Fractions are shared out. */
+void n2o_light_begin(view_ctx *c);
+void n2o_light_add(float ring, float column, float r, float g, float b);
+void n2o_light_ring(float ring, float r, float g, float b);
+void n2o_light_shade(float ring, float column, float r, float g, float b);      /* multiplies: 1 = as it was */
+float n2o_light_column(const view_ctx *c, float lane);
+void n2o_light_diamond(float ring, float column, float grown, float r, float g, float b);     /* 80036204's rings */
+void n2o_light_object(view_ctx *c, const n2o_object *o, float z, float lane, float timer, float state);
+void n2o_light_effects(view_ctx *c);
+void n2o_stripe_begin(int lane, int type, int who);
+void n2o_stripes_step(void);
+void n2o_stripes_reset(void);
+
+/* ---- messages flown as big letters, and the white of a firefly: hud.c, effects.c */
+void n2o_popup_begin(const n2o_game *g, const n2o_event *e);
+void n2o_popups_step(void);
+void n2o_popups_reset(void);
+void n2o_chain_seen(const n2o_game *g);
+void n2o_draw_popups(view_ctx *c);
+float n2o_glare(float t);
+
+/* ---- the flat list */
+art_part n2o_letter(char letter, float *width);      /* the letter's picture, and its width with the gap */
+void n2o_flat_draw(const n2o_scene *out);
+void n2o_flat_line(n2o_scene *out, float x0, float y0, float x1, float y1, const float color[4]);
+void n2o_flat_begin(void);
+/* Hands this frame's made-up vertices to the renderer: after building, before rd_draw_2d. */
+void n2o_scene_flush(n2o_scene *out);
+/* Draws both lists. The ships' solid parts come first in each view's, because they have lights of their own. */
+void n2o_scene_draw(const n2o_scene *out);
+/* Everything added to the world list since the last call is lit for ship `who`, whose frame is `f`. */
+void n2o_ship_lit(view_ctx *c, int who, const n2o_frame *f, float z, float step);
+
+#endif

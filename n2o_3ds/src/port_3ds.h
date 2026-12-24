@@ -1,0 +1,22 @@
+/* What the 3DS files share with each other; the core never includes it. */
+#ifndef N2O_PORT_3DS_H
+#define N2O_PORT_3DS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* "romfs:/256/" or "romfs:/512/", chosen once at boot. Music is not tiered: "romfs:/music/". */
+const char* p3ds_data_dir(void);
+
+/* Totals since the last call to rd_c3d_stats, over both eyes. */
+typedef struct {
+    uint32_t draws, vertices, dropped;
+    uint32_t eyes;                  /* of the last frame: 1 or 2 */
+    uint32_t command_words_peak, command_words;     /* fullest frame, buffer size */
+    uint32_t dynamic_vertices_peak;
+    uint64_t wait_ticks;            /* spent waiting for the GPU inside rd_* calls */
+    uint32_t gpu_us;                /* sum of the GPU's own frame times */
+} rd_c3d_totals;
+void rd_c3d_stats(rd_c3d_totals* out);
+
+#endif

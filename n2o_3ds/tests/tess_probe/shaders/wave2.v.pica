@@ -1,0 +1,94 @@
+; patch2.v.pica for a tube that wobbles: each corner is moved here, wave2.g.pica then puts the middles between the moved
+; corners, as walls.c does. The fade is taken at the corners only, for the same reason.
+
+.fvec mv[3], proj[4], origin, tint, tubefade, ring
+.fvec bulge
+.fvec wavemul, waveadd, waveamp
+.bool intube
+
+.constf k(0.0, 1.0, 0.00392156863, 0.0)
+.alias zero  k.xxxx
+.alias one   k.yyyy
+.alias inv255 k.zzzz
+.constf sine(8.0, -16.0, 0.775, 0.225)
+.constf range(32.0, 128.0, 0.5, 0.0)
+.alias k32   range.xxxx
+.alias k128  range.yyyy
+.alias half  range.zzzz
+
+.in inpos v0
+.in inuv  v1
+.in incol v2
+.in innrm v3
+.in inbulge v4
+.out o_pos position
+.out o_bulge dummy
+.out o_col dummy
+.out o_uv dummy
+
+.proc main
+	add r0.xyz, -origin, inpos
+	mov r0.w, one
+	dp4 r1.x, mv[0], r0
+	dp4 r1.y, mv[1], r0
+	dp4 r1.z, mv[2], r0
+	mov r1.w, one
+
+	; walls.c, wobble(): the picture of a point swings by up to eight pixels, sideways by its height and up by its place
+	; across. Angles in turns; sin(2 pi x) as view_shape.c has it. Nothing nearer than 128 units moves.
+	max r4.x, k32, r1.z
+	rcp r4.x, r4.x
+	mul r5.xy, r1.yx, r4.xx
+	mul r5.xy, wavemul.xy, r5.xy
+	add r5.xy, waveadd.xy, r5.xy
+	add r6.xy, half, r5.xy
+	flr r6.xy, r6.xy
+	add r5.xy, r5.xy, -r6.xy
+	max r6.xy, r5.xy, -r5.xy
+	mul r6.xy, r5.xy, r6.xy
+	mul r5.xy, sine.xx, r5.xy
+	mad r5.xy, r6.xy, sine.yy, r5.xy
+	max r6.xy, r5.xy, -r5.xy
+	mul r6.xy, r5.xy, r6.xy
+	mul r5.xy, sine.zz, r5.xy
+	mad r5.xy, r6.xy, sine.ww, r5.xy
+	mul r5.xy, waveamp.xy, r5.xy
+	mul r5.xy, r1.zz, r5.xy
+	sge r6.xy, r1.zz, k128
+	mad r1.xy, r5.xy, r6.xy, r1.xy
+
+	dp4 o_pos.x, proj[0], r1
+	dp4 o_pos.y, proj[1], r1
+	dp4 o_pos.z, proj[2], r1
+	dp4 o_pos.w, proj[3], r1
+
+	mul r2.xyz, bulge.xxx, inbulge.xyz
+	dp3 r3.x, mv[0], r2
+	dp3 r3.y, mv[1], r2
+	dp3 r3.z, mv[2], r2
+	mov r3.w, zero
+	dp4 o_bulge.x, proj[0], r3
+	dp4 o_bulge.y, proj[1], r3
+	dp4 o_bulge.z, proj[2], r3
+	dp4 o_bulge.w, proj[3], r3
+
+	mul r2, inv255, incol
+	mul r2, tint, r2
+	ifu intube
+		mov r3.xyz, innrm.xyz
+		mov r3.w, one
+		dp4 r3.x, ring, r3
+		mul r3.xy, tubefade.yw, r3.xx
+		add r3.xy, tubefade.xz, r3.xy
+		max r7.x, r3.x, r3.y
+		max r7.x, zero, r7.x
+		min r7.x, one, r7.x
+		add r7.x, one, -r7.x
+		mul r2.xyz, r7.xxx, r2.xyz
+	.end
+	mov o_col, r2
+	mov o_uv.x, inuv.x
+	add o_uv.y, one, -inuv.y
+	mov o_uv.zw, zero
+	end
+.end

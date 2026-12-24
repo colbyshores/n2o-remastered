@@ -84,6 +84,73 @@ your disc in the launcher yet.
 python3 tools/smoke/n2o_smoke.py --disc /path/to/your/n2o.cue
 ```
 
+### Checks
+
+`tools/build.sh` first runs the project's quick checks and stops if one fails.
+To run them all yourself, including the checks' own tests:
+
+```bash
+tools/perf/check.sh
+```
+
+They need a C compiler, `objdump`, `nm` and Python 3.11 or newer.
+[AGENTS.md](AGENTS.md) explains each rule. After a cleanup of the mod code,
+`tools/verify_identical.sh` shows whether it still compiles to the same program.
+
+### Disc files in the project folder
+
+If you keep your disc in the project folder, this checks it and lays it out the
+way the build expects, as `disc/n2o.cue`. Your original files are not changed,
+and git ignores both copies.
+
+```bash
+python3 psxrecomp/tools/prepare_disc.py --config game.toml --project-root . /path/to/your/n2o.cue
+```
+
+## Native port (in progress)
+
+A native version for Linux (Vulkan) and Nintendo 3DS (Citro3D), described in
+[SPEC.md](SPEC.md). It does not use the recompiler. **It is early:** the whole
+game is there, with menus, all 30 tunnels, bonus stages, enemies, scoring, sound
+and saves, but it has mostly been played by automated tests, and drawing faults
+are still being fixed. The 3DS version has only been run in an emulator, never on
+a console. There is no network play yet, and the original's movies are left out.
+
+Everything is built by one script. Start with `doctor`, which lists what is
+installed and which step needs it:
+
+```bash
+tools/build_port.sh doctor
+N2O_DISC=/path/to/your/n2o.cue tools/build_port.sh disc   # once: checks your disc, makes disc/n2o.cue
+tools/build_port.sh assets                                # converts it into build-assets/
+tools/build_port.sh linux
+build-linux/n2o
+```
+
+| Step | Makes | Needs |
+|---|---|---|
+| `disc` | `disc/n2o.cue` | your USA disc |
+| `assets` | `build-assets/`: textures, models, sound, music | Python with numpy, Pillow and capstone; ffmpeg; devkitPro for the 3DS files |
+| `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
+| `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru and citro3d |
+| `cia` | `build-3ds/n2o.cia` | the same, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |
+| `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console | the same as `3ds` |
+| `test` | nothing: runs the tests | SDL3, Vulkan and its validation layer |
+| `test-game` | nothing: compares the game rules with the original code | your disc; slow the first time |
+| `emulator` | nothing: runs the 3DS build off screen | Mandarine (set `MANDARINE`), Xvfb |
+| `all` | checks, disc, assets, tests, Linux and 3DS builds | all of the above except the CIA tools and the emulator |
+
+`assets` only redoes what is out of date: when the disc, the converter or the art
+setting changes. `N2O_JOBS` sets the number of parallel jobs (default 4).
+
+**Art.** By default the original textures are enlarged. `N2O_ART=hd` upscales
+them with Real-ESRGAN instead, except for images whose lettering it damages. It
+needs a Vulkan GPU, downloads the upscaler once (about 45 MB, checked against a
+fixed hash) and takes much longer. It has only been tried on samples so far.
+
+The converted files, the `.3dsx` and the `.cia` contain the game's art, sound and
+music. Keep them to yourself.
+
 ## Online play
 
 In the launcher's Netplay box, one player hosts (player 1, listens on a UDP

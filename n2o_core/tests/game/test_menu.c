@@ -1,0 +1,1118 @@
+/* Module 7: the pages against the original's (gen_menu.py), then every page driven with a controller, the save, the
+ * layout and the sound of every event. */
+#include "diff.h"
+#include "../../src/game/menu_local.h"
+#include "../../src/game/view_local.h"
+
+#include "n2o/audio.h"
+#include "n2o/game/camera.h"
+#include "n2o/game/rules.h"
+#include "n2o/game/sound.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static n2o_game game;
+static n2o_menu menu;
+static n2o_scene scene;
+static n2o_pack pack;                       /* only the words */
+
+/* ---------------------------------------------------------------- the other side of the seams */
+
+enum { FILE_ROOM = 1024 };
+static struct { char name[32]; uint8_t data[FILE_ROOM]; size_t size; } files[4];
+static int saves;
+
+static int file_of(const char *name)
+{
+    for (int i = 0; i < 4; i++)
+        if (files[i].size && !strcmp(files[i].name, name))
+            return i;
+    return -1;
+}
+
+bool plat_save_write(const char *name, const void *data, size_t size)
+{
+    int i = file_of(name);
+    for (int k = 0; i < 0 && k < 4; k++)
+        if (!files[k].size)
+            i = k;
+    CHECK(i >= 0 && size > 0 && size <= FILE_ROOM);
+    snprintf(files[i].name, sizeof files[i].name, "%s", name);
+    memcpy(files[i].data, data, size);
+    files[i].size = size;
+    saves++;
+    return true;
+}
+
+void plat_log(const char *format, ...) { (void)format; }        /* damaged saves are talked about hundreds of times */
+
+/* As both targets do it: the size must be exact. */
+bool plat_save_read(const char *name, void *data, size_t size)
+{
+    const int i = file_of(name);
+    if (i < 0 || files[i].size != size)
+        return false;
+    memcpy(data, files[i].data, size);
+    return true;
+}
+
+static n2o_vertex sent[N2O_MAX_DYNAMIC_VERTICES];
+static uint32_t sent_count, sent_first;     /* the last mesh is the flat list */
+n2o_mesh rd_mesh_dynamic(const n2o_vertex *v, uint32_t nv, const uint16_t *i, uint32_t ni)
+{
+    (void)i;
+    CHECK(nv % 4 == 0 && ni == nv / 4 * 6 && sent_count + nv <= N2O_MAX_DYNAMIC_VERTICES);
+    sent_first = sent_count;
+    memcpy(&sent[sent_count], v, nv * sizeof *v);
+    sent_count += nv;
+    return 1;
+}
+
+static struct { int plays, updates, stops, last_sfx, music, music_calls; bool loop; float volume, pan, pitch, music_volume; } audio;
+static n2o_voice voices;
+static bool good_values(float volume, float pan, float pitch)
+{
+    return volume >= 0.0f && volume <= 1.0f && pan >= -1.0f && pan <= 1.0f && pitch >= 0.0f && pitch < 16.0f;
+}
+n2o_voice au_play(int sfx, float volume, float pan, float pitch)
+{
+    CHECK(sfx >= 0 && sfx < 71 && good_values(volume, pan, pitch));
+    audio.plays++;
+    audio.last_sfx = sfx;
+    audio.volume = volume;
+    audio.pan = pan;
+    audio.pitch = pitch;
+    return ++voices;
+}
+void au_update(n2o_voice voice, float volume, float pan, float pitch)
+{
+    CHECK(voice && good_values(volume, pan, pitch));
+    audio.updates++;
+}
+void au_stop(n2o_voice voice) { audio.stops += voice != 0; }
+void au_music_play(int track, bool loop)
+{
+    CHECK(track >= 0 && track < 10);
+    audio.music = track;
+    audio.loop = loop;
+    audio.music_calls++;
+}
+void au_music_volume(float volume) { audio.music_volume = volume; }
+uint32_t plat_file_size(const char *path) { return strstr(path, "music/track") ? 96 + 32000 / 14 * 8 : 0; }    /* a second of music */
+
+/* ---------------------------------------------------------------- against the original */
+
+static void wheel(void)
+{
+    int count, wrong = 0;
+    const int32_t *r = n2o_diff_rows("menu_wheel", 4, &count);
+    memset(&menu, 0, sizeof menu);
+    menu.wheel_last = -1;
+    for (int i = 0; i < count; i++, r += 4) {
+        n2o_wheel_step(&menu, 0, 8, r[0] == N2O_PAD_UP, r[0] == N2O_PAD_DOWN);
+        wrong += menu.wheel[0] != r[1] || menu.wheel_move != r[2];
+    }
+    CHECK(count > 500 && !wrong);
+    printf("ok    menu wheel      %d steps, %d differ\n", count, wrong);
+}
+
+static void fades(void)
+{
+    int count, wrong = 0;
+    const int32_t *r = n2o_diff_rows("menu_fades", 2, &count);
+    static const n2o_input none[2];
+    memset(&menu, 0, sizeof menu);
+    n2o_game_init(&game, NULL, 1);
+    menu.page = N2O_PAGE_CREDITS;
+    n2o_menu_go(&menu, N2O_PAGE_HIGH_SCORES, 0);
+    for (int i = 0; i < count; i++, r += 2) {
+        n2o_menu_step(&menu, &game, none);
+        wrong += menu.page != r[0] || menu.fade != r[1];
+    }
+    CHECK(count == 60 && !wrong);
+    printf("ok    menu fades      %d steps, %d differ\n", count, wrong);
+}
+
+static menu_keys key(uint16_t pressed) { return (menu_keys){ { pressed, 0 }, { pressed, 0 } }; }
+
+static void codes(void)
+{
+    static const uint16_t k_key[4] = { KEY_BACK, KEY_MORE, KEY_HELP, KEY_YES };
+    int count, wrong = 0;
+    const int32_t *r = n2o_diff_rows("menu_codes", 4, &count);
+    for (int i = 0; i < count; i++, r += 4) {
+        memset(&menu, 0, sizeof menu);
+        menu.best_stage = 1;
+        menu.page = N2O_PAGE_CODES;
+        menu.ship_count = 4;
+        CHECK(n2o_code_find((uint16_t)r[0]) == r[1]);
+        if (r[0] >> 14 == 0)                /* a triangle first would leave the page, there as here */
+            continue;
+        for (int s = 0; s < 8; s++) {
+            const menu_keys k = key(k_key[r[0] >> (14 - 2 * s) & 3]);
+            n2o_page_step(&menu, &game, N2O_PAGE_CODES, &k);
+        }
+        const n2o_options *o = &menu.options;
+        const int cheats = o->cheat_no_reset | o->cheat_water << 1 | o->cheat_bonus << 2 | o->cheat_firewalls << 3 | o->cheat_weapons << 4 |
+                           o->cheat_lives << 5 | o->cheat_levels << 6;
+        wrong += menu.code_result != r[1] || cheats != r[2] || menu.best_stage != r[3];
+        CHECK((menu.ship_count == 5) == (r[1] == 0x23));
+    }
+    CHECK(count == 62 && !wrong);
+    printf("ok    menu codes      %d codes, %d differ\n", count, wrong);
+    r = n2o_diff_rows("menu_shown_codes", 2, &count);
+    for (int i = 0; i < count; i++, r += 2)
+        CHECK(n2o_code_of(r[0]) == r[1]);
+    printf("ok    menu shown code %d stages\n", count);
+}
+
+static void exchange(void)
+{
+    int count, cases = 0, wrong = 0;
+    const int32_t *r = n2o_diff_rows("menu_exchange", 6, &count);
+    int firewalls = 0, coins = 0;
+    int32_t score = 0;
+    for (int i = 0; i < count; i++, r += 6) {
+        if (r[0] < 0) {
+            memset(&menu, 0, sizeof menu);
+            coins = menu.coins[0] = r[1];
+            menu.skip_bonus[0] = r[2];
+            menu.kill_bonus[0] = r[3];
+            menu.buy[0] = (uint16_t)(r[4] | 0x400);
+            firewalls = 0;
+            score = 0;
+            cases++;
+            continue;
+        }
+        const menu_pay pay = n2o_bonus_count(&menu, 0);
+        firewalls += pay.firewalls;
+        coins += pay.coins;
+        score += pay.score;
+        wrong += (menu.buy[0] & 0x1FF) != r[0] || coins != r[1] || menu.coins[0] != r[1] || menu.skip_bonus[0] != r[2] ||
+                 menu.kill_bonus[0] != r[3] || firewalls != r[4] || score != r[5];
+        if (i + 1 == count || r[6] < 0)
+            CHECK(menu.buy[0] & 0x800);     /* done in the same step */
+    }
+    CHECK(cases == 24 && !wrong);
+    printf("ok    menu exchange   %d levels, %d steps, %d differ\n", cases, count - cases, wrong);
+}
+
+static void scores(void)
+{
+    static const int32_t k_first[8] = { 10000, 7000, 6000, 5000, 4000, 3000, 2000, 1000 };
+    int count, wrong = 0;
+    const int32_t *r = n2o_diff_rows("menu_scores", 10, &count);
+    memset(&menu, 0, sizeof menu);
+    for (int i = 0; i < 8; i++)
+        menu.scores[i].score = k_first[i];
+    for (int i = 0; i < count; i++, r += 10) {
+        wrong += n2o_score_insert(&menu, r[0]) != r[1];
+        for (int k = 0; k < 8; k++)
+            wrong += menu.scores[k].score != r[2 + k];
+    }
+    CHECK(count == 60 && !wrong);
+    r = n2o_diff_rows("menu_ranks", 2, &count);
+    for (int i = 0; i < count; i++, r += 2)
+        CHECK(n2o_score_rank(r[0]) == r[1]);
+    r = n2o_diff_rows("menu_kills", 22, &count);
+    for (int i = 0; i < count; i++, r += 22) {
+        uint8_t kills[21][2];
+        for (int k = 0; k < 21; k++) {
+            kills[k][0] = (uint8_t)r[k];
+            kills[k][1] = (uint8_t)(r[k] >> 8);
+        }
+        CHECK(n2o_kill_bonus((const uint8_t (*)[2])kills) == r[21]);
+    }
+    printf("ok    menu scores     60 scores, %d differ; ranks and kill bonus\n", wrong);
+}
+
+static void names(void)
+{
+    static const struct { int32_t pad; uint16_t key; } k_key[5] = {
+        { N2O_PAD_UP, KEY_UP }, { N2O_PAD_DOWN, KEY_DOWN }, { N2O_PAD_LEFT, KEY_LEFT }, { N2O_PAD_RIGHT, KEY_RIGHT }, { N2O_PAD_CROSS, KEY_YES } };
+    int count, wrong = 0;
+    const int32_t *r = n2o_diff_rows("menu_names", 6, &count);
+    for (int i = 0; i < count; i++, r += 6) {
+        if (r[0]) {
+            memset(&menu, 0, sizeof menu);
+            menu.score_entry = 1;
+            menu.name_rank[0] = 2;
+        }
+        menu.page = N2O_PAGE_NAME;
+        menu.score_entry = 1;
+        menu_keys k = key(0);
+        for (int b = 0; b < 5; b++)
+            if (r[1] == k_key[b].pad)
+                k = key(k_key[b].key);
+        n2o_page_step(&menu, &game, N2O_PAGE_NAME, &k);
+        uint32_t name = 0;
+        for (int c = 0; c < 4; c++)
+            name |= (uint32_t)(uint8_t)menu.scores[1].name[c] << 8 * c;
+        wrong += menu.name_at[0] != r[2] || menu.name_length[0] != r[3] || name != (uint32_t)r[4] || (menu.page == N2O_PAGE_FADE_OUT) != r[5];
+    }
+    CHECK(count == 500 && !wrong);
+    printf("ok    menu names      %d keys, %d differ\n", count, wrong);
+}
+
+static void placed_sounds(void)
+{
+    int count, wrong = 0;
+    const int32_t *r = n2o_diff_rows("menu_sounds", 8, &count);
+    for (int i = 0; i < count; i++, r += 8) {
+        int32_t ahead = r[3] - r[2];
+        ahead = ahead < -256 * 256 ? ahead + 256 * 512 : ahead;
+        int level = n2o_sound_near(ahead, r[0] == 1);
+        level = r[5] ? level >> 1 : level;
+        sound_level s = r[0] == 3 ? n2o_sound_sides(528 * 32, 184 - r[4], r[1], r[1]) : n2o_sound_sides(level, 184 - r[4], r[1], r[1]);
+        if (r[0] == 2)
+            s.left = s.right = level * r[1] >> 5;
+        wrong += s.left != r[6] || s.right != r[7];
+    }
+    CHECK(count == 400 && !wrong);
+    printf("ok    menu sounds     %d placed sounds, %d differ\n", count, wrong);
+}
+
+/* ---------------------------------------------------------------- a controller */
+
+static uint8_t level_serial;
+
+static void frame(uint32_t held0, uint32_t held1)
+{
+    const n2o_pad pads[2] = { { held0, 0.0f, 0.0f }, { held1, 0.0f, 0.0f } };
+    n2o_input in[2];
+    n2o_menu_input(&menu, pads, n2o_menu_active(&menu), in);
+    n2o_menu_step(&menu, &game, in);
+    if (menu.level_serial != level_serial) {
+        level_serial = menu.level_serial;
+        n2o_sound_reset();
+    }
+    n2o_step(&game, in);
+    n2o_sound_step(&game, game.events, game.event_count);
+}
+
+static void idle(int steps)
+{
+    while (steps-- > 0)
+        frame(0, 0);
+}
+
+static void press_by(int who, uint32_t button)
+{
+    frame(who ? 0 : button, who ? button : 0);
+    frame(who ? 0 : button, who ? button : 0);
+    idle(60);                               /* a fade takes 52 */
+}
+static void press(uint32_t button) { press_by(0, button); }
+
+/* Pushes the wheel to a line, as a player does. */
+static void wheel_to(int which, int lines, int line)
+{
+    for (int tries = 0; tries < 20 && n2o_wheel_line(&menu, which, lines) != line; tries++) {
+        frame(N2O_PAD_DOWN, 0);
+        idle(80);
+    }
+    CHECK(n2o_wheel_line(&menu, which, lines) == line);
+}
+
+#define ON(p) do { if (menu.page != (p)) { printf("FAILED %s:%d on page %02X, not %s\n", __FILE__, __LINE__, menu.page, #p); n2o_failures++; } } while (0)
+
+/* ---------------------------------------------------------------- the picture */
+
+static int looked;
+
+/* Everything but the backdrop and the white must lie on the 320 x 240 that every display shows. */
+static void look(const char *where)
+{
+    sent_count = sent_first = 0;
+    n2o_scene_clear(&scene);
+    n2o_menu_build(&menu, &scene);
+    const uint32_t before = sent_count;
+    n2o_scene_flush(&scene);
+    looked++;
+    CHECK(scene.flat_count < N2O_SCENE_FLAT && sent_count < N2O_MAX_DYNAMIC_VERTICES);
+    for (uint32_t i = before; i < sent_count; i++) {
+        const float x = sent[i].pos[0], y = sent[i].pos[1];
+        const bool white = x < -199.0f || x > 519.0f;
+        if (!white && !(x >= 0.0f && x <= 320.0f && y >= 0.0f && y <= 240.0f)) {
+            printf("FAILED %s: something at %d, %d\n", where, (int)x, (int)y);
+            n2o_failures++;
+            return;
+        }
+    }
+    CHECK(sent_count > before || menu.page == N2O_PAGE_NONE || menu.page == N2O_PAGE_PAUSED);     /* "Paused" blinks */
+}
+
+/* ---------------------------------------------------------------- every page */
+
+static void fresh(void)
+{
+    memset(files, 0, sizeof files);
+    n2o_game_init(&game, n2o_diff_available() ? n2o_diff_data() : NULL, 77);
+    n2o_menu_init(&menu, &pack);
+    level_serial = 0;
+    n2o_menu_open(&menu, N2O_PAGE_TITLE);
+    n2o_sound_options(&menu);
+    idle(30);
+}
+
+static void to_main(void)
+{
+    fresh();
+    ON(N2O_PAGE_TITLE);
+    idle(20);
+    look("title");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_MAIN);
+}
+
+static void option_page(int line, n2o_page page, const char *name)
+{
+    wheel_to(1, 6, line);
+    press(N2O_PAD_CROSS);
+    ON(page);
+    look(name);
+    if (page == N2O_PAGE_CODES)
+        return;                             /* circle is a sign there */
+    press(N2O_PAD_CIRCLE);                  /* help over it, if it has some */
+    look(name);
+    if (menu.message)
+        press(N2O_PAD_CROSS);
+    CHECK(!menu.message);
+}
+
+static void option_pages(void)
+{
+    to_main();
+    look("main menu");
+    press(N2O_PAD_CIRCLE);
+    CHECK(menu.message == 7);
+    look("main menu, help");
+    press(N2O_PAD_CIRCLE);
+    CHECK(!menu.message);
+    ON(N2O_PAGE_MAIN);
+    wheel_to(0, 7, 4);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_OPTIONS);
+    look("options");
+
+    option_page(1, N2O_PAGE_SOUND, "sound");
+    const int before = menu.effect_volume;
+    press(N2O_PAD_DOWN);
+    for (int i = 0; i < 40; i++)
+        frame(N2O_PAD_LEFT, 0);             /* held: it repeats */
+    CHECK(menu.effect_volume < before - 5);
+    for (int i = 0; i < 5; i++) {
+        press(N2O_PAD_DOWN);
+        press(N2O_PAD_RIGHT);
+        look("sound");
+    }
+    const int written = saves;
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+    CHECK(saves > written);
+
+    option_page(2, N2O_PAGE_FEATURES, "features");
+    for (int i = 0; i < 4; i++) {
+        press(N2O_PAD_RIGHT);
+        look("features");
+        press(N2O_PAD_DOWN);
+    }
+    CHECK(menu.options.lens == 1 && menu.options.roll_locked == 1 && menu.options.random_eggs == 1 && menu.options.selectable == 1);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+
+    option_page(4, N2O_PAGE_CODES, "codes");
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+    option_page(5, N2O_PAGE_PORT, "port options");
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.depth == 6);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_RIGHT);
+    CHECK(!menu.rumble);
+    look("port options");
+    press(N2O_PAD_DOWN);
+    CHECK(n2o_menu_running(&menu));
+    press(N2O_PAD_CROSS);
+    CHECK(!n2o_menu_running(&menu));
+    press(N2O_PAD_TRIANGLE);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_MAIN);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_TITLE);
+}
+
+static void controller(void)
+{
+    static const uint16_t k_mine[11] = { N2O_PAD_LEFT, N2O_PAD_RIGHT, N2O_PAD_SQUARE, N2O_PAD_CROSS, N2O_PAD_TRIANGLE, N2O_PAD_CIRCLE,
+                                         N2O_PAD_L1, N2O_PAD_R1, N2O_PAD_UP, N2O_PAD_DOWN, N2O_PAD_L2 };
+    to_main();
+    CHECK(menu.buttons[0][0] == N2O_PAD_CROSS && menu.buttons[0][6] == N2O_PAD_L1 && menu.buttons[1][10] == N2O_PAD_RIGHT);
+    wheel_to(0, 7, 4);
+    press(N2O_PAD_CROSS);
+    option_page(3, N2O_PAGE_CONTROLS, "controller");
+    press(N2O_PAD_LEFT);
+    CHECK(menu.setup[0] == 5);
+    look("controller");
+    press(N2O_PAD_START);
+    CHECK(menu.redefine[0] == 1);
+    press(N2O_PAD_LEFT);
+    press(N2O_PAD_LEFT);                    /* taken already */
+    CHECK(menu.redefine[0] == 2);
+    press(N2O_PAD_SELECT);
+    CHECK(!menu.redefine[0] && menu.own_setup[0][11] == 11);
+    press(N2O_PAD_START);
+    for (int i = 0; i < 11; i++) {
+        look("controller, asking");
+        press(k_mine[i]);
+    }
+    CHECK(!menu.redefine[0]);
+    press_by(1, N2O_PAD_CROSS);
+    CHECK(menu.column == 1);
+    look("controller of player two");
+    press_by(1, N2O_PAD_RIGHT);
+    CHECK(menu.setup[1] == 1);
+    press_by(1, N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+    CHECK(menu.buttons[0][0] == N2O_PAD_SQUARE && menu.buttons[0][1] == N2O_PAD_CROSS && menu.buttons[0][7] == N2O_PAD_L2);
+    const n2o_pad pads[2] = { { N2O_PAD_SQUARE | N2O_PAD_RIGHT, 0.5f, 0.0f }, { 0, 0.0f, 0.0f } };
+    n2o_input in[2];
+    n2o_menu_input(&menu, pads, false, in);
+    CHECK(in[0].held == (N2O_ACT_LASER | N2O_ACT_RIGHT) && in[0].steer == 63 && !in[1].held);
+}
+
+static void credits(void)
+{
+    to_main();
+    wheel_to(0, 7, 5);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_CREDITS);
+    int steps = 0;
+    for (; menu.page == N2O_PAGE_CREDITS && steps < 20000; steps++) {
+        frame(0, 0);
+        if (steps % 50 == 0)
+            look("credits");
+    }
+    CHECK(!n2o_diff_available() || (steps > 2000 && steps < 20000));
+    idle(60);
+    ON(N2O_PAGE_MAIN);
+    wheel_to(0, 7, 3);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_HIGH_SCORES);
+    idle(80);
+    look("high scores");
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_MAIN);
+}
+
+/* ---------------------------------------------------------------- a whole game */
+
+/* The rules have their own tests; here a level ends because we say so. */
+static void end_level(int coins, int stars)
+{
+    game.pause_flags = 0;
+    game.tally[0].coins = coins;
+    game.tally[0].stars = (uint8_t)stars;
+    for (int i = 1; i <= 20; i++) {
+        game.insects[0][i][0] = (uint8_t)i;
+        game.insects[0][i][1] = (uint8_t)(i % 5);
+        game.insects[1][i][0] = (uint8_t)(i % 3);
+    }
+    game.state = N2O_STATE_FADE;
+    game.next_state = N2O_STATE_BETWEEN;
+    game.fade = 120;
+    idle(40);
+}
+
+static void begin_play(int steps)
+{
+    for (int i = 0; i < steps && game.state != N2O_STATE_PLAY; i++) {
+        frame(0, 0);
+        if (game.pause_flags & N2O_PAUSE_HELP) {
+            idle(30);
+            frame(N2O_PAD_CROSS, 0);
+        }
+    }
+    CHECK(game.state == N2O_STATE_PLAY);
+    ON(N2O_PAGE_NONE);
+}
+
+static void wait_for(n2o_page page, int most)
+{
+    for (int i = 0; i < most && menu.page != page; i++) {
+        frame(0, 0);
+        if (i % 64 == 0)
+            look("on the way");
+    }
+    ON(page);
+}
+
+static void pauses(void)
+{
+    const int32_t clock = game.clock;
+    press(N2O_PAD_START);
+    ON(N2O_PAGE_PAUSED);
+    look("paused");
+    CHECK(audio.music_volume <= 0.0f);
+    idle(50);
+    CHECK(game.clock - clock < 5);
+    press(N2O_PAD_START);
+    ON(N2O_PAGE_NONE);
+    CHECK(game.clock - clock > 40 && !(game.pause_flags & N2O_PAUSE_FROZEN & ~N2O_PAUSE_HELP) && audio.music_volume > 0.0f);
+    press(N2O_PAD_SELECT);
+    ON(N2O_PAGE_PAUSED);
+    for (int i = 0; i < 7; i++) {
+        look("options in play");
+        press(N2O_PAD_RIGHT);
+        press(N2O_PAD_LEFT);
+        press(N2O_PAD_DOWN);
+    }
+    CHECK(menu.row == 0 && menu.help);
+    press(N2O_PAD_SELECT);
+    ON(N2O_PAGE_NONE);
+    press(N2O_PAD_START);
+    press(N2O_PAD_SELECT);
+    look("quit?");
+    press(N2O_PAD_CROSS);                   /* continue */
+    ON(N2O_PAGE_NONE);
+}
+
+static void one_game(void)
+{
+    to_main();
+    wheel_to(0, 7, 0);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_ONE_PLAYER);
+    look("ship");
+    press(N2O_PAD_LEFT);
+    CHECK(menu.ship[0] == N2O_SHIP_COBRA);
+    look("ship");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_START_LEVEL);
+    look("start level");
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.start_stage == 0);           /* nothing opened yet */
+    press(N2O_PAD_SQUARE);
+    CHECK(menu.difficulty == N2O_HARD);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_ONE_PLAYER);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    CHECK(game.players == N2O_ONE_PLAYER && game.stage == 0 && game.difficulty == N2O_HARD && game.player[0].ship == N2O_SHIP_COBRA);
+    begin_play(300);
+    pauses();
+
+    end_level(95, 6);                       /* with six awards into the bonus stage */
+    ON(N2O_PAGE_ENTER_BONUS);
+    look("bonus stage");
+    wait_for(N2O_PAGE_NONE, 400);
+    CHECK(game.bonus == 1 && game.tally[0].stars == 0);
+    begin_play(300);
+    end_level(95, 0);
+    ON(N2O_PAGE_KILL_BONUS);
+    look("kills");
+    for (int i = 0; i < 200; i++)
+        frame(N2O_PAD_DOWN, 0);
+    look("kills, below");
+    CHECK(menu.scroll[0] == 19 * 32 + 8);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_LEVEL_BONUS);
+    CHECK(menu.kill_bonus[0] == 500 * 36);
+    look("level bonus");
+    press(N2O_PAD_LEFT);
+    press(N2O_PAD_LEFT);
+    look("level bonus");
+    const int walls = game.player[0].firewalls;
+    const int32_t score = game.tally[0].score;
+    press(N2O_PAD_CROSS);
+    wait_for(N2O_PAGE_NEXT_LEVEL, 3000);
+    CHECK(game.player[0].firewalls == walls + 2 && game.tally[0].coins == 0 && game.tally[0].score == score + 35 * 800 + 36 * 500);
+    look("next level");
+    press(N2O_PAD_CROSS);
+    CHECK(game.stage == 1);
+    begin_play(300);
+
+    end_level(0, 0);                        /* the second level opens itself */
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    wait_for(N2O_PAGE_NEXT_LEVEL, 3000);
+    CHECK(menu.best_stage == 2 && menu.next_stage == 2);
+    look("next level with its code");
+    press(N2O_PAD_CROSS);
+    begin_play(300);
+    game.tally[0].score = 8000;
+    game.pause_flags |= N2O_PAUSE_GAME_OVER;
+    game.over_time = 200;
+    press(N2O_PAD_START);
+    idle(80);
+    ON(N2O_PAGE_NAME);
+    CHECK(menu.name_rank[0] == 2);
+    look("name");
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_RIGHT);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    look("name");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_HIGH_SCORES);
+    CHECK(!strcmp(menu.scores[1].name, "ABB") && menu.scores[1].score == 8000 && menu.scores[1].stage == 2);
+    idle(80);
+    look("high scores");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_TITLE);
+    CHECK(game.state == N2O_STATE_TITLE);
+}
+
+/* 1000 points are not more than the last line's: straight to the title, no page of names and no fade. */
+static void no_place(void)
+{
+    to_main();
+    wheel_to(0, 7, 0);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    begin_play(300);
+    game.tally[0].score = 1000;
+    game.pause_flags |= N2O_PAUSE_GAME_OVER;
+    game.over_time = 3;
+    idle(6);
+    CHECK(n2o_menu_shown(&menu) == N2O_PAGE_TITLE && game.state == N2O_STATE_TITLE);
+    idle(60);
+    ON(N2O_PAGE_TITLE);
+}
+
+static void last_level(void)
+{
+    to_main();
+    menu.options.cheat_levels = 1;
+    menu.start_stage = 29;
+    wheel_to(0, 7, 0);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    look("the last level");
+    press(N2O_PAD_CROSS);
+    CHECK(game.stage == 29);
+    begin_play(300);
+    end_level(0, 0);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    wait_for(N2O_PAGE_COMPLETE, 5000);
+    look("complete");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_NAME);
+}
+
+static void two_players(void)
+{
+    for (int split = 0; split < 2; split++) {
+        to_main();
+        wheel_to(0, 7, 1 + split);
+        press(N2O_PAD_CROSS);
+        ON(N2O_PAGE_SHIP);
+        press_by(1, N2O_PAD_RIGHT);
+        CHECK(menu.ship[1] == 1 && menu.ship[0] == 0);
+        press_by(1, N2O_PAD_CROSS);
+        ON(N2O_PAGE_SHIP);
+        look("ships, one ready");
+        press_by(1, N2O_PAD_TRIANGLE);
+        CHECK(menu.reading == 3);
+        press_by(1, N2O_PAD_CROSS);
+        press_by(0, N2O_PAD_CROSS);
+        ON(N2O_PAGE_START_LEVEL_2);
+        press_by(1, N2O_PAD_CROSS);
+        CHECK(game.players == (split ? N2O_TWO_SPLIT : N2O_TWO_SHARED) && game.split == split);
+        begin_play(300);
+        press_by(1, N2O_PAD_START);
+        ON(N2O_PAGE_PAUSED);
+        press_by(0, N2O_PAD_START);         /* only who paused goes on */
+        ON(N2O_PAGE_PAUSED);
+        press_by(1, N2O_PAD_START);
+        ON(N2O_PAGE_NONE);
+        game.tally[1].coins = 200;
+        game.skip_bonus[1] = 5000;
+        end_level(31, 0);
+        ON(N2O_PAGE_KILL_BONUS);
+        look("kills of two");
+        press_by(0, N2O_PAD_CROSS);
+        ON(N2O_PAGE_KILL_BONUS);
+        press_by(1, N2O_PAD_CROSS);
+        ON(N2O_PAGE_LEVEL_BONUS);
+        look("level bonus of two");
+        press_by(1, N2O_PAD_RIGHT);
+        look("level bonus of two");
+        press_by(0, N2O_PAD_CROSS);
+        press_by(1, N2O_PAD_CROSS);
+        wait_for(N2O_PAGE_NEXT_LEVEL, 3000);
+        CHECK(!game.skip_bonus[1] && !game.tally[1].coins);
+        press_by(1, N2O_PAD_CROSS);
+        begin_play(300);
+        game.tally[0].score = 9000;
+        game.tally[1].score = 9000;
+        game.pause_flags |= N2O_PAUSE_GAME_OVER;
+        game.over_time = 2;
+        idle(120);
+        ON(N2O_PAGE_NAME);
+        CHECK(menu.score_entry == 1 && menu.name_rank[0] == 3 && menu.name_rank[1] == 2);
+        press(N2O_PAD_TRIANGLE);
+        ON(N2O_PAGE_NAME);
+        CHECK(menu.score_entry == 2);
+        look("name of player two");
+        press_by(1, N2O_PAD_TRIANGLE);
+        ON(N2O_PAGE_HIGH_SCORES);
+    }
+}
+
+static void tutorial_and_quit(void)
+{
+    to_main();
+    wheel_to(0, 7, 6);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_NONE);
+    CHECK(game.stage == 4 && game.options.tutorial == 2);
+    int shown = 0;
+    for (int i = 0; i < 1500 && shown < 2; i++) {
+        frame(0, 0);
+        if (game.pause_flags & N2O_PAUSE_HELP) {
+            idle(30);
+            CHECK(menu.play_message);
+            look("tutorial, help");
+            frame(N2O_PAD_CROSS, 0);
+            CHECK(!(game.pause_flags & N2O_PAUSE_HELP));
+            shown++;
+        }
+    }
+    CHECK(shown == 2);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_MAIN);
+    CHECK(!game.options.tutorial);
+    wheel_to(0, 7, 0);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    begin_play(300);
+    press(N2O_PAD_START);
+    press(N2O_PAD_SELECT);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    look("ok to quit?");
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_TITLE);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    begin_play(300);
+    for (int i = 0; i < 110; i++)
+        frame(N2O_PAD_SELECT | N2O_PAD_START, 0);
+    ON(N2O_PAGE_PAUSED);                    /* the first of the two buttons paused; as in the original it holds the clock */
+}
+
+/* ---------------------------------------------------------------- text */
+
+static void words(void)
+{
+    char out[32];
+    const int32_t n[2] = { 12, -3 };
+    CHECK(!strcmp(n2o_text_fill(out, sizeof out, "a %d%% b %d %s", n, "x"), "a 12%% b -3 x"));
+    CHECK(!strcmp(n2o_text_fill(out, sizeof out, "Press % to start", NULL, NULL), "Press % to start"));
+    CHECK(!strcmp(n2o_text_fill(out, 6, "%d abcdef", n, NULL), "12 ab"));
+    CHECK(!strcmp(n2o_text(9999), "") && !strcmp(n2o_text(-1), ""));
+    menu_line line[40];
+    CHECK(n2o_text_wrap("one two\\0\\5three \\4 four", 1000.0f, line, 40) == 2 && !strcmp(line[0].text, "one two") && !line[0].narrow);
+    CHECK(!strcmp(line[1].text, "three % four") && line[1].narrow);
+    if (!n2o_diff_available())
+        return;
+    CHECK(!strcmp(n2o_text(101), "Press % to start") && !strcmp(n2o_text(102), "Paused"));
+    for (int number = 601; number <= 647; number++) {
+        const int count = n2o_text_wrap(n2o_text(number), 268.0f / 0.75f, line, 40);
+        CHECK(count <= 13);                 /* all fit the box */
+        for (int i = 0; i < count; i++)
+            CHECK(n2o_text_measure(line[i].text, 0.75f) <= 268.0f);
+    }
+    printf("ok    menu words      every help text fits its box\n");
+}
+
+/* Every line of the disc, however long, in every kind of box. */
+static void boxes(void)
+{
+    for (int number = 101; number < 1000; number++) {
+        const char *t = n2o_text(number);
+        if (!*t || (number >= 601 && number <= 647))
+            continue;
+        sent_count = 0;
+        n2o_scene_clear(&scene);
+        const menu_ink ink = { &scene, 1.0f };
+        n2o_ink_box(&ink, t, 0.0f, 10.0f, 0x808080);
+        n2o_ink_box(&ink, t, 90.0f, 40.0f, 0x808080);
+        n2o_ink_left(&ink, t, -24.0f, 70.0f, 0x808080);
+        n2o_ink_right(&ink, t, -36.0f, 100.0f, 0x808080);
+        n2o_ink_big(&ink, t, 60.0f, 130.0f, 1);
+        n2o_ink_heading(&ink, t);
+        n2o_scene_flush(&scene);
+        for (uint32_t i = 0; i < sent_count; i++)
+            CHECK(sent[i].pos[0] >= 0.0f && sent[i].pos[0] <= 320.0f && sent[i].pos[1] >= 0.0f && sent[i].pos[1] <= 240.0f);
+    }
+}
+
+/* ---------------------------------------------------------------- the save */
+
+static bool same_saved(const n2o_menu *a, const n2o_menu *b)
+{
+    bool same = !memcmp(&a->options.lens, &b->options.lens, 4) && a->difficulty == b->difficulty && a->ship_count == b->ship_count &&
+                !memcmp(a->ship, b->ship, 2) && a->music_volume == b->music_volume && a->effect_volume == b->effect_volume &&
+                a->ambient_volume == b->ambient_volume && a->mono == b->mono && a->rumble == b->rumble && a->music_choice == b->music_choice &&
+                a->help == b->help && a->depth == b->depth && a->best_stage == b->best_stage && !memcmp(a->setup, b->setup, 2) &&
+                !memcmp(a->own_setup, b->own_setup, sizeof a->own_setup);
+    for (int i = 0; i < MENU_SCORES; i++)
+        same &= a->scores[i].score == b->scores[i].score && !strcmp(a->scores[i].name, b->scores[i].name) &&
+                a->scores[i].stage == b->scores[i].stage && a->scores[i].ship == b->scores[i].ship;
+    return same;
+}
+
+static void saving(void)
+{
+    static n2o_menu first, changed, back;
+    memset(files, 0, sizeof files);
+    n2o_menu_init(&first, &pack);
+    CHECK(first.save_problem == N2O_SAVE_NONE && file_of("n2o.sav") < 0);
+    changed = first;
+    changed.options.lens = 2;
+    changed.options.selectable = 1;
+    changed.difficulty = N2O_EASY;
+    changed.ship_count = 5;
+    changed.ship[1] = 4;
+    changed.music_volume = 3;
+    changed.mono = 1;
+    changed.music_choice = 7;
+    changed.depth = 9;
+    changed.best_stage = 17;
+    changed.setup[1] = 5;
+    changed.own_setup[1][3] = 6;
+    CHECK(n2o_score_insert(&changed, 1234567) == 1);
+    strcpy(changed.scores[0].name, "XYZ");
+    changed.scores[0].stage = 29;
+    CHECK(n2o_save_write(&changed, NULL));
+    const int f = file_of("n2o.sav");
+    CHECK(f >= 0 && files[f].size == 512);
+    /* The layout itself, so that no compiler or later change moves it. */
+    const uint8_t *d = files[f].data;
+    CHECK(!memcmp(d, "N2OS\1\0\164\0", 8) && d[8] == 2 && d[12] == N2O_EASY && d[26] == 17 && d[27] == 0);
+    CHECK(d[52] == 0x87 && d[53] == 0xD6 && d[54] == 0x12 && d[55] == 0 && d[56] == 29 && !memcmp(d + 58, "XYZ", 3));
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && same_saved(&back, &changed) && back.buttons[1][9] == 0);
+
+    static uint8_t good[512];
+    memcpy(good, files[f].data, sizeof good);
+    for (int bit = 0; bit < 512 * 8; bit += 13) {       /* any wrong bit: defaults, and a sound file again */
+        memcpy(files[f].data, good, sizeof good);
+        files[f].data[bit / 8] ^= (uint8_t)(1 << (bit & 7));
+        n2o_menu_init(&back, &pack);
+        CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, &first));
+        n2o_menu_init(&back, &pack);
+        CHECK(back.save_problem == N2O_SAVE_GOOD && same_saved(&back, &first));
+    }
+    static const size_t k_size[] = { 1, 100, 511, 513 };
+    for (size_t i = 0; i < 4; i++) {
+        memcpy(files[f].data, good, sizeof good);
+        files[f].size = k_size[i];
+        n2o_menu_init(&back, &pack);
+        CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, &first) && files[f].size == 512);
+    }
+    files[f].size = 0;                      /* lost altogether, though there was one */
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_DAMAGED && file_of("n2o.sav") >= 0);
+    n2o_menu_open(&back, N2O_PAGE_TITLE);
+    menu = back;
+    menu.page = N2O_PAGE_TITLE;
+    menu.page_timer = 60;                   /* the logo has slid in */
+    look("title, damaged save");
+
+    /* Nonsense with a good checksum is put right. */
+    n2o_menu wild = changed;
+    wild.options.lens = 200;
+    wild.best_stage = 900;
+    wild.setup[0] = 77;
+    wild.ship[0] = 9;
+    wild.music_volume = 255;
+    wild.scores[3].score = 9000000;
+    wild.scores[2].name[1] = '%';
+    CHECK(n2o_save_write(&wild, NULL));
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && back.options.lens == 0 && back.best_stage == 30 && back.setup[0] == 0 && back.ship[0] == 0);
+    CHECK(back.music_volume == 31 && back.scores[3].score <= back.scores[2].score && !back.scores[2].name[1]);
+    printf("ok    menu save       round trip, 316 wrong bits, wrong sizes, nonsense\n");
+}
+
+/* ---------------------------------------------------------------- sound */
+
+/* Every number events.h names, in every way it can be played, is heard; the rest of the events are for others. */
+static void every_sound(void)
+{
+    static const uint8_t k_sound[] = {
+        0x00, 0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2A, 0x2B, 0x2D, 0x2E, 0x2F, 0x30,
+        0x31, 0x32, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3D, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46 };
+    n2o_game_init(&game, NULL, 1);
+    sound_call call;
+    n2o_menu_init(&menu, &pack);
+    n2o_sound_options(&menu);
+    for (size_t i = 0; i < sizeof k_sound; i++)
+        for (int how = 0; how <= N2O_HOW_CHAIN; how++) {
+            const n2o_event e = { .kind = N2O_EV_SOUND, .a = k_sound[i], .slot = N2O_NO_SLOT, .b = how | 5 << 16 };
+            CHECK(n2o_sound_of(&game, &e, &call) && call.sfx == k_sound[i] && good_values(call.volume, call.pan, call.pitch) && call.volume > 0.01f);
+        }
+    for (int kind = 0; kind < N2O_EV_COUNT; kind++) {
+        const n2o_event e = { .kind = (uint8_t)kind, .a = 1 };
+        CHECK(n2o_sound_of(&game, &e, &call) == (kind == N2O_EV_SOUND));       /* EFFECT, POPUP, STRIPE, KILL, CRASH: silent */
+    }
+    const n2o_event left = { .kind = N2O_EV_SOUND, .a = N2O_SND_WALL, .b = N2O_HOW_LEFT, .slot = N2O_NO_SLOT };
+    CHECK(n2o_sound_of(&game, &left, &call) && call.pan < -0.4f && call.pan > -0.6f);
+    const n2o_event fall = { .kind = N2O_EV_SOUND, .a = N2O_SND_FALL, .b = N2O_HOW_PLAIN | 0x400 << 16, .slot = N2O_NO_SLOT };
+    CHECK(n2o_sound_of(&game, &fall, &call) && call.pitch > 0.49f && call.pitch < 0.51f);
+    n2o_event chain = { .kind = N2O_EV_SOUND, .a = N2O_SND_CHAIN_UP, .b = N2O_HOW_CHAIN | 1 << 16, .slot = N2O_NO_SLOT };
+    n2o_sound_of(&game, &chain, &call);
+    CHECK(!n2o_sound_of(&game, &chain, &call));
+    chain.b = N2O_HOW_CHAIN | 27 << 16;
+    CHECK(n2o_sound_of(&game, &chain, &call) && call.pitch > 6.7f);
+    menu.mono = 1;
+    n2o_sound_options(&menu);
+    CHECK(n2o_sound_of(&game, &left, &call) && call.pan <= 0.0f && call.pan >= 0.0f);
+    menu.mono = 0;
+    menu.effect_volume = 0;
+    n2o_sound_options(&menu);
+    CHECK(!n2o_sound_of(&game, &left, &call));
+}
+
+static void music(void)
+{
+    n2o_menu_init(&menu, &pack);
+    menu.music_choice = 5;
+    n2o_sound_options(&menu);
+    CHECK(audio.music == 3 && audio.loop);
+    menu.music_choice = 0;
+    n2o_sound_options(&menu);
+    CHECK(audio.music == 0 && !audio.loop);
+    n2o_game_init(&game, NULL, 1);
+    const int calls = audio.music_calls;
+    for (int i = 0; i < 95 * 11; i++)
+        n2o_sound_step(&game, NULL, 0);
+    CHECK(audio.music_calls >= calls + 10);         /* about 90 steps each, and round again */
+    menu.music_choice = 1;
+    n2o_sound_options(&menu);
+    int seen = 0;
+    for (int i = 0; i < 95 * 20; i++) {              /* what is left of one shuffle, and a whole one */
+        seen |= 1 << audio.music;
+        n2o_sound_step(&game, NULL, 0);
+    }
+    CHECK(seen == 0x3FF);
+}
+
+/* What the game really asks for, flown by the computer. */
+static void real_sounds(void)
+{
+    fresh();
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    press(N2O_PAD_CROSS);
+    begin_play(300);
+    game.attract = 2;
+    game.options.cheat_lives = 1;
+    game.help_code = -1;
+    menu.help = 0;
+    const int before = audio.plays;
+    int events = 0, sideways = 0;
+    for (int i = 0; i < 4000 && menu.page == N2O_PAGE_NONE; i++) {
+        frame(0, 0);
+        for (int e = 0; e < game.event_count; e++) {
+            sound_call call;
+            events += game.events[e].kind == N2O_EV_SOUND;
+            if (n2o_sound_of(&game, &game.events[e], &call))
+                sideways += call.pan > 0.2f || call.pan < -0.2f;
+        }
+    }
+    CHECK(events > 100 && audio.plays > before + 60 && sideways > 5 && audio.updates > 1000);
+    printf("ok    menu real sound %d sound events, %d played, %d to a side\n", events, audio.plays - before, sideways);
+}
+
+/* The side a sound comes from agrees with where the camera's own arithmetic puts the ship. */
+static void sides(void)
+{
+    if (!n2o_level_load(&game, 0, 0, N2O_NORMAL))
+        return;
+    game.camera[0].z = 5000;
+    game.camera[0].turn = 0.0f;
+    game.camera[0].eye[0] = game.camera[0].eye[1] = 0.0f;
+    game.camera[0].eye[2] = -224.0f;
+    game.focus = 320;
+    int right = 0, left = 0;
+    for (int d = 200; d <= 900; d += 100) {             /* right makes the lane smaller */
+        n2o_event e = { .kind = N2O_EV_SOUND, .a = 1, .b = N2O_HOW_AT, .slot = 40, .z = 6500, .lane = (uint16_t)(game.floor_lane - d) };
+        sound_call call;
+        right += n2o_sound_of(&game, &e, &call) && call.pan > 0.0f;
+        e.lane = (uint16_t)((game.floor_lane + d) & 4095);
+        left += n2o_sound_of(&game, &e, &call) && call.pan < 0.0f;
+    }
+    CHECK(right == 8 && left == 8);
+}
+
+/* ---------------------------------------------------------------- */
+
+static void open_words(void)
+{
+    static const char k_small[] = "\1\0\0\0" "\145\0\0\0" "\14\0\0\0" "Press % to start";
+    static struct { n2o_pack_header header; n2o_pack_entry entry; uint8_t room[60]; _Alignas(128) uint8_t data[32768]; } p;
+    size_t size = sizeof k_small;
+    memcpy(p.data, k_small, size);
+    if (n2o_diff_available()) {
+        FILE *f = fopen("build-test/game/menu_text.bin", "rb");
+        CHECK(f != NULL);
+        if (f) {
+            size = fread(p.data, 1, sizeof p.data, f);
+            fclose(f);
+        }
+    }
+    const uint32_t at = (uint32_t)((uint8_t *)p.data - (uint8_t *)&p);
+    p.header = (n2o_pack_header){ N2O_PACK_MAGIC, N2O_PACK_VERSION, 1, at + (uint32_t)size };
+    strcpy(p.entry.name, "text/english");
+    p.entry.offset = at;
+    p.entry.size = (uint32_t)size;
+    CHECK(n2o_pack_open(&pack, &p, at + size));
+}
+
+int main(void)
+{
+    open_words();
+    n2o_text_open(&pack);
+    words();
+    boxes();
+    saving();
+    option_pages();
+    controller();
+    credits();
+    every_sound();
+    music();
+    if (n2o_diff_available()) {
+        wheel();
+        fades();
+        codes();
+        exchange();
+        scores();
+        names();
+        placed_sounds();
+        one_game();
+        no_place();
+        last_level();
+        two_players();
+        tutorial_and_quit();
+        real_sounds();
+        sides();
+    } else
+        printf("no disc: only the plain tests of the menus\n");
+    printf("%s: menu, %d pictures looked at, %d failed\n", n2o_failures ? "FAIL" : "PASS", looked, n2o_failures);
+    return n2o_failures != 0;
+}

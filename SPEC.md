@@ -1,0 +1,571 @@
+# SPEC — N2O native port: Linux (Vulkan) and 3DS (Citro3D)
+
+Status: agreed 2026-12-23, being built. P1, P2, P3, P5 and P6 are written and tested on
+Linux and in Mandarine, with the known gaps below; P4 waits for the owner to approve the
+upscaled art; P7, P8 and everything that needs a console are not started.
+`AGENTS.md` is the rule book; this file says what gets built and in what order.
+Tags: **[measured]** checked this session, **[sibling]** seen in a sibling
+port's code, **[inferred]** reasoned, needs confirming, **[open]** unknown.
+
+---
+
+## 1. Goal
+
+A native port of N2O: Nitrous Oxide sharing one game core between two
+first-class targets:
+
+| Requirement | Where |
+|---|---|
+| Linux on Vulkan, 3DS on Citro3D | §5 |
+| Smoothest motion the ARM11 can give: `float` for everything seen, never `double` | §4 |
+| Transform and lighting on the GPU on both targets | §5.2 |
+| ETC1 / ETC1A4 textures, GAN upscaled, mipped; 256x256 Old 3DS, 512x512 New 3DS | §6 |
+| 32 kHz `.dsp` music streamed on core 1; game on core 0; DSP-native effects | §7 |
+| Netplay: 3DS to 3DS on a LAN, and PC to 3DS | §8 |
+| Stereoscopic 3D on the 3DS | §5.4 |
+
+The recompiled build stays in this repository as the **reference**, not as a
+dependency. The port links none of `psxrecomp/`, which is noncommercial and
+built around emulated PS1 hardware.
+
+**Not in v1:** the four full-motion videos (settled; revisit after v1), the
+tube editor and launcher on 3DS, Windows and macOS builds of the port, more
+than two players, internet matchmaking.
+
+---
+
+## 2. What we start from
+
+### 2.1 The decompilation does not contain the game's core yet
+
+From `decomp/names/functions.csv` **[measured]**:
+
+| Section | Functions in C | Code bytes in C |
+|---|---|---|
+| boot | 209 / 224 | 83.8% |
+| gameplay (`ovl_n2o`) | 562 / 813 | **33.2%** |
+| front end (`ovl_new`) | 263 / 330 | 63.5% |
+
+The missing 255 KB of gameplay code includes the main loop, the enemy spawner,
+the firewall, model drawing, and the largest menu and results code. The port
+therefore has to **recover** much of the game, not translate finished C.
+
+`NEW.EXE` (`ovl_new`) turned out to be the movie player. Every menu is in
+`N2O.EXE`, so with the movies left out of v1 that section can be skipped.
+
+The code map is in `docs/port/`: `GAME_MAP.md` (functions), `STATE.md` (memory),
+`FLOW.md` (rules and constants) and `WORK_SPLIT.md` (modules). `tools/re/` holds
+the disassembler and an interpreter that runs original functions for tests.
+
+The existing C is also written to match bytes, function by function, against
+PS1 addresses. It is evidence of behaviour, not code to compile.
+
+### 2.2 The disc
+
+The working folder now holds the USA release, SLUS-00637, all 11 tracks
+**[measured]**: the data track matches the pinned SHA-1, the boot file matches
+its SHA-256, and the plugins' known patch sites are where they should be.
+
+It has been converted with `psxrecomp/tools/prepare_disc.py` into `disc/`, the
+layout `game.toml` expects: one cue sheet, one file per track, and the boot
+executable. Every build step takes `disc/n2o.cue`. Both copies are ignored by
+git and must stay that way.
+
+**Decision D1 (settled):** the USA release at 60 Hz is the behaviour we port.
+The European disc used earlier has the same tubes and sounds byte for byte, but
+different programs, models and textures. European code must never be read with
+USA addresses.
+
+### 2.3 How the original keeps time
+
+From the USA main loop **[measured]**: each pass waits for one vblank and
+advances one step. If the previous frame took 259 scanlines or more, the next
+update runs once with a doubled step. Split-screen always waits two vblanks and
+always doubles.
+
+So the original already updates at display rate. Its roughness comes from
+whole-number positions and angles, and from doubled steps under load.
+
+### 2.4 Asset inventory [measured, USA disc]
+
+| Asset | Size |
+|---|---|
+| Tubes | 30 entries, 192 or 256 segments of 16 wall panels (at most 4,096 quads) |
+| Models | 147 objects, 8,086 vertices, 7,238 primitives in total |
+| `SHIP.TIM` | 253 images; 158 have transparent texels; 140 are 32x30 or larger |
+| Wall tiles | 2 to 20 per level, 64x31, each with a 32x14 distant copy |
+| Sound effects | 52 samples, 417 KB as PS1 ADPCM, about the same as DSP-ADPCM |
+| Music | 10 CD tracks, 47 min 41 s |
+
+This is a very small amount of geometry. Old 3DS cost will be draw calls, state
+changes and fill, not vertex count **[inferred]**.
+
+---
+
+## 3. Architecture
+
+```
+n2o_core/     game, maths, formats, netplay protocol; no platform headers
+n2o_linux/    Vulkan renderer, SDL3 window/input/audio, sockets
+n2o_3ds/      Citro3D renderer, ndsp audio, soc sockets, apt lifecycle
+tools/assets/ disc -> converted assets, run on the player's machine
+```
+
+- **Language: C11 throughout.** The siblings are useful as designs and measured
+  values; their code is re-expressed in C, not pasted.
+- The core calls a small platform interface: renderer, audio commands, clock,
+  input, sockets, files. Each target supplies one implementation, chosen by the
+  build, with no per-platform `#ifdef` in the core.
+- The core produces a **draw list of meshes, transforms and materials**. It
+  never builds PS1 packets and never projects a vertex.
+- All state is preallocated. Level load is the only allocation point.
+
+### 3.1 Recovering the game
+
+For each function we need, by role:
+
+| Kind | Treatment |
+|---|---|
+| Sony libraries (GTE, GPU, SPU, CD, pad, card) | replaced by the platform layer |
+| Model, tube and effect drawing | replaced by the renderer, read to learn materials, colours, fades and animation. **Some rules run only inside drawing code** (ship contact, enemy recycling, some enemy fire); they move into the simulation step |
+| Gameplay already in C | rewritten readably in float from the matched C |
+| Gameplay not in C | recovered from disassembly and decompiler output, then rewritten |
+
+Decompiler output is a hypothesis. A recovered function counts as done when it
+passes a **differential test**:
+
+1. Run the original function in the interpreter (`tools/re/n2o_emu.py`) on many
+   prepared states. For whole-game questions, sample the recompiled USA build.
+2. Feed the same input state to the native function.
+3. Integers must match exactly. Converted quantities must match within one unit
+   of the original fixed-point format, with the tolerance written in the test.
+
+Whole-game traces are for finding problems, not for passing: one legitimate
+rounding difference changes every random roll after it.
+
+---
+
+## 4. Simulation
+
+### 4.1 Number formats
+
+The aim is the smoothest motion the ARM11 can deliver, not float for its own
+sake (owner, 2026-12-23). One question decides each value: **can the player see
+it?**
+
+| Value | Format |
+|---|---|
+| Positions, velocities, angles, scales, fades and camera that reach the screen | `float` |
+| Hit windows, thresholds, AI ranges, spawn timing, and anything else never drawn | keep the original fixed point or integer when it is as cheap or cheaper |
+| Random numbers, states, counters, ids, flags, score, lives, segment indices, file and network formats | integer, always |
+| `double` | nowhere |
+
+- Keeping hidden values as they were also keeps the game's exact hit tests.
+- **Convert at one boundary per object per step.** Crossing between integer and
+  float registers costs cycles, so a value that bounces between formats is worse
+  than either. If a rule needs the integer form of a drawn position, derive it
+  once and reuse it.
+- A fixed-point value may drive something visible only if the drawn result is
+  interpolated from it and no stepping shows.
+- "Cheaper" is settled by measuring on an Old 3DS. Until then, prefer whichever
+  avoids a conversion.
+- Tube position is a segment index plus a `float` fraction, so precision does
+  not fall as a run gets longer. Angles are radians, from shared `float` tables.
+
+### 4.2 Time
+
+- Fixed step of 1/60 s. **Never a doubled step.** A late frame runs two single
+  steps; split-screen too.
+- The clock accumulates phase (`last += step`), with a capped backlog. It never
+  resets to "now".
+- Rendering is separate from simulation and **interpolates between the last two
+  steps**: ships, enemies, shots, pickups, effects, and the camera with them. At
+  a steady 60 frames per second this changes nothing visible; at 30 on an Old
+  3DS, or 144 on a PC, it is what keeps motion smooth.
+- Interpolation must not draw a jump. Spawns, respawns, level changes and
+  camera cuts mark the object, and a general guard drops the previous pose if
+  the live position moved further than one step allows. Angles take the short
+  way round.
+- Timers use `<=` tests, never equality.
+- Required test: render at 120 with steps at 60, and at 30 with steps at 60.
+  Testing only 60/60 hides this class of bug.
+
+---
+
+## 5. Rendering
+
+### 5.1 Shared rules
+
+- One static mesh per tube, built at level load: position, wall coordinate,
+  colour, tile. Sections are culled by distance along the tube.
+- One static mesh per model. Per-instance transforms only.
+- Effects the original animates per vertex (trails, tentacles, shock rings) use
+  a preallocated dynamic buffer.
+- **A real depth buffer replaces the PS1 ordering table.** Opaque first, then
+  cut-out, then blended back to front. The four PS1 blend modes map to
+  fixed-function blending on both GPUs.
+- Texture colour is multiplied by 2, as on the PS1, where 128 means unchanged.
+- Perspective-correct texturing and sub-pixel positions come free. PS1 wobble is
+  not reproduced.
+
+### 5.2 Transform and lighting on the GPU
+
+Nothing is transformed or lit on the CPU. The vertex shader on each target
+evaluates the original lighting model:
+
+```
+colour = vertex_colour * (ambient + light_colours * max(0, light_dirs * normal))
+colour = mix(colour, far_colour, depth_fade)
+```
+
+Three directional lights and ambient, for models with normals; models without
+fade by depth instead. The tunnel has its own darkness curve, counted in rings
+from the camera: brightest three rings ahead, black near ring 21. Values come
+from the game's code (`docs/port/FLOW.md` §12). Walls are not lit.
+
+### 5.3 Targets
+
+**Linux:** Vulkan 1.3 with dynamic rendering and synchronization2, two frames in
+flight, validation-clean, with a headless mode for tests. Shaders compile with
+`glslang`, which is installed here **[measured]**. Design reference: t2k's
+`vk_context`, `vk_resources` and `vk_pipeline` **[sibling]**. Same converted
+source textures at higher resolution, in a desktop format.
+
+**3DS:** Citro3D with a vertex shader for §5.2 and the texture stages for the
+2x multiply. Rules already paid for by the siblings:
+
+- Depth: remap [0,1] to [-1,0]. NDC z = 0 is the far plane.
+- Integer vertex attributes are not normalised; scale in the shader.
+- Size the command buffer for **both eyes**. Overflow is a silent panic.
+- Reject geometry with a bad `w` at the near plane; the tube surrounds the
+  camera, so this case is constant here.
+- Rendering stays on core 0.
+
+### 5.4 Stereo
+
+- Off-axis projection, zero parallax near the player's ship: the tube recedes
+  behind the screen and only near things come forward. Parallel cameras look
+  flat and are not acceptable.
+- Separation follows the slider and is sized in **screen pixels**, then tuned by
+  the owner on hardware. Bright lines on black ghost, so start small; t2k halved
+  its separation for this reason **[sibling]**.
+- HUD, menus and text stay flat at screen depth.
+- Slider at zero: one eye, 2D mode, no stereo cost.
+- The scene is built and culled once, with side culling widened for both eyes.
+  First version: draw the list twice. Optimisation: resubmit the left eye's
+  command list with the eye offset in a uniform. On an Old 3DS that took Turok's
+  measured per-eye CPU cost to zero.
+
+### 5.5 Performance targets (settled)
+
+| | Mono | Stereo |
+|---|---|---|
+| Old 3DS | 60 fps | 30 fps minimum, 60 the aim |
+| New 3DS | 60 fps | 60 fps |
+
+An emulator run proves none of these.
+
+### 5.6 Smooth tunnels (settled 2026-12-23)
+
+The original tunnel is 192 or 256 straight sections of 512 units, each turned a
+little from the last, with a 16-point outline. The port rounds it.
+
+**One curve for everything.** A smooth curve passes through every original ring
+position, matching the ring's direction there. The camera, ships, enemies,
+shots, pickups and walls all take their place from this curve, on every target.
+It is unchanged at the rings, so distances, segment numbers and hit tests keep
+the original's values. The curve continues across the lap seam.
+
+**Subdivided walls**, built once at level load:
+
+| Target | Each panel becomes | Vertices in view per eye |
+|---|---|---|
+| Linux | 4x4 | about 22,400 |
+| New 3DS | 2x2 | about 8,100 |
+| Old 3DS | 2x2, or the original panel if §5.5 cannot be held | about 8,100 or 3,600 |
+
+These counts are estimates for 56 sections in view **[inferred]**. The original
+draws 25 and is black by the 21st, so the real counts are under half of these. The Old 3DS
+choice is made on a console, never from the emulator.
+
+- Around the outline, the surface is rounded between points **only where the
+  outline is smooth**. A corner sharper than a threshold stays a corner: some
+  tunnels are square on purpose. The threshold is set by looking at all 30.
+- Each panel keeps its own texture. Colours belong to the ring points and blend
+  across the panel, as in the original; subdivided points take the same blend.
+- Neighbouring panels must share exact edge positions, so no cracks show.
+- Anything placed on a wall uses the rounded surface, or it would float or sink
+  by up to about 2% of the tunnel's radius.
+- A tunnel no longer fits one 16-bit index range at 4x4, so Linux splits it into
+  several meshes.
+- **Five tunnels move** while you fly: two wobble like liquid (3, 9), and others
+  breathe, morph their outline or swing (6, 10, 11). Their static mesh is not
+  enough. Do the movement in the vertex shader where it is a simple wave;
+  otherwise rebuild only the rings in view through the dynamic buffer.
+- **Open: the PICA200's geometry shader.** It could subdivide on the GPU, saving
+  memory and, for the moving tunnels, the CPU's rebuild. On paper it repeats fixed
+  work every frame per eye and takes a vertex unit from §5.2. That was reasoned,
+  not measured, and this game is light, so `n2o_3ds/tests/tess_probe` compares
+  both on a console, and the measurement decides.
+
+Tests: the curve passes through every ring; edges match between panels; hard
+corners survive; the 1x1 setting reproduces the original mesh exactly.
+
+### 5.7 Detailed enemies (owner, 2026-12-23)
+
+The original insects have about 150 triangles. New models are made in Blender,
+following the method proven on Turok's `hd-enemies` branch.
+
+| | Near | Middle | Far |
+|---|---|---|---|
+| 3DS | 1,200 | 600 | 300 triangles |
+| Linux | up to 12,000 | 1,200 | 300 |
+
+- The original models stay in the pack and behind an option, and are what the
+  far distance falls back to if a detailed one is missing.
+- **Same silhouette, size, colours and markings**, so each insect is recognised
+  at speed and hits look fair. Game rules never look at a model.
+- Movement stays the original's: the few points it moves (leg and wing tips,
+  shell edges) become handles that the new surface follows, blended smoothly, in
+  the vertex shader. Nothing is moved per vertex on the CPU.
+- The level is chosen by size on screen, with hysteresis so it does not flicker,
+  and a cap on how many are near at once. Both eyes use the same level.
+- Bosses are drawn at double size and get the near level.
+- A pilot of a few insects goes to the owner before the rest are made. The
+  triangle budget is a target until an Old 3DS has measured it.
+
+---
+
+## 6. Textures
+
+### 6.1 Tiers
+
+| | Old 3DS | New 3DS | Linux |
+|---|---|---|---|
+| Wall, ship, enemy, effect images | 256x256 | 512x512 | highest upscale kept |
+| Format | ETC1, ETC1A4 with alpha | same | desktop format |
+| Mips | full chain | full chain | full chain |
+
+Everything is made **square**. That hides the odd original sizes behind
+normalised coordinates, and it avoids a PICA fault that misreads the small mips
+of non-square ETC1. The emulator does not show that fault.
+
+### 6.2 Cost [measured]
+
+With a full mip chain, one texture is 43 KB (ETC1) or 85 KB (ETC1A4) at 256, and
+171 KB or 341 KB at 512.
+
+| Set | 256 | 512 |
+|---|---|---|
+| 140 images of 32x30 and up | 8.8 MB | 35.2 MB |
+| All 253 images | 17.1 MB | **68.5 MB** |
+| 20 wall tiles | 0.8 MB | 3.3 MB |
+
+**Decision D2 (settled):** the 113 smaller images, down to 4x4, go into shared
+atlas pages of 256 or 512 instead of each getting a full texture. Upscaling a
+16x16 icon to 512x512 adds memory, not detail.
+
+### 6.3 Pipeline
+
+Disc image, decode with the right palette, upscale once to a master, derive
+every tier from it, build mips, encode, pack. It runs on the player's machine.
+
+**The method is MDK's** (`../mdk-sdl/mdk_3ds/tools/build_hd_mod.py` and
+`hd_pack_convert.py`), the only sibling that runs a GAN itself. Turok and
+Forsaken convert packs made by others; they are our model for tiers only.
+
+| Step | MDK's recipe **[sibling]** | N2O |
+|---|---|---|
+| Prepare | fill clear texels from neighbours, wrap-pad 8 texels | same; wrap only what tiles |
+| Upscale | `realesrgan-ncnn-vulkan -n realesrgan-x4plus -s 4`, then 2x2 mean: **2x net** | see below |
+| Alpha | from the source, bilinear, cut at 128 for surfaces, soft for 2D | same |
+| Encode | `tex3ds -f etc1 or etc1a4 -q high -m gaussian -z none` | same |
+| Choose | any alpha below 255 means ETC1A4 | same |
+
+MDK starts from larger art. N2O's walls are 64x31 and most sprites 32 or 64
+wide, so 256 is a 4x to 8x enlargement and 512 is 8x to 16x. **Decision D4
+(settled):** two GAN passes, resampled down to a 512 master, with 256 made from
+that master. A contact sheet comparing one pass and two goes to the owner before
+any pack is built.
+
+The upscaler is not installed here; MDK's script downloads it (about 45 MB,
+pinned hash). The GPU and `tex3ds` it needs are present **[measured]**.
+
+Rules:
+
+- Mip chains end at 8x8, the format's limit.
+- One bake per (image, palette) pair. No sibling handles animated palettes; if
+  N2O uses them, tint in the combiner or bake frames **[open]**.
+- PS1 semi-transparency is a per-texel bit, present in 168 images. No sibling
+  covers it. Work out how the game uses it before choosing alpha **[open]**.
+- The 32x14 distant wall tiles become mips. If their separate palettes are a
+  deliberate look, keep that look **[open]**.
+- Settle image orientation with a probe texture; the siblings disagree on it.
+
+### 6.4 Loading
+
+- Tier is chosen by console model, once, at boot. Old 3DS never loads the 512
+  tier: Turok measured heap fragmentation and failed reads doing so.
+- One pack file per tier, read uncompressed in large blocks. Hundreds of small
+  files cost seconds. Textures sit at the end of the file: about 3 MB before them
+  stays in memory and each level reads its own textures.
+- A level starts only when its textures are resident, so nothing pops in.
+- The converted texture replaces the original in memory. Never hold both.
+
+---
+
+## 7. Audio
+
+### 7.1 Threads on the 3DS
+
+| Core 0 | Core 1 |
+|---|---|
+| simulation, rendering, input, network | **one** audio worker: music streaming and every effect voice |
+
+One worker, because libctru permits a single application thread on core 1. A
+second falls back to core 0 unnoticed; that has probably happened in t2k.
+
+- `APT_SetAppCpuTimeLimit(30)`, then create the worker on core 1. If refused, it
+  runs on core 0 and **says so in the log**. Raise the 30% only on evidence.
+- The worker sets its own floating-point mode first, takes no locks the game
+  holds during file reads, and does no slow SD logging.
+- The game posts commands to a fixed ring (play, stop, volume, pan, pitch,
+  music) and never calls the DSP itself.
+- libctru's internal DSP thread stays on core 0. It is small and no sibling
+  moves it.
+
+### 7.2 Music
+
+- 32 kHz DSP-ADPCM, encoded from the CD tracks with the siblings' encoder.
+- **Mono** (decision D3, settled): one stream on one channel, 52 MB for all ten
+  tracks. The CD's left and right are averaged before encoding, and loudness is
+  checked against the original. The DSP has no stereo ADPCM format, so stereo
+  would have meant keeping two streams in step, which no sibling has proven.
+- Several seconds are queued ahead. Reads happen outside any lock. The decoder
+  history is carried across buffers and loops.
+
+### 7.3 Effects
+
+DSP-ADPCM at each sample's own rate, loaded once at boot. One channel is kept
+for music and the rest are voices, stealing the quietest. Pitch and pan use the
+channel controls. Loops are encoded from the history they wrap to, so there is
+no click.
+
+Linux decodes the same files, so both targets sound the same.
+
+---
+
+## 8. Netplay
+
+### 8.1 Model
+
+**Host-authoritative state, not lockstep.** Lockstep needs bit-identical
+results on ARM11 and x86-64. With float positions no sibling has proven
+that, and one mismatch forks the match. Hidden values kept as integers narrow
+the gap but do not close it.
+
+- Two players, covering N2O's two-player mode. Each machine draws its own full
+  screen.
+- The host owns enemies, pickups, random rolls, damage and score. Each player's
+  machine moves its own ship at once and the host confirms results.
+- Remote objects are drawn slightly in the past, interpolated between updates.
+- State goes unreliably at 20 to 30 updates per second. Events (spawn, death,
+  hit, pickup, level) go reliably and in order.
+
+### 8.2 Transport
+
+- ENet over UDP on both targets, as Forsaken does. The same protocol serves
+  3DS-3DS, PC-3DS and PC-PC, so cross play is not a separate mode.
+- Explicit little-endian encoding of fixed-width fields. **No structs on the
+  wire**: Forsaken lost bytes to compiler-dependent enum sizes.
+- Packets stay under 1,200 bytes.
+- A handshake compares protocol version, game data and rule options before play.
+  Texture tier and region of the console do not matter.
+- The 3DS socket buffer is taken at session start and released after.
+
+### 8.3 Finding a game
+
+The host announces itself by UDP broadcast on the LAN; typing the address always
+works too. **Broadcast from a 3DS has no precedent in the siblings**, whose code
+accepts the option without doing anything, so P0 tests it.
+
+### 8.4 What can be tested
+
+There is one console (owner, 2026-12-23), so:
+
+| Pairing | How | What it proves |
+|---|---|---|
+| PC and 3DS | Linux build against the console, real Wi-Fi, each side hosting in turn | the 3DS network code, as host and as client, and cross play |
+| 3DS and 3DS | the console against the 3DS build in Mandarine | both ends run the 3DS build; the emulator's network is the PC's |
+| two consoles | not available | **stays unproven**, and the README says so until someone tries it |
+
+Both ends speak one protocol and neither knows what the other is, so there is no
+3DS-to-3DS code path that the first two rows skip. What is left untested is two
+consoles' radios and timing together. Forsaken's cross play is recorded only
+with an emulator as the 3DS, so even the first row is new ground.
+
+---
+
+## 9. Phases
+
+Each phase ends in something that can be looked at or run.
+
+| Phase | Work | Done when |
+|---|---|---|
+| **P0 Evidence** | USA disc (done); recompiled reference build passes the smoke test here; two 3DS probes | reference runs; probes answered **on a console**: the core-1 worker starts in a `.3dsx` and a CIA, broadcast works between the 3DS and a PC, in both directions |
+| **P1 Skeleton** | trees, builds, asset reader, float and 3DS gates, tests | both targets boot to a cleared screen; every asset parses |
+| **P2 Tube** | tube, models, camera fly-through, GPU lighting, stereo | a level can be flown on both; matched frames compare with the reference |
+| **P3 Game** | recover and rewrite gameplay, function by function | a level is playable start to finish on Linux; differential tests pass |
+| **P4 Textures** | upscale, tiers, atlases, packs | both tiers fit the measured budget on their console |
+| **P5 Audio** | encoder, worker, voices | a full level with no underrun on an Old 3DS |
+| **P6 Whole game** | front end, HUD, saves, all 30 tubes, split-screen on PC | the game can be finished on both |
+| **P7 Netplay** | protocol, discovery, prediction | PC-3DS matches finish over real Wi-Fi with each side hosting, with loss injected; console against emulator finishes too (§8.4) |
+| **P8 Ship** | performance, HOME and sleep, packaging | §5.5 met on hardware; clean HOME, lid and exit |
+
+P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
+
+---
+
+### 9.1 Known gaps, 2026-12-23
+
+- Nothing has run on a console. Wall detail on the Old 3DS (§5.6) waits for that.
+- Moving tunnels, starfield, split screen and bonus stages were not compared side
+  by side with the original.
+- Flying messages use the small font, not the original's dot letters. Player 2's
+  ship has the same paint as player 1's. A few bursts and wall-light shapes are
+  only close.
+- Start-level pages lack the tunnel preview. Menu backdrops are one tinted picture.
+- Kept from the original on purpose: the ants' 10,000 points are shown but not
+  added, and a web award won with a special weapon loses its points.
+
+---
+
+## 10. Risks
+
+| Risk | Response |
+|---|---|
+| Gameplay recovery is bigger than it looks | order by what a playable level needs; differential tests from the first function |
+| Float changes how the game plays | one-unit tolerances, hit tests reviewed by hand, owner play test |
+| Emulator hides hardware faults | texture sampling, timing, memory and Wi-Fi are accepted only on a console |
+| Upscaling invents wrong detail | owner reviews a contact sheet before packs are built |
+| Rights | `decomp/LICENSE` grants no licence, and converted assets and CIAs contain game data. Building for yourself is one thing; publishing needs the decomp author's permission, and packages with game data should not be distributed |
+
+---
+
+## 11. Decisions
+
+Settled by the owner, 2026-12-23:
+
+| | Decision |
+|---|---|
+| D1 | USA release at 60 Hz |
+| D2 | small icons share atlas pages |
+| D3 | mono music |
+| D4 | two GAN passes for the small originals; contact sheet before packs |
+| | float where it is seen, fixed point where it is not (§4.1) |
+| | the four movies wait until after v1 |
+| | Old 3DS: 30 fps minimum in stereo, 60 the aim (§5.5) |
+| | tunnels subdivided at load; camera and objects follow one smooth curve (§5.6) |
+| | netplay is proven PC to 3DS; two consoles are not available (§8.4) |
+
+Nothing is waiting on the owner.

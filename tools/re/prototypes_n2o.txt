@@ -1,0 +1,7 @@
+# ADDRESS prototype, F stands for the function's name. Only where inference fails.
+80030D00 void F(Object *o, Game *g, int step)
+80030D20 void F(Object *o, Game *g, int step)
+80030108 void F(Object *o, Game *g, int step, int who)
+8002FA80 void F(Game *g, int weapon, int who, int mode)
+8002D4F0 Object *F(Object *first, u32 count)
+8003BBCC Object *F(Object *first, u32 count)

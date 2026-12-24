@@ -1,0 +1,126 @@
+# N2O for the Nintendo 3DS (Citro3D).
+#
+#   make -C n2o_3ds            ../build-3ds/n2o.3dsx
+#   make -C n2o_3ds cia        ../build-3ds/n2o.cia
+#   make -C n2o_3ds probe      ../build-3ds/probe/n2o.3dsx: the renderer's test scene, no game data
+#   make -C n2o_3ds clean
+#
+# ASSETS holds the converted packs (tools/assets/n2o_convert.py): 3ds-256/, 3ds-512/ and music/.
+# Whichever tiers exist go into the romfs. OUT and ASSETS can be overridden to build elsewhere.
+
+DEVKITPRO ?= /opt/devkitpro
+DEVKITARM ?= $(DEVKITPRO)/devkitARM
+export DEVKITPRO DEVKITARM
+export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITARM)/bin:$(PATH)
+
+HERE    := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+OUT     ?= $(HERE)/../build-3ds
+ASSETS  ?= $(HERE)/../build-assets
+CIATOOLS ?= $(HERE)/../../forsaken/tools
+MAKEROM    ?= $(CIATOOLS)/makerom
+BANNERTOOL ?= $(CIATOOLS)/bannertool
+
+all: $(OUT)/n2o.3dsx
+.PHONY: all cia probe clean romfs FORCE
+.DELETE_ON_ERROR:
+.SUFFIXES:
+
+include $(HERE)/../n2o_core/core.mk
+
+CC      := arm-none-eabi-gcc
+ARCH    := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
+CFLAGS  := $(ARCH) -O2 -g -ffunction-sections -fdata-sections -mword-relocations -D__3DS__ \
+           $(CORE_CFLAGS) -I$(HERE)/src -I$(OUT)/shaders -isystem $(DEVKITPRO)/libctru/include
+# HW=1: a build for the hardware appliance, settings baked in (src/main_3ds.c, "hardware runs").
+ifeq ($(HW),1)
+HW_SECONDS ?= 60
+HW_LEVEL   ?= -1
+HW_STEREO  ?= 0
+HW_BUILD   ?= $(shell date +%Y%m%d-%H%M%S)
+CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) -DN2O_HW_BUILD='"$(HW_BUILD)"'
+else
+CFLAGS += -DN2O_HW_STEREO=0
+endif
+LDFLAGS := -specs=3dsx.specs $(ARCH) -g -Wl,--gc-sections -Wl,-Map,$(OUT)/n2o.map
+LIBS    := -L$(DEVKITPRO)/libctru/lib -lcitro3d -lctru -lm
+
+PORT_SRC := $(HERE)/src/main_3ds.c $(HERE)/src/render_c3d.c $(HERE)/src/hw_loop.c
+ifeq ($(PROBE),1)                       # the test scene stands in for the game
+PORT_SRC += $(HERE)/tools/probe.c
+CORE_SRC := $(CORE_DIR)src/math.c
+else ifneq ($(wildcard $(HERE)/src/audio_3ds.c),)
+PORT_SRC += $(HERE)/src/audio_3ds.c
+else                                    # silent: the core's mixer has nothing to drive
+PORT_SRC += $(HERE)/src/audio_null.c
+CORE_SRC := $(filter-out $(CORE_DIR)src/audio/%,$(CORE_SRC))
+endif
+CORE_OBJ := $(patsubst $(CORE_DIR)src/%.c,$(OUT)/core/%.o,$(CORE_SRC))
+PORT_OBJ := $(patsubst %.c,$(OUT)/port/%.o,$(notdir $(PORT_SRC)))
+OBJ      := $(CORE_OBJ) $(PORT_OBJ) $(OUT)/shaders/n2o_shbin.o
+
+vpath %.c $(HERE)/src $(HERE)/tools
+
+$(OUT)/core/%.o: $(CORE_DIR)src/%.c $(OUT)/flags
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OUT)/port/%.o: %.c $(OUT)/flags $(OUT)/shaders/n2o_shbin.o
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OUT)/shaders/n2o_shbin.o: $(HERE)/shaders/n2o.v.pica
+	@mkdir -p $(@D)
+	picasso -o $(@D)/n2o.shbin $<
+	cd $(@D) && bin2s -a 4 -H n2o_shbin.h n2o.shbin > n2o_shbin.s
+	$(CC) $(ARCH) -x assembler-with-cpp -c $(@D)/n2o_shbin.s -o $@
+
+# Rewritten only when the text changes, so new flags or a new source list rebuild what they touch.
+$(OUT)/flags: export FLAGS_TEXT = $(CFLAGS)      # through the environment: the flags contain quotes
+$(OUT)/flags: FORCE
+	@mkdir -p $(@D)
+	@printf '%s\n' "$$FLAGS_TEXT" | cmp -s - $@ || printf '%s\n' "$$FLAGS_TEXT" > $@
+$(OUT)/objects: FORCE
+	@mkdir -p $(@D)
+	@echo '$(OBJ)' | cmp -s - $@ || echo '$(OBJ)' > $@
+
+$(OUT)/n2o.elf: $(OBJ) $(OUT)/objects
+	$(CC) $(LDFLAGS) $(OBJ) $(LIBS) -o $@
+
+# Copies what is new. Nothing is removed: after taking a tier or a track away, `make clean` first.
+# The converter also links the music into each tier's directory; one copy is enough here.
+stage = mkdir -p $(OUT)/romfs/$(2) && for f in $(1); do t=$(OUT)/romfs/$(2)/$${f\#\#*/}; \
+          [ $$f -ef $$t ] || cp -u $$f $$t || exit 1; done && echo "romfs: $(2)"
+romfs: FORCE
+	@mkdir -p $(OUT)/romfs
+	@$(if $(wildcard $(ASSETS)/3ds-256/n2o.pak),$(call stage,$(ASSETS)/3ds-256/n2o.pak,256))
+	@$(if $(wildcard $(ASSETS)/3ds-512/n2o.pak),$(call stage,$(ASSETS)/3ds-512/n2o.pak,512))
+	@$(if $(wildcard $(ASSETS)/music/*.dsp),$(call stage,$(wildcard $(ASSETS)/music/*.dsp),music))
+	@[ -n "$$(ls $(OUT)/romfs)" ] || { echo "romfs: no packs in $(ASSETS); the program will say so on screen"; \
+	  echo "no packs were staged" > $(OUT)/romfs/empty.txt; }
+
+$(OUT)/n2o.smdh: $(HERE)/assets/icon.png
+	@mkdir -p $(@D)
+	smdhtool --create "N2O" "Nitrous Oxide, native port" "n2o_remix" $< $@
+
+$(OUT)/n2o.3dsx: $(OUT)/n2o.elf $(OUT)/n2o.smdh romfs
+	3dsxtool $< $@ --smdh=$(OUT)/n2o.smdh --romfs=$(OUT)/romfs
+
+probe:
+	@mkdir -p $(OUT)/probe/assets/3ds-256
+	tex3ds -f etc1a4 -m gaussian -z none -o $(OUT)/probe/assets/3ds-256/n2o.pak $(HERE)/tools/probe.png
+	$(MAKE) -f $(HERE)/Makefile PROBE=1 OUT=$(OUT)/probe ASSETS=$(OUT)/probe/assets all
+
+cia: $(OUT)/n2o.cia
+
+$(OUT)/n2o.bnr: $(HERE)/assets/banner.png $(HERE)/assets/banner.wav
+	@mkdir -p $(@D)
+	$(BANNERTOOL) makebanner -i $(HERE)/assets/banner.png -a $(HERE)/assets/banner.wav -o $@
+
+$(OUT)/n2o.cia: $(OUT)/n2o.elf $(OUT)/n2o.smdh $(OUT)/n2o.bnr $(HERE)/assets/n2o.rsf romfs
+	$(MAKEROM) -f cia -o $@ -rsf $(HERE)/assets/n2o.rsf -target t -exefslogo -elf $(OUT)/n2o.elf \
+	  -icon $(OUT)/n2o.smdh -banner $(OUT)/n2o.bnr -DAPP_ROMFS=$(OUT)/romfs
+
+clean:
+	rm -rf $(OUT)
+
+-include $(OBJ:.o=.d)

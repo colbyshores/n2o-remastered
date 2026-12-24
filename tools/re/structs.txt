@@ -1,0 +1,264 @@
+# Layouts recovered so far. n2o_ghidra.py turns this into a C header for the decompiler and
+# n2o_structs.py turns it into the tables of docs/port/STATE.md. Offsets are bytes, hex; array
+# counts of plain types are hex, of structs decimal.
+#   struct NAME SIZE | introduction
+#   OFFSET TYPE NAME | FORMAT | STATUS (proven, likely, guess) | MEANING | EVIDENCE
+struct Object 20 | One slot of the 150-slot pool at game+0x252C. Slots 0-1 are the ships, 2-11 and 12-21 the lasers of players 1 and 2, 22-135 (searched as 22+114) shots, effects and popups, 32-135 (searched as 32+104) markers, enemies and pickups, 130-135 coins, 136-147 wall sparks, 148-149 laser hits.
+00 Object* next | pointer | proven | next object in the same ring; rebuilt every frame for drawing | 80039E50
+04 u8 type | enum | proven | behaviour and drawing case, table in GAME_MAP.md | 80033690, 8005AF88
+05 u8 sub | per type | proven | shots: bit 0 = owner; enemies: phase bits; coin: 2 x (value - 1) + direction | 80030FB0, 8003BA04
+06 u16 flags | bits | proven | 0x10 active; 0x20 can be hit by lasers; 0x40 can be hit by specials; 0x800 can touch a ship; 0x100 use `a1A` as height; 0x400 ship shielded; 0x2000 ship crashed, no contact; 0x4000 ship not drawn (cockpit); low bits select drawing groups | 80030E94, 80039E50, 80030108
+08 s16 timer | per type | proven | usually a step or phase counter; ships: 25-step crash timer | 80030108
+0A u16 state | per type | proven | enemies: low byte = 77-step move clock, high byte = chosen move; marker: hatch time | 8002EF98, 80033690
+0C u16 model | TMD index | proven | object number in SHIP.TMD | 80045214
+0E u8 boss | flag | proven | 1 = the level boss; 7 while it flashes after a hit | 800321F0, 8003CF7C
+0F u8 health | integer | proven | boss hits left | 8003CF7C
+10 s16 a10 | per type | likely | web shot: turn per step; red cloud 0x08: forward speed | 8002E00C, 8002D714
+12 u8 a12 | per type | likely | firefly and ladybug boss: visibility countdown | 8002D804
+13 u8 view | bits | proven | split screen: 0x03 seen by view 1/2, 0x0C behind view 1/2, 0x10 recycle, 0x80 stop its sound | 8003A528
+14 s32 z | 1/512 segment | proven | distance along the tube, 0 <= z < tubeLength | 80030108
+18 u16 angle | lane, 4096 = once round | proven | position on the wall: share of the wall's length, not a true angle | 8005A090
+1A u16 link | byte offset | proven | ants: offset of the leader from slot 0 (0 = is the leader); otherwise a height | 8002DF0C
+1C s16 screenX | pixels | proven | last projected position | 8005AF88
+1E s16 screenY | pixels | proven | feeds the chase camera and the popups | 8003F87C
+
+struct Player 80 | Two of these at game+0x80 and game+0x100. The ship's place on the wall is in objects[0] and objects[1].
+00 s32 step | units per step | proven | forward speed used this step (drives the engine glow) | 80030108, 80059F20
+04 s32 brakeLag | 1/512 segment | proven | how far the brake has let the ship fall behind | 80030108
+08 s32 brakeRate | units per step | proven | current rate of falling behind | 80030108
+0C s32 brakeLocked | flag | proven | brake reached its limit; must return first | 80030108
+10 s32 crashLag | 1/512 segment | proven | distance lost in a crash, given back by a quarter per step, at most 100 | 80030108
+14 u8[4] cooldown | steps | proven | firewall (80), unused, laser (2), special weapon (by type) | 80030108, 8002FA80
+18 s32 roll | -16..16 | likely | bank of the ship while steering, 1 per step | 80030108
+1C s16 shieldTime | 1/5 step | proven | invulnerable while > 0; falls 5 per step; 750 after a crash, 4500 from a shield | 80030108, 8003C8B8
+1E u8 ship | 0-4 | proven | Mantis, Angel, Trident, Cobra, Speedcore | 8003BB4C, 8006665C
+1F u8 engine | counter | likely | engine flame animation, -106 per step | 80030108
+20 s16 lean | -20..20 | proven | extra lean, drawn as 2x (yaw, roll) | 8005AF88
+28 s32 z | 1/512 segment | proven | path position before brakeLag and crashLag | 80030108
+2C s32 jump | 0-2048 | proven | jump phase; height is 256 x sin(phase) | 80030108, 8005AF88
+30 u8 customPad | flag | likely | controller configuration 6 is the player's own | 800607C4
+31 u8 shields | count | proven | shields in stock | 80030108, 8003B8BC
+32 u8 firewalls | count | proven | firewalls in stock | 80030108, 80063218
+33 u8 ammo | 0-99 | proven | shots left in the selected special weapon | 8003B784
+34 u8 weapon | 0-8 | proven | selected special weapon | 8002FA80
+35 u8 ammo2 | 0-99 | proven | the other weapon held | 80030108
+36 u8 weapon2 | 0-8 | proven | its type | 80030108
+38 u32 brakeLimit | 1/512 segment | proven | 4000, 5000, 3500, 2500, 5000 by ship | 800607C4
+3C s32 turn | lanes per step | proven | table[ship] / perimeter; table 266666, 213333, 293333, 320000, 320000 | 8003BB4C
+40 u32 keyBrake | pad bits | proven | eleven masks, in the order of texts 401-411 | 800607C4
+44 u32 keyZoomOut | pad bits | proven | | 80030108
+48 u32 keySwap | pad bits | proven | select the other weapon | 80030108
+4C u32 keyLeft | pad bits | proven | | 80030108
+50 u32 keyRight | pad bits | proven | | 80030108
+54 u32 keyJump | pad bits | proven | | 80030108
+58 u32 keyZoomIn | pad bits | proven | | 80030108
+5C u32 keyShield | pad bits | proven | | 80030108
+60 u32 keyFirewall | pad bits | proven | | 80030108
+64 u32 keySpecial | pad bits | proven | | 80030108
+68 u32 keyLaser | pad bits | proven | | 80030108
+6C u8 cocoonTurn | 0-1 | proven | which of the two cocoon kill times is replaced next | 8003CF7C
+6D u8 cocoonBonus | count | proven | multiplier for the next cocoon bonus | 8003CF7C
+6E u8 waspBonus | count | likely | cleared in a crash; its use was not found | 8003C8B8
+6F u8 antBonus | count | proven | 10000 x count | 8003C5D0
+70 s32 cameraKick | 1/4096 turn | proven | decays 24 per step; plus or minus 100 on a wall touch | 800397EC, 80030108
+74 u8 caterpillarBonus | count | proven | 6000 x count | 8003CE88
+75 u8 autoZoom | flag | proven | returning to `zoomTarget` by itself | 80030108
+76 u16 zoomTarget | 1/512 segment | proven | view distance kept between levels | 80065090
+78 u16[2] cocoonTime | clock | proven | times of the last two cocoon kills | 8003CF7C
+7C u16 lane | lane | proven | steering result, copied to the object's angle | 80030108
+7E u8 webBonus | count | proven | 8000 x count | 8003CF7C
+
+struct Tally 18 | Two of these at game+0x1E0 and game+0x1F8.
+00 s32 score | integer | proven | wraps at 10,000,000 | 80027C84
+04 s32 coins | 0-999 | proven | "credits" | 80027DF4
+09 u8[7] scoreDigits | digits | proven | for the HUD | 80027C84
+10 u8[3] coinDigits | digits | proven | for the HUD | 80027DF4
+14 u8 lives | count | proven | | 8003C8B8
+15 u8 livesShown | flag | likely | | 80027C04
+16 u8 stars | 0-13 | proven | bonus awards; 5 open the bonus stage | 80065090
+
+struct Game E4E90 | The block `func_800223B0` keeps on its stack: 0x8011B160 at run time. 0x8008E874 and 0x8008E87C point to it.
+0000 u32 models | pointer | proven | SHIP.TMD in memory | 800223B0, 80045214
+000C u32 holdFire | flag | likely | non-zero: weapons do not work | 80030108
+0010 u32 pad | bits, 1 = pressed | proven | player 1 low half, player 2 high half, PS1 bit order | 8002153C
+0014 u32 padOld | bits | proven | previous step | 800223B0
+0018 u8[4] stick1 | 0-255, 127 centre | proven | left x, y, right x, y; the d-pad writes 0 or 255 into left x, y | 8002153C
+001C u8[4] stick2 | 0-255 | proven | player 2 | 8002153C
+0020 u8[2C] helpSeen | flags | proven | help popups already shown | 80039E50
+004C s32 helpCode | integer | proven | help popup waiting; <= 0 none | 8002CA04
+0050 Object* helpObject | pointer | proven | what it points at | 80039E50
+0074 s32 stage | 0-29 | proven | 0-14 forward, 15-29 the same tubes reversed; 30 = finished | 8006761C
+0078 s32 speed | units per step | proven | tube speed, moves 1 per step toward speedTarget | 8003F758
+007C s32 speedTarget | units per step | proven | 70 + a share of 58 by kills | 8003CF7C
+0080 Player[2] player | | proven | | 80030108
+0180 s32 spawnView | 0-2 | likely | which view the last spawn position favoured | 80039150
+0184 s32 mushroomB | spawns | proven | countdown to the second mushroom | 800321F0
+0188 s32 segments | 192 or 256 | proven | | 80022E68
+018C s32 perimeter | units | proven | wall length of shape 0 | 80032AA8
+0190 s16 cameraRoll | 4096 = turn | proven | roll of view 1 | 8003F87C
+0192 u16 hitWidth | lanes | proven | 990000 / perimeter: laser half width | 8003BB4C
+0194 u16 rng | random | proven | the main random stream | 80033690
+0198 u16 rng2 | random | proven | seeded, never read by the game | 80021950
+019C u16 kills | count | proven | | 8003CF7C
+019E u16 creditTime | steps | guess | attract-mode logo timer | 8002378C
+01A0 u16 population | count | proven | enemies planned plus born | 80021980, 8003CF7C
+01A4 u16 mines | 0-50 | proven | scorpion mines alive | 8002E84C
+01A8 u16 enemiesLeft | count | proven | eggs and live enemies | 80021980, 8003CF7C
+01AC u16 shipWidth | lanes | proven | 740000 / perimeter: ship half width; contact uses twice this | 8003BB4C, 80039E50
+01AE u16 viewSegment | index | proven | ring at the camera, view 1 | 8003F87C
+01B0 s16 viewToNext | 1-512 | proven | distance to the next ring | 8003F87C
+01B2 s16 viewRadius | units | proven | wall distance under ship 1 | 8003F87C
+01B4 s16 pulseRing | rings | proven | light ring running toward the player | 8003573C
+01B8 s32 viewNextZ | 1/512 segment | proven | z of the next ring | 8003F87C
+01BC s16 overTime | steps | proven | 200 at game over | 8003C5B8, 8002AA54
+01BE s16 pauseLook | 0-2 | likely | wire-frame effect while paused | 8003BF58
+01C0 s16 alive | count + 1 | proven | insects, hatching eggs and larvae, plus 1; stays 1 while eggs wait or coins roll; 0 ends the level | 80033690, 8003F758
+01C2 s16 sparkSlot | 0-11 | proven | next wall-spark slot | 8002FFD8
+01C4 u16 attract | flag | proven | non-zero: the computer flies the ship | 80021C9C
+01C8 s32 tubeLength | 1/512 segment | proven | segments x 512 | 80022E68
+01CC s32 halfTubeNeg | units | proven | -segments x 256 | 80022E68
+01D0 s32 cameraZ | 1/512 segment | proven | camera of view 1 | 8003F87C
+01D4 s16[3] viewTurn1 | 4096 = turn | proven | bend at the camera, for the starfield | 80040D44
+01DA s16[3] viewTurn2 | 4096 = turn | likely | the same for view 2 | 80040D44
+01E0 Tally[2] tally | | proven | | 80027C84
+0210 s32 hiScore | integer | likely | best score for the HUD | 80060484
+0228 u16 cameraMode | 0-4 | proven | 0 chase, 1 shared two-player, 2 cockpit, 3 and 4 split views | 8003F87C
+022A u16 shipsInView | 1-2 | proven | 2: the ships push each other | 8003F87C, 80030108
+0230 u16[2] chainType | object type | proven | last insect shot by each player | 8003CF7C
+0234 u16[2] chain | count | proven | same insect in a row = score multiplier | 8003CF7C
+0238 u16[2] chainShow | count and flag | proven | for the HUD | 8002B884
+023C u16 pauseFlags | bits | proven | 1 paused, 2 options open, 4 attract mode, 8 help popup, 0x20 game over, 0x80 controller missing, 0x100 centre-screen page, 0x200 quit question; any of 0x2DB freezes the game | 80021C9C, 8003BF58
+024C s16 cameraX | 1/16 unit | likely | shared camera, sideways | 8003F87C
+024E s16 cameraY | units | proven | view 1, up and down | 8003F87C
+0252 s16 centreY | pixels | proven | projection centre: 130 chase, 180 cockpit, 120 two players | 8003BC10, 80030108
+0254 s16 ticks | steps | proven | object clock | 80033690
+0256 u16 tileTimer | 1/2 step | proven | animated wall tiles step when it reaches 5 | 80033690
+0258 u8[1C] mineKills | 2 x 14 bytes | proven | count, bonus, index, 5 times | 8003CCFC
+0278 s16 tubeMode | 0-5 | proven | wall animation of the level | 800234E8, 80033690
+027C u16 frame | frames | proven | | 800223B0
+027E u16 antGroup | 0-255 | proven | | 800321F0
+0280 u16 shake | steps | proven | 100 at a crash | 8003C8B8, 8003F87C
+0282 s16 shakePhase | 4096 = turn | proven | +372 per step | 8003F87C
+0284 s32 dazzle1 | 0-64 | proven | brightens the tube, view 1 (laser, explosions) | 8003996C
+0288 u8 state | 0,1,3,5,6 | proven | see FLOW.md | 80021C9C
+0289 u8 nextState | state | proven | entered when the fade ends | 80021C9C
+028A u8 fade | 0-128 | proven | +2 per step in state 6 | 80021C9C
+028C s32 autopilot | 0-2 | proven | title and attract mode: no scoring | 80060930, 80027C84
+0290 s32 split | flag | proven | split screen | 80060484
+0294 s16 cameraRoll2 | 4096 = turn | proven | view 2 | 8003F87C
+0296 s16 viewRadius2 | units | proven | view 2 | 8003F87C
+0298 s32 cameraZ2 | 1/512 segment | proven | view 2 | 8003F87C
+029C s16 viewToNext2 | 1-512 | proven | view 2 | 8003F87C
+02A0 s32 viewNextZ2 | 1/512 segment | proven | view 2 | 8003F87C
+02AA s16 cameraY2 | units | proven | view 2 | 8003F87C
+02AC u32 viewSegment2 | index | proven | view 2 | 8003F87C
+02B0 s32 clock | steps | proven | stops while paused | 80021C9C
+02B8 u32 padSaved | bits | proven | the player's pad during attract mode | 80021C9C
+02BC s32 killsToCrate | 0-9 | proven | every 10th kill drops a weapon crate | 8003CF7C
+02C0 s32 spin | 1/5 step | proven | menu animation clock | 80021C9C
+02C4 s16[2] flashAt | pixels | proven | centre of the weapon flash | 8003B784
+02C8 u32 options | bits | proven | 0x07 pad 1 missing, 0x38 pad 2 missing | 8002153C
+02CC u32 webHit | bit, sector << 16 | proven | which of the web's 8 sectors was hit | 80030E94
+02D0 s32 flash | 0-2 | proven | weapon pickup screen flash | 80040D44
+02D4 u32[2] shipModel | pointer | proven | recoloured ship models | 8006D3BC
+02DC u32[2] shipLoaded | TMD index | proven | | 8006D3BC
+02E4 u32 modelFile | pointer | likely | | 80023684
+02E8 s32 larvae | count | proven | mosquito larvae alive | 80033690
+02EC s32[2] skipBonus | integer | proven | bonus for starting at a later level: 5000 x stage | 80063C14
+02F4 s32 difficulty | 0-2 | proven | 0 normal, 1 hard, 2 easy | 8006761C, 80060484
+02F8 s32 entry | 1/5 step | proven | tube entry animation, starts at 1, play begins at 400 | 800440DC
+02FC s32 launch | 0-4096 | proven | tunnel preview flying to the entry | 8006761C
+0300 s32 launchSpeed | units per step | proven | 195 falling to 70 | 8006761C
+0304 s32 launchZ | 1/512 segment | proven | | 800440DC
+0308 s32 players | 0-2 | proven | 0 one player, 1 two players on one screen, 2 split screen | 80060484
+030C s32 floorLane | lane | proven | lowest point of shape 0: where a ship starts | 80022E68, 800608D4
+0310 u8 selectable | flag | proven | bonus weapons can be changed by shooting | 8003CF7C
+0311 u8 cheatNoReset | flag | proven | bonuses survive a crash | 8003C8B8
+0312 u8 cheatWater | flag | proven | | 800234E8
+0313 u8 cheatBonus | flag | proven | bonus stage with any star | 80065090
+0314 u8 cheatFirewalls | flag | proven | | 80030108
+0315 u8 cheatWeapons | flag | proven | | 80030108
+0316 u8 cheatLives | flag | proven | | 8003C8B8
+0317 u8 cheatLevels | flag | proven | | 8006761C
+0319 u8 cardRequest | code | proven | memory-card job | 800223B0
+031A u8 pauseOwner | player | proven | | 8003BF58
+031C s32 mushroomA | spawns | proven | countdown to the first mushroom | 800321F0
+0320 u32 request | bits | proven | 0x8000 + stage: load that level; 0x4000: reload the models | 80023684
+0324 s32 caterpillars | count | proven | segments alive, new ones stop at 17 | 80033690, 800395A8
+0328 s32 drillTimer | steps | proven | time until the drills come | 80033690, 8006011C
+032C s32 dazzle2 | 0-64 | proven | view 2 | 80031FA8
+0330 s16 eggsLeft | count | proven | markers not hatched | 800321F0
+0332 u16 eggsTotal | count | proven | for the HUD bar | 80021980
+0334 s32 drillGap | steps | proven | 180, then 10 less each time, not below 70 | 80033690
+0338 s32 drillsOn | flag | proven | | 80033690
+033C s32 waveClock | half steps | proven | +2 per step; markers hatch by it | 80033690
+0346 u16 hudHide1 | pixels | likely | 58 = player 1's HUD off screen | 80060484
+034A u16 hudHide2 | pixels | likely | player 2 | 80060484
+034C s32 tutorial | 0-2 | proven | | 8006761C
+0350 s32 helpSaved | integer | proven | | 80063D58
+0358 u8[2] padType | 4 or 7 | proven | digital or analog | 8002153C
+035A u8[4] rumble | 2 x (time, kind) | proven | | 8003C8B8
+035E u8 rollLocked | flag | proven | camera roll option; 1 forces camera mode 1 | 8003F87C
+035F u8 lens | 0-2 | proven | normal 320, narrow 384, wide 256 | 80060484
+0360 s32 padWarning | flag | proven | controller message shown | 80062E7C
+0364 s32 noRumble | flag | proven | | 8003C8B8
+0368 u16 bonus | 0-2 | proven | bonus stage: which player flies it | 80064528
+036C s32 rangeMin | lane | proven | edges of the open bonus tube | 80022E68
+0370 s32 rangeMax | lane | proven | | 80022E68
+0374 s32 pickupTimer | steps | proven | bonus stage | 8003F498
+0378 s32 pickupGap | steps | proven | bonus stage | 8003F498
+037C s32 shipCount | 4 or 5 | proven | | 8006761C
+0380 u32 bonusStage | stage, bit 15 | proven | | 8006761C
+0384 u16 fallTimer | steps | proven | end of a bonus stage | 8004C528
+0386 u16 fallNote | pitch | likely | falling sound | 8004C528
+0388 s32[2] killBonus | integer | proven | 500 x chain total | 80063E58
+0390 s32 lampsOn | flag | likely | corner lights | 800280EC
+0394 s32 scoreEntry | 0-2 | proven | player who made the high-score table | 800647E8
+0398 u16 leave | flag | proven | end the program: play the end movie | 800223B0
+039A u16 leaveSteps | steps | proven | | 8006761C
+039C s32 bossCountdown | spawns | proven | the last-but-one egg is the boss | 80021980, 800321F0
+03A0 s32 focusTarget | projection H | proven | from `lens` | 80060484
+03A4 s32 focus | projection H | proven | moves a quarter of the way per step | 80021C9C
+03A8 s16 rollNow | 4096 = turn | likely | | 8003F87C
+03AA s16 stars3d | flag | proven | levels 10 and 12 draw a starfield | 800234E8, 80071B90
+03AD u8 randomEggs | flag | proven | hatching order: 0 preset, 1 random | 80021980
+03B4 s32 loaded | flag | likely | game came from a save | 8006761C
+03B8 s32[2] advance | units | proven | distance moved this step, bonus stage | 80030108
+03C0 u16 seed | random | proven | second random stream: eggs and what hatches | 80021980, 8002D534
+03C4 s32 loadedLevel | key | proven | tube in memory, bit 6 = reversed | 800234E8
+03C8 s32 allowDrills | flag | proven | stage >= 6 | 8006011C
+03CC s32 allowBoss | flag | proven | stage >= 3 | 8006011C
+03D0 s32 screenWidth | 368 or 512 | proven | | 80060484
+03D4 s32[2] speedTargetSplit | units per step | proven | | 8003CF7C
+03DC s32[2] speedSplit | units per step | proven | | 8003F6EC
+03E4 s32 lead | -4..4 | proven | split-screen speed balance | 8003CF7C
+03E8 s32[2] viewDist | 1/512 segment | proven | camera distance now | 8003F87C
+03F0 s32[2] viewDistTarget | 1/512 segment | proven | camera distance asked for: 256 cockpit, else 512-1808 | 80030108
+03F8 s32 spawnTurn | counter | proven | alternates spawns between split views | 80033690
+03FC u32 maxEnemies | count | proven | 3, 4 or 6 | 80060484
+0400 s32 viewDrawn | 0-2 | proven | view being drawn | 80040D44
+0404 u16[2] lifeFlash | steps | proven | rainbow tube after an extra life, 120 | 80027C04
+0408 u32 scoreFlags | bits | proven | players still to enter the high-score table | 8006464C
+040C u32 bossWarning | counter | proven | "Beware of BOSS" before the last eggs | 80033690
+0414 s32 bossHealth | hits | proven | | 800321F0
+0418 s32 bossDamage | hits | proven | | 8003CF7C
+041C s32 bossActive | flag | proven | | 800321F0
+0420 s32 quitHold | steps | proven | Select + Start held 100 steps quits | 80067574
+0424 u16 quitChoice | bits | proven | | 8002A7C4
+0426 u16 quitFade | 0-128 | proven | | 8002A7C4
+0434 u8[100] text | string | proven | scratch text | 8003C4D0
+0534 u8[1000] ring | 16 x 256 bytes | proven | per cross-section tables, see below | 80032AA8, 80032D54
+15B4 u32[340] nearPanel | 26 rings x 16 x 8 bytes | proven | the 25 visible rings after fading and light effects | 8003996C
+23B4 u32[20] ringList | pointers | proven | objects of each visible ring | 80039E50
+24C0 u8[22] padRaw1 | controller packet | proven | | 8002153C
+24E8 u8[22] padRaw2 | controller packet | proven | | 8002153C
+250A u8[20] sweep | 8 x 4 bytes | proven | coloured stripes: colour, column, z / 512 units | 800357E4, 80035978
+252C Object[150] objects | | proven | | 80033690
+37EC s16[200] shapes | 16 x 16 x (x, y) | proven | cross-sections, file bytes x 8, y down | 80022E68
+3BEC u32[200] uvNear | 256 x 2 words | proven | tile number to 64x31 texture; 224-255 animate | 80022E68, 80033690
+43EC u32[200] uvFar | 256 x 2 words | proven | the 32x14 copies | 80040D44
+4BEC u32[100] uvTiny | 256 words | proven | 4x4 copies | 80040D44
+4FEC u32[200] segment | 256 x 8 bytes | proven | turns x, y, z; ring scale; shape and next shape | 80022E68, 800407E8
+5FEC u32[2000] panel | 256 x 16 x 8 bytes | proven | colour, flags, tile, flip | 80022E68, 80040D44
+15FEC u8[E3C] draw0 | | proven | draw buffer 0: environment, ordering table | 800223B0
+16E28 u8[E3C] draw1 | | proven | draw buffer 1 | 800223B0

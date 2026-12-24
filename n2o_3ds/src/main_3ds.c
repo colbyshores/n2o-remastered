@@ -1,0 +1,438 @@
+/* The 3DS platform layer: memory split, services, files, pad, clock, log, and the apt loop. */
+#include "n2o/math.h"
+#include "n2o/platform.h"
+#include "hw_loop.h"
+#include "port_3ds.h"
+
+#include <3ds.h>
+#include <citro3d.h>
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define SD_DIR "sdmc:/3ds/n2o/"
+#define STICK_DEAD 0.10f
+#define STICK_FULL (1.0f / 150.0f)      /* the circle pad reaches about 156 */
+
+/* ---- memory ----
+ * Textures, meshes, framebuffers and the command list live in the linear heap. The main heap holds
+ * the pack without its textures (under 3 MB), one texture on its way to linear memory, a level's
+ * temporary vertices, the game state, libctru and the main stack. The stack is 128 KB, because
+ * libctru's 32 KB is one careless local array away from the heap. */
+#define MAIN_HEAP (12u << 20)
+#define BIG_MEMORY (96u << 20)          /* application memory that holds the 512 tier */
+u32 __stacksize__ = 128 * 1024;
+u32 __ctru_heap_size = 0, __ctru_linear_heap_size = 0;
+extern u32 __ctru_heap, __ctru_linear_heap;
+extern char *fake_heap_start, *fake_heap_end;
+void __system_allocateHeaps(void);
+
+void __system_allocateHeaps(void)
+{
+    Handle limits = 0;
+    s64 most = 0, used = 0;
+    ResourceLimitType type = RESLIMIT_COMMIT;
+    if (R_FAILED(svcGetResourceLimit(&limits, CUR_PROCESS_HANDLE)))
+        svcBreak(USERBREAK_PANIC);
+    svcGetResourceLimitLimitValues(&most, limits, &type, 1);
+    svcGetResourceLimitCurrentValues(&used, limits, &type, 1);
+    svcCloseHandle(limits);
+
+    const u32 left = (u32)(most - used) & ~0xFFFu;
+    __ctru_heap_size = MAIN_HEAP;
+    __ctru_linear_heap_size = left - __ctru_heap_size;
+    if (R_FAILED(svcControlMemory(&__ctru_heap, OS_HEAP_AREA_BEGIN, 0, __ctru_heap_size, MEMOP_ALLOC,
+                                  MEMPERM_READ | MEMPERM_WRITE)) ||
+        R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, __ctru_linear_heap_size, MEMOP_ALLOC_LINEAR,
+                                  MEMPERM_READ | MEMPERM_WRITE)))
+        svcBreak(USERBREAK_PANIC);
+    mappableInit(OS_MAP_AREA_BEGIN, OS_MAP_AREA_END);       /* gspInit needs it */
+    fake_heap_start = (char*)__ctru_heap;
+    fake_heap_end = fake_heap_start + __ctru_heap_size;
+}
+
+/* ---- log ----
+ * Statistics lines stay in the file buffer unless a test is watching: no SD writes in the frame
+ * loop. Everything else is rare and goes out at once, so a crash leaves it on the card. */
+static FILE* log_file;
+static bool log_live;
+static char last_message[256];
+
+static void log_line(bool flush, const char* format, va_list args)
+{
+    vsnprintf(last_message, sizeof last_message - 1, format, args);
+    strcat(last_message, "\n");
+    svcOutputDebugString(last_message, (s32)strlen(last_message));
+    if (log_file) {
+        fputs(last_message, log_file);
+        if (flush || log_live)
+            fflush(log_file);
+    }
+}
+
+void plat_log(const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    log_line(true, format, args);
+    va_end(args);
+}
+
+static void __attribute__((format(printf, 1, 2))) log_quiet(const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    log_line(false, format, args);
+    va_end(args);
+}
+
+/* ---- clock ---- */
+
+/* ticks * 1e9 / 268111856 without a division: the factor is 2^29 fixed point. */
+uint64_t plat_time_ns(void)
+{
+    const uint64_t factor = (1000000000ull << 29) / SYSCLOCK_ARM11;
+    const uint64_t t = svcGetSystemTick();
+    return ((t >> 32) * factor << 3) + ((t & 0xFFFFFFFFu) * factor >> 29);
+}
+
+static unsigned long ticks_to_us(uint64_t ticks)        /* spans under a minute */
+{
+    return (unsigned long)((ticks * ((1000000ull << 32) / SYSCLOCK_ARM11)) >> 32);
+}
+
+/* ---- files ---- */
+
+static const char* data_dir = "romfs:/256/";
+
+const char* p3ds_data_dir(void) { return data_dir; }
+
+/* Once, by console model. An Old 3DS never gets the 512 tier, nor does a New 3DS that runs us in an
+ * Old 3DS's memory. */
+static void choose_tier(bool new_model)
+{
+    struct stat st;
+    if (new_model && osGetMemRegionSize(MEMREGION_APPLICATION) >= BIG_MEMORY && stat("romfs:/512/n2o.pak", &st) == 0)
+        data_dir = "romfs:/512/";
+    plat_log("boot: %s 3DS, %lu MB, data %s", new_model ? "New" : "Old",
+             (unsigned long)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 20), data_dir);
+}
+
+static FILE* open_data(const char* path)
+{
+    char full[256];
+    snprintf(full, sizeof full, "%s%s", data_dir, path);
+    FILE* file = fopen(full, "rb");
+    if (file)
+        setvbuf(file, NULL, _IONBF, 0);
+    return file;
+}
+
+bool plat_read_range(const char* path, uint32_t offset, void* data, uint32_t size)
+{
+    FILE* file = open_data(path);
+    const bool ok = file && fseek(file, (long)offset, SEEK_SET) == 0 && fread(data, 1, size, file) == size;
+    if (file)
+        fclose(file);
+    return ok;
+}
+
+void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* no motor */
+
+uint32_t plat_file_size(const char* path)
+{
+    char full[256];
+    struct stat st;
+    snprintf(full, sizeof full, "%s%s", data_dir, path);
+    return stat(full, &st) == 0 && st.st_size > 0 ? (uint32_t)st.st_size : 0;
+}
+
+void* plat_read_file(const char* path, size_t* size)
+{
+    char full[256];
+    *size = 0;
+    snprintf(full, sizeof full, "%s%s", data_dir, path);
+    FILE* file = fopen(full, "rb");
+    if (!file) {
+        plat_log("cannot open %s", full);
+        return NULL;
+    }
+    setvbuf(file, NULL, _IONBF, 0);                     /* one large read, straight to its place */
+    void* data = NULL;
+    long length = -1;
+    if (fseek(file, 0, SEEK_END) == 0 && (length = ftell(file)) > 0 && fseek(file, 0, SEEK_SET) == 0) {
+        data = malloc((size_t)length);
+        if (!data)
+            plat_log("no memory for %s (%ld bytes)", full, length);
+        else if (fread(data, 1, (size_t)length, file) != (size_t)length) {
+            plat_log("short read of %s", full);
+            free(data);
+            data = NULL;
+        }
+    }
+    fclose(file);
+    if (data)
+        *size = (size_t)length;
+    return data;
+}
+
+/* Written beside the old save and then swapped, so losing power leaves one of the two. */
+bool plat_save_write(const char* name, const void* data, size_t size)
+{
+    char path[128], fresh[128];
+    snprintf(path, sizeof path, SD_DIR "%s", name);
+    snprintf(fresh, sizeof fresh, SD_DIR "%s.new", name);
+    FILE* file = fopen(fresh, "wb");
+    if (!file)
+        return false;
+    bool ok = fwrite(data, 1, size, file) == size;
+    ok = fclose(file) == 0 && ok;
+    if (!ok)
+        return false;
+    remove(path);                                       /* FAT will not rename over a file */
+    return rename(fresh, path) == 0;
+}
+
+static bool read_exactly(const char* path, void* data, size_t size)
+{
+    FILE* file = fopen(path, "rb");
+    if (!file)
+        return false;
+    const bool ok = fread(data, 1, size, file) == size && fgetc(file) == EOF;
+    fclose(file);
+    return ok;
+}
+
+bool plat_save_read(const char* name, void* data, size_t size)
+{
+    char path[128], fresh[128];
+    snprintf(path, sizeof path, SD_DIR "%s", name);
+    snprintf(fresh, sizeof fresh, SD_DIR "%s.new", name);
+    return read_exactly(path, data, size) || read_exactly(fresh, data, size);
+}
+
+/* ---- pad ---- */
+
+static float stick_axis(int raw)
+{
+    const float v = n2o_clamp((float)raw * STICK_FULL, -1.0f, 1.0f);
+    const float size = fabsf(v);
+    return size <= STICK_DEAD ? 0.0f : copysignf((size - STICK_DEAD) * (1.0f / (1.0f - STICK_DEAD)), v);
+}
+
+static n2o_pad read_pad(bool extra_buttons)
+{
+    static const struct { u32 key; uint32_t pad; } map[] = {    /* by position on the pad */
+        { KEY_A, N2O_PAD_CIRCLE }, { KEY_B, N2O_PAD_CROSS }, { KEY_X, N2O_PAD_TRIANGLE }, { KEY_Y, N2O_PAD_SQUARE },
+        { KEY_L, N2O_PAD_L1 }, { KEY_R, N2O_PAD_R1 }, { KEY_ZL, N2O_PAD_L2 }, { KEY_ZR, N2O_PAD_R2 },
+        { KEY_START, N2O_PAD_START }, { KEY_SELECT, N2O_PAD_SELECT },
+        { KEY_DUP, N2O_PAD_UP }, { KEY_DDOWN, N2O_PAD_DOWN }, { KEY_DLEFT, N2O_PAD_LEFT }, { KEY_DRIGHT, N2O_PAD_RIGHT },
+    };
+    hidScanInput();
+    u32 keys = hidKeysHeld();
+    if (extra_buttons) {                                /* ZL and ZR come from another service */
+        irrstScanInput();
+        keys |= irrstKeysHeld() & (KEY_ZL | KEY_ZR);
+    }
+    n2o_pad pad = { 0 };
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (keys & map[i].key)
+            pad.held |= map[i].pad;
+    circlePosition c;
+    hidCircleRead(&c);
+    pad.stick_x = stick_axis(c.dx);
+    pad.stick_y = stick_axis(c.dy);
+    return pad;
+}
+
+/* ---- test settings ----
+ * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture as in
+ * n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
+static bool test_hold;
+
+static void read_test_config(n2o_config* config)
+{
+    static char script[128], capture[128];
+    char line[192];
+    FILE* file = fopen(SD_DIR "n2o_test.cfg", "r");
+    if (!file)
+        return;
+    log_live = true;
+    while (fgets(line, sizeof line, file)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char* value = strchr(line, '=');
+        if (!value)
+            continue;
+        *value++ = 0;
+        if (!strcmp(line, "level")) config->start_level = atoi(value);
+        else if (!strcmp(line, "frames")) config->max_frames = atoi(value);
+        else if (!strcmp(line, "dt")) config->fixed_dt = strtof(value, NULL);
+        else if (!strcmp(line, "hold")) test_hold = atoi(value) != 0;
+        else if (!strcmp(line, "script") && *value) { snprintf(script, sizeof script, "%s", value); config->script_path = script; }
+        else if (!strcmp(line, "capture") && *value) { snprintf(capture, sizeof capture, "%s", value); config->capture_path = capture; }
+        else if (*value) plat_log("test: unknown setting %s", line);
+    }
+    fclose(file);
+    plat_log("test: level %d, frames %d, dt %ld us, script %s, capture %s", config->start_level, config->max_frames,
+             (long)(config->fixed_dt * 1e6f), config->script_path ? config->script_path : "-",
+             config->capture_path ? config->capture_path : "-");
+}
+
+/* ---- hardware runs ----
+ * The appliance can deliver a program but no settings file, so `make HW=1` bakes them in: it plays
+ * for HW_SECONDS, writes n2o.log, and hands the console back. */
+#ifdef N2O_HW_SECONDS
+static uint64_t hw_deadline;
+static bool hw_time_is_up(void)
+{
+    const uint64_t now = svcGetSystemTick();
+    if (!hw_deadline)                           /* from the first frame, so loading does not count */
+        hw_deadline = now + (uint64_t)N2O_HW_SECONDS * SYSCLOCK_ARM11;
+    return now >= hw_deadline;
+}
+#else
+static bool hw_time_is_up(void) { return false; }
+#endif
+
+/* ---- the loop ---- */
+
+typedef struct { uint64_t since, last, cpu, worst; uint32_t frames; } frame_stats;
+
+static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_totals* sum)
+{
+    rd_c3d_totals t;
+    rd_c3d_stats(&t);
+    if (s->last && start - s->last > s->worst)
+        s->worst = start - s->last;
+    s->last = start;
+    s->cpu += end - start - t.wait_ticks;
+    s->frames++;
+    sum->draws += t.draws;
+    sum->vertices += t.vertices;
+    sum->dropped += t.dropped;
+    sum->gpu_us += t.gpu_us;
+    if (t.command_words_peak > sum->command_words_peak)
+        sum->command_words_peak = t.command_words_peak;
+    if (t.dynamic_vertices_peak > sum->dynamic_vertices_peak)
+        sum->dynamic_vertices_peak = t.dynamic_vertices_peak;
+    if (start - s->since < SYSCLOCK_ARM11)
+        return;
+    const unsigned long n = s->frames, frame = ticks_to_us(start - s->since) / n, cpu = ticks_to_us(s->cpu) / n;
+    const unsigned long worst = ticks_to_us(s->worst), gpu = sum->gpu_us / n;
+    log_quiet("stat: frame %lu.%02lu ms (worst %lu.%02lu) cpu %lu.%02lu gpu %lu.%02lu eyes %lu draws %lu verts %lu "
+              "dropped %lu cmd %lu/%lu words dyn %lu linear %lu KB free",
+              frame / 1000, frame % 1000 / 10, worst / 1000, worst % 1000 / 10, cpu / 1000, cpu % 1000 / 10,
+              gpu / 1000, gpu % 1000 / 10, (unsigned long)t.eyes, sum->draws / n, sum->vertices / n,
+              (unsigned long)sum->dropped, (unsigned long)sum->command_words_peak, (unsigned long)t.command_words,
+              (unsigned long)sum->dynamic_vertices_peak, (unsigned long)linearSpaceFree() / 1024);
+    *s = (frame_stats){ .since = start, .last = start };
+    memset(sum, 0, sizeof *sum);
+}
+
+static void run(bool extra_buttons)
+{
+    frame_stats stats = { .since = svcGetSystemTick() };
+    rd_c3d_totals sum = { 0 };
+    while (aptMainLoop()) {
+        C3D_FrameSync();        /* start every frame at a vblank: the core's clock then steps evenly */
+        const uint64_t start = svcGetSystemTick();
+        const n2o_pad pads[2] = { read_pad(extra_buttons) };
+        const bool more = n2o_app_frame(pads);
+        count_frame(&stats, start, svcGetSystemTick(), &sum);
+        if (!more || hw_time_is_up())
+            break;
+    }
+    if (test_hold) {
+        plat_log("test: holding the last frame");
+        while (aptMainLoop())
+            gspWaitForVBlank();
+    }
+}
+
+/* Without a screen message a missing pack is just a black console. */
+static void show_failure(void)
+{
+    consoleInit(GFX_BOTTOM, NULL);
+    printf("N2O could not start.\n\n%s\nThe log is in " SD_DIR "n2o.log\n\nPress START.", last_message);
+    while (!log_live && aptMainLoop()) {
+        hidScanInput();
+        if (hidKeysDown() & KEY_START)
+            break;
+        gfxFlushBuffers();
+        gspWaitForVBlank();
+    }
+}
+
+static void set_float_mode(void)        /* flush-to-zero and default-NaN, for this thread */
+{
+    u32 fpscr;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+    __asm__ volatile("vmsr fpscr, %0" : : "r"(fpscr | 1u << 24 | 1u << 25));
+}
+
+int main(void)
+{
+    n2o_config config = { .start_level = -1 };
+    bool new_model = false;
+    set_float_mode();
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/n2o", 0777);
+    log_file = fopen(SD_DIR "n2o.log", "w");
+    if (log_file)
+        setvbuf(log_file, NULL, _IOFBF, 16 * 1024);
+
+    gfxInitDefault();
+    for (int side = 0; side < 2; side++) {      /* nothing is drawn below yet: black, not noise */
+        u16 w, h;
+        u8* pixels = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &w, &h);
+        memset(pixels, 0, (size_t)w * h * 3);
+        gfxFlushBuffers();
+        gfxScreenSwapBuffers(GFX_BOTTOM, false);
+        gspWaitForVBlank();
+    }
+    APT_CheckNew3DS(&new_model);
+    osSetSpeedupEnable(new_model);              /* 804 MHz and the L2 cache are off until asked for */
+    const bool extra_buttons = new_model && R_SUCCEEDED(irrstInit());
+    plat_log("boot: N2O 3DS, main heap %lu KB, linear heap %lu KB, stack %lu KB", (unsigned long)__ctru_heap_size / 1024,
+             (unsigned long)__ctru_linear_heap_size / 1024, (unsigned long)__stacksize__ / 1024);
+    const Result romfs = romfsInit();
+    if (R_FAILED(romfs))
+        plat_log("romfs is missing (%08lx)", (unsigned long)romfs);
+    choose_tier(new_model);
+    read_test_config(&config);
+#ifdef N2O_HW_SECONDS
+    config.start_level = N2O_HW_LEVEL;
+    plat_log("hw: build %s, %d seconds, level %d, stereo %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,
+             N2O_HW_STEREO ? "forced" : "by the slider");
+#endif
+
+    const bool started = n2o_app_init(&config);
+    if (started) {
+        plat_log("ready: linear %lu KB free", (unsigned long)linearSpaceFree() / 1024);
+        run(extra_buttons);
+    } else {
+        show_failure();
+    }
+
+    /* The reverse of the start: sound threads and GPU users before the services under them. */
+    n2o_app_shutdown();
+    if (R_SUCCEEDED(romfs))
+        romfsExit();
+    if (extra_buttons)
+        irrstExit();
+    gfxExit();
+    plat_log("exit: %s", started ? "clean" : "failed to start");
+#ifdef N2O_HW_SECONDS
+    plat_log("RESULT COMPLETE %s", N2O_HW_BUILD);
+#endif
+    if (log_file)
+        fclose(log_file);
+    log_file = NULL;
+#ifdef N2O_HW_SECONDS
+    n2o_hw_return_to_stub();
+#endif
+    return started ? 0 : 1;
+}
