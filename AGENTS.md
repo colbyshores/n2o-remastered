@@ -428,6 +428,9 @@ clock, stereo setting and scene with every number.
   `linearAlloc` has none. Flush the cache after CPU writes the hardware reads.
 - No blocking SD access in the frame loop. Check HOME, lid and exit paths.
 
+**Anything that changes the art gets an option** to go back to the original look
+(`SPEC.md` §5.8), saved, working in any mix with the others. New is the default.
+
 ### 11.3 Netplay rules
 
 Host-authoritative state over ENet, never lockstep: float results are not proven

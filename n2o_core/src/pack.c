@@ -7,7 +7,7 @@ uint32_t n2o_pack_resident_size(const n2o_pack_header* header, const n2o_pack_en
     uint32_t end = (uint32_t)sizeof *header, streamed = header->data_size;
     for (uint32_t i = 0; i < header->count; i++) {
         const n2o_pack_entry* e = &entries[i];
-        if (strncmp(e->name, "tex/", 4) == 0)
+        if (strncmp(e->name, "tex/", 4) == 0 || strncmp(e->name, "old/", 4) == 0)
             streamed = e->offset < streamed ? e->offset : streamed;
         else if (e->offset + e->size > end)
             end = e->offset + e->size;

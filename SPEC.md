@@ -316,11 +316,25 @@ corners survive; the 1x1 setting reproduces the original mesh exactly.
 The original insects have about 150 triangles. New models are made in Blender,
 following the method proven on Turok's `hd-enemies` branch.
 
+Every insect is modelled once in high detail and exported at 1,200, 600 and 300
+triangles, plus up to 12,000 for Linux. **Which level is used when is a setting,
+not part of the model**, so the sweet spot can be found on a console. Starting
+point (owner, 2026-12-23):
+
 | | Near | Middle | Far |
 |---|---|---|---|
-| 3DS | 1,200 | 600 | 300 triangles |
+| Old 3DS | 600 | 300 | original mesh |
+| New 3DS | 600 | 300 | original mesh |
+| Bosses on either, drawn at double size | 1,200 | 600 | 300 |
 | Linux | up to 12,000 | 1,200 | 300 |
 
+An insect is about 40 pixels wide on the 3DS screen, so 1,200 triangles would be
+two or three pixels each.
+
+- The chain is four numbers per class (levels, two size thresholds, most at the
+  near level). A hardware build can set them (`HW_LOD`), and one build can step
+  through several chains over the same scripted scene and log each one's CPU,
+  GPU and frame time, in mono and stereo.
 - The original models stay in the pack and behind an option, and are what the
   far distance falls back to if a detailed one is missing.
 - **Same silhouette, size, colours and markings**, so each insect is recognised
@@ -333,6 +347,30 @@ following the method proven on Turok's `hd-enemies` branch.
 - Bosses are drawn at double size and get the near level.
 - A pilot of a few insects goes to the owner before the rest are made. The
   triangle budget is a target until an Old 3DS has measured it.
+
+### 5.8 New look, original look (owner, 2026-12-23)
+
+Every change of artistic direction can be switched off by the player. The new
+look is the default; nobody has to like it.
+
+| Option | New (default) | Original |
+|---|---|---|
+| Textures | upscaled set | the disc's own pixels, unfiltered |
+| Enemy models | detailed, §5.7 | the original meshes |
+| Tunnel walls | rounded, §5.6 | the original flat panels |
+| Motion | blended between steps | one picture per step |
+| **Look** | sets all four to new | sets all four to original; shows "custom" when mixed |
+
+- They live on their own "Look" page under the port options, take effect without
+  restarting (a short reload is fine), and are saved. Saves from before an option
+  existed still load, with the new look.
+- Each option works alone: any mix must draw correctly. The original textures use
+  the same layout as the new ones, so models and tiles need no second set of
+  coordinates.
+- A missing set falls back to the other, and its row says so.
+- Never an option: game rules, speed, hit tests. Both looks play the same game,
+  so players with different looks can meet online.
+- A new visual feature that changes the art ships with its row here.
 
 ---
 
@@ -384,7 +422,7 @@ Forsaken convert packs made by others; they are our model for tiers only.
 
 MDK starts from larger art. N2O's walls are 64x31 and most sprites 32 or 64
 wide, so 256 is a 4x to 8x enlargement and 512 is 8x to 16x. **Decision D4
-(settled):** two GAN passes, resampled down to a 512 master, with 256 made from
+(settled; the upscaled set is the default, with the original one a switch away):** two GAN passes, resampled down to a 512 master, with 256 made from
 that master. A contact sheet comparing one pass and two goes to the owner before
 any pack is built.
 

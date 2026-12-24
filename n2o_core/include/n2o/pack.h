@@ -2,13 +2,15 @@
  * Made by tools/assets/n2o_convert.py from the player's own disc; never distributed.
  *
  * Little-endian. n2o_pack_header, then `count` n2o_pack_entry sorted by name (strcmp order),
- * then blobs, each at a multiple of 128 bytes from the start of the file. All tex/ blobs come last:
+ * then blobs, each at a multiple of 128 bytes from the start of the file. All tex/ and old/ blobs come last:
  * a game keeps only the part before them in memory and reads textures from the file when needed.
  *
  *   level/NN    00-29  decompressed PSXMAP.TRM block, unchanged
  *   model/NNN          n2o_model_header + ranges + vertices + u16 indices
  *   hd/NNN             optional: a detailed version of model/NNN with levels of detail (n2o_hd_header)
  *   tex/NNN            one texture: .t3x bytes on 3DS, n2o_image + RGBA8 mips on Linux
+ *   old/NNN            the same texture from the disc's own pixels: identical layout and UVs, native size,
+ *                      no mips, unfiltered; .t3x (RGBA5551) on 3DS
  *   images             n2o_image_ref[]: SHIP.TIM image number -> texture and UV rectangle
  *   walls/NN           n2o_image_ref[256]: a level's panel tile number -> wall tile; 224-255 are
  *                      animated in groups of four
