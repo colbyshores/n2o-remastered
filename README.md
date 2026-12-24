@@ -182,6 +182,10 @@ the original. The paint is saved with the options.
 controller, or the original's PlayStation signs. Port options, Buttons, sets one of them for good. The
 place of a button counts, not its letter: the lowest of the four confirms, the highest goes back.
 
+**Two players on one machine, and quitting.** On PC the main menu has the original's two games for two on one screen,
+shared and split, for two controllers; Quit N2O is in Options. A 3DS has one set of buttons, so there the main menu leaves
+both out and has Quit N2O instead: two players play a Network game.
+
 **Paused.** Start stops the game and offers to continue, the port options and to quit. The options lie over the game, so
 that you see at once what 3D, look and volume do. Select still opens the original's own options. In a network game only the
 host has this menu.

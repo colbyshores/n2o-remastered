@@ -144,6 +144,7 @@ bool plat_read_range(const char* path, uint32_t offset, void* data, uint32_t siz
 
 void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* no motor */
 bool plat_has_rumble(void) { return false; }
+bool plat_local_players(void) { return false; }   /* one set of buttons: two play over the network */
 
 n2o_signs plat_signs(void) { return N2O_SIGNS_3DS; }
 

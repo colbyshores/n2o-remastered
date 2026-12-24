@@ -195,6 +195,7 @@ void plat_rumble(int who, int strength)
 }
 
 bool plat_has_rumble(void) { return true; }     /* a gamepad may be plugged in later */
+bool plat_local_players(void) { return true; }  /* two gamepads */
 
 /* Only the 3DS updates itself. --update shows what it says there, as one of n2o_update_state. */
 n2o_update plat_update(void) { return (n2o_update){ (n2o_update_state)shown_update, 40 }; }

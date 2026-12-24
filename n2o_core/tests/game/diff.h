@@ -35,6 +35,7 @@ uint32_t n2o_diff_after(uint32_t address, int bytes);
 
 /* Plain checks. */
 extern int n2o_failures;
+extern bool n2o_test_local;                  /* seams.c: whether two can play on one machine */
 extern bool n2o_test_rumble;                 /* seams.c: whether the controller has a motor */
 extern n2o_update n2o_test_update;           /* what plat_update says, and the last wish of plat_update_do */
 extern int n2o_test_wish;

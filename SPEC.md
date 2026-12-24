@@ -773,6 +773,9 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
   - Codes are gone on the owner's wish (2026-12-24). Saved games replace those for levels: `saved.c`, `save.c`,
     README. Those for cheats are switches on a page of the options (`options.c`), off by default and saved.
     The credits moved to the options, because the wheel of the main menu has eight places.
+  - On the 3DS (one set of buttons, `plat_local_players`) the main menu has no games for two on one screen and
+    holds Quit N2O, which leaves the options there (owner, 2026-12-24); its wheel spreads seven lines evenly. Two
+    players on a 3DS play over the network.
   - The backdrop does not turn when a row of a page is chosen. The stars of a bonus award
     stand under the text of the page before the bonus stage, not beside the score.
   - The wings of light of a dead fly lean with the wall instead of with the angle of

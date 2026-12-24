@@ -735,6 +735,37 @@ static void quit_line(void)
     CHECK(!n2o_menu_running(&menu));
 }
 
+/* One set of buttons (a 3DS): no games for two on one screen, and Quit N2O is in the main menu, not the options. */
+static void one_machine(void)
+{
+    n2o_test_local = false;
+    to_main();
+    CHECK(n2o_wheel_lines(0) == 7 && n2o_wheel_lines(1) == 7);
+    wheel_to(0, 7, 1);
+    look("main, one set of buttons");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_LOAD);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_MAIN);
+    wheel_to(0, 7, 3);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_OPTIONS);
+    wheel_to(1, 7, 6);
+    look("options, one set of buttons");
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_CHEATS);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_MAIN);
+    wheel_to(0, 7, 6);
+    look("main, quit");
+    CHECK(n2o_menu_running(&menu));
+    press(N2O_PAD_CROSS);
+    CHECK(!n2o_menu_running(&menu));
+    n2o_test_local = true;
+}
+
 static void credits(void)
 {
     to_main();
@@ -1567,6 +1598,7 @@ int main(void)
     cheat_game();
     update_note();
     quit_line();
+    one_machine();
     network_page();
     controller();
     credits();

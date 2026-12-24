@@ -28,6 +28,7 @@ static uint8_t shot[2][BYTES];
 
 void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* main.c's; app.c wants it */
 bool plat_has_rumble(void) { return true; }
+bool plat_local_players(void) { return true; }
 n2o_update plat_update(void) { return (n2o_update){ N2O_UPDATE_NONE, 0 }; }
 void plat_update_do(n2o_update_wish wish) { (void)wish; }
 n2o_signs plat_signs(void) { return N2O_SIGNS_PLAYSTATION; }

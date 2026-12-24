@@ -14,11 +14,13 @@ WEAK bool rd_init(void) { return true; }
 WEAK void rd_stereo_depth(float factor) { (void)factor; }
 WEAK void plat_rumble(int who, int strength) { (void)who; (void)strength; }
 bool n2o_test_rumble = true;
+bool n2o_test_local = true;
 n2o_update n2o_test_update;
 int n2o_test_wish = -1;
 WEAK n2o_update plat_update(void) { return n2o_test_update; }
 WEAK void plat_update_do(n2o_update_wish wish) { n2o_test_wish = (int)wish; }
 WEAK bool plat_has_rumble(void) { return n2o_test_rumble; }
+WEAK bool plat_local_players(void) { return n2o_test_local; }
 WEAK void rd_shutdown(void) {}
 WEAK void rd_size(int* width, int* height) { *width = 400; *height = 240; }
 WEAK n2o_mesh rd_mesh_create(const n2o_vertex* v, uint32_t nv, const uint16_t* i, uint32_t ni) { (void)v; (void)nv; (void)i; (void)ni; return 1; }

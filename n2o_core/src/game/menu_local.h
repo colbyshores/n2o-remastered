@@ -55,6 +55,7 @@ typedef struct { int firewalls, coins; int32_t score; int sound; } menu_pay;
 menu_pay n2o_bonus_count(n2o_menu *m, int who);
 /* The wheel of the main menu and the options, 8006761C from 8006B8B8 on. -1: between two lines. */
 void n2o_wheel_step(n2o_menu *m, int which, int lines, bool up, bool down);
+int n2o_wheel_lines(int which);     /* how many lines wheel `which` shows here */
 int n2o_wheel_line(const n2o_menu *m, int which, int lines);
 
 /* ---------------------------------------------------------------- net_page.c */
