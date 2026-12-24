@@ -10,7 +10,7 @@
 /* ---------------------------------------------------------------- art: view_art.c */
 
 #define ART_MODELS 147
-#define ART_IMAGES 320
+#define ART_IMAGES 384
 #define ART_TEXTURES 512
 #define ART_GROUPS N2O_MAX_HANDLES          /* parts of a model that move by themselves, view_anim.c */
 #define ART_OWN_IMAGE 0xFFFEu               /* of a range of hd/NNN: the insect's own picture, `images` entry number hdtex/NNN */

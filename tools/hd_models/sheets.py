@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One picture per insect in build-assets/hd/sheets: the original beside every level, drawn as the game shades them.
 
-usage: sheets.py [beetle ant widow mosquito] [--dir build-assets/hd]"""
+usage: sheets.py [NAME... or NAME.4C] [--dir build-assets/hd] [--short]     (none: all)
+--short: only the original beside 1200 triangles, in build-assets/compare"""
 import argparse
 import math
 import sys
@@ -15,19 +16,19 @@ import insect                           # noqa: E402
 import poses                            # noqa: E402
 import source                           # noqa: E402
 import view                             # noqa: E402
-from build import PILOT, models         # noqa: E402
+from build import INSECTS, shown        # noqa: E402
 
 WIDTH = 2560
 FACING = math.pi                        # the insects run towards the player
 FOCAL = 320                             # of the 3DS picture, 240 lines high (tan of half the view = 120 / 320)
-TITLE = {"beetle": "Red beetle (model 08)", "ant": "Ant (model 46)", "widow": "Black widow (models 4A and 60)", "mosquito": "Mosquito (model 49)"}
 
 
 class Bug:
     """An insect as loaded back from its finished files, all its models together."""
 
-    def __init__(self, name, folder):
-        self.bugs = models(name)
+    def __init__(self, bugs, folder):
+        self.bugs = bugs
+        self.title = f"{bugs[0].name[0].upper()}{bugs[0].name[1:]} (model{'s' * (len(bugs) > 1)} {', '.join(f'{b.number:02X}' for b in bugs)})"
         self.old = [source.original(b.number) for b in self.bugs]
         self.old_tex = [view.original_pictures(t) for _, t in self.old]
         self.levels, self.tex = {n: [] for n in insect.LEVELS}, []
@@ -114,9 +115,25 @@ def difference(bug, size, yaw, pitch):
     return float(gap[inside].mean()), float((gap[inside] > 32).mean())
 
 
-def sheet(name, folder):
-    bug = Bug(name, folder)
-    rows = [heading(TITLE.get(name, name), "drawn with the game's own lights and movement; original art above or left")]
+def short(name, bugs, folder):
+    bug = Bug(bugs, folder)
+    rows = [heading(f"{bug.title}: before (left), after (right)")]
+    for yaw, pitch in ((FACING, 0.5), (FACING + 0.85, 0.42)):
+        rows.append(view.grid([cell(bug, n, 700, 480, yaw, pitch, f"{'original' if n is None else 'new'}, {bug.count(n):,} triangles") for n in (None, 1200)], 2))
+    out = Image.new("RGB", (rows[1].width, sum(r.height for r in rows)), (14, 14, 18))
+    y = 0
+    for r in rows:
+        out.paste(r, (0, y))
+        y += r.height
+    path = folder.parent / "compare" / f"insect-{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out.save(path)
+    print(path, flush=True)
+
+
+def sheet(name, bugs, folder):
+    bug = Bug(bugs, folder)
+    rows = [heading(bug.title, "drawn with the game's own lights and movement; original art above or left")]
 
     def title(level):
         return f"original, {bug.count(None)} triangles" if level is None else f"{bug.count(level):,} triangles"
@@ -184,11 +201,13 @@ def placed(bug, level, w, h, turned, text):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("names", nargs="*", default=PILOT)
+    ap.add_argument("names", nargs="*", default=INSECTS)
     ap.add_argument("--dir", type=Path, default=source.OUT)
+    ap.add_argument("--short", action="store_true")
     a = ap.parse_args()
-    for name in a.names:
-        sheet(name, a.dir)
+    for asked in a.names:
+        for name, bugs in shown(asked).items():
+            (short if a.short else sheet)(name, bugs, a.dir)
 
 
 if __name__ == "__main__":

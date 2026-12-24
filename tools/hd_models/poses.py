@@ -56,7 +56,8 @@ def extremes(number, handles, steps=240, count=6):
     if not handles:
         return [0.0] * count
     clocks = np.arange(steps) * 0.5
-    all_moves = np.array([moves(number, c)[:handles].ravel() for c in clocks])
+    still = np.zeros((handles, 3))          # a shell that is shut now and then
+    all_moves = np.array([(still if (d := moves(number, c)) is None else d[:handles]).ravel() for c in clocks])
     chosen = [int(np.linalg.norm(all_moves, axis=1).argmax())]
     while len(chosen) < count:
         gap = np.min([np.linalg.norm(all_moves - all_moves[c], axis=1) for c in chosen], 0)

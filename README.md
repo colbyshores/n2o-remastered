@@ -132,7 +132,7 @@ build-linux/n2o
 |---|---|---|
 | `disc` | `disc/n2o.cue` | your USA disc |
 | `assets` | `build-assets/`: textures, models, sound, music | Python with numpy, Pillow and capstone; ffmpeg; devkitPro for the 3DS files; a Vulkan GPU, or `N2O_ART=plain` |
-| `models` | `build-assets/hd/`: detailed enemies for the next `assets`, from your disc and the scripts in `tools/hd_models`. Four insects so far; the others keep their original models | Python with numpy, scipy and Pillow |
+| `models` | `build-assets/hd/`: detailed enemies for the next `assets`, from your disc and the scripts in `tools/hd_models`. All enemies, mushrooms and the last boss; takes about ten minutes | Python with numpy, scipy and Pillow |
 | `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
 | `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru and citro3d |
 | `cia` | `build-3ds/n2o.cia` | the same, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |

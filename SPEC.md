@@ -441,6 +441,9 @@ two or three pixels each.
   the game they turn dark red on the ceiling.
 - The pilot (beetle, ant, black widow, mosquito) was approved by the owner on
   2026-12-23. It is the standard for the rest.
+- All enemies, their poses and the four mushrooms are made: 51 models with 23 pictures
+  (`tools/hd_models/bugs`). Not made: shots, eggs, crates, coins, ships, and the small
+  insects of the panel and the menus. The owner has not seen the later ones yet.
 
 ### 5.8 New look, original look (owner, 2026-12-23)
 
@@ -674,8 +677,6 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
   ship has the same paint as player 1's. A few bursts and wall-light shapes are
   only close.
 - Start-level pages lack the tunnel preview. Menu backdrops are one tinted picture.
-- The game holds 320 images and 307 are used, so 13 more detailed insects can have a
-  picture of their own (`ART_IMAGES`).
 - The New 3DS pack (512) has only run in the emulator.
 - Kept from the original on purpose: the ants' 10,000 points are shown but not
   added, and a web award won with a special weapon loses its points.

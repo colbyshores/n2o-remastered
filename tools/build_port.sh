@@ -3,7 +3,7 @@
 #   tools/build_port.sh doctor     what is installed, what is missing, and which step needs it
 #   tools/build_port.sh disc       check your disc and lay it out as disc/n2o.cue (N2O_DISC=/path/to/game.cue)
 #   tools/build_port.sh assets     convert the disc into build-assets/, for each target that is out of date
-#   tools/build_port.sh models     detailed enemies for the next assets step (or only those named: beetle ant widow mosquito)
+#   tools/build_port.sh models     detailed enemies for the next assets step (or only those named; tools/hd_models/build.py --list)
 #   tools/build_port.sh linux      build-linux/n2o
 #   tools/build_port.sh 3ds        build-3ds/n2o.3dsx
 #   tools/build_port.sh cia        build-3ds/n2o.cia
@@ -95,9 +95,9 @@ build_assets() (
 build_models() {
 	[ -f disc/n2o.cue ] || build_disc
 	local insects=("$@")
-	[ $# -gt 0 ] || insects=(beetle ant widow mosquito)
+	[ $# -gt 0 ] || mapfile -t insects < <("$PY" tools/hd_models/build.py --list)
 	printf '%s\n' "${insects[@]}" | low xargs -P "$N2O_JOBS" -I{} "$PY" tools/hd_models/build.py {}
-	low "$PY" tools/hd_models/check.py "${insects[@]}"
+	printf '%s\n' "${insects[@]}" | low xargs -P "$N2O_JOBS" -I{} "$PY" tools/hd_models/check.py {} --quiet
 }
 
 build_test() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks finished insects against the original on the player's disc. Exit code 1 if one fails.
 
-usage: check.py [beetle ant widow mosquito] [--dir build-assets/hd]"""
+usage: check.py [NAME... or NAME.4C] [--dir build-assets/hd]     (none: all)"""
 import argparse
 import json
 import math
@@ -17,13 +17,14 @@ import insect                           # noqa: E402
 import poses                            # noqa: E402
 import source                           # noqa: E402
 import view                             # noqa: E402
-from build import PILOT, models         # noqa: E402
+from build import INSECTS, shown        # noqa: E402
 
 BUDGET = 0.05               # triangles, against the level's number
 FLIPPED = 0.002             # share of the area whose face looks against the normals of all its corners
 NEAR = 0.02                 # of the insect's length: how far apart two outlines may lie and still agree
 OUTLINE = {12000: 0.97, 1200: 0.97, 600: 0.97, 300: 0.95}    # least agreement, mean of eight directions
 OUTLINE_WORST = 0.93        # and in the worst of them
+OPEN_BEHIND = {0x0E: 0.89}  # the original has no underside there, so from behind one sees through it; ours is closed
 REACH = 14.0                # units between a handle's point in the original and the new part that carries it
 FOLLOW = 0.9                # least weight there
 STRETCH = 0.12              # how much an edge may grow, of the insect's length, beyond the original's own stretch
@@ -86,6 +87,8 @@ def moving(number, mesh, original, handles, length, bad):
     worst = 0.0
     for k in range(handles):
         spots = old[group == k + 1]
+        if not len(spots):                  # the Colorado beetle's seam: its points are those of the other side
+            continue
         carried = np.where(h[:, 0] == k, w[:, 0], 0) + np.where(h[:, 1] == k, w[:, 1], 0) >= FOLLOW * 255
         if not carried.any():
             bad.append(f"handle {k} carries nothing")
@@ -156,8 +159,9 @@ def padding(bug, meshes, bad):
             bad.append(f"{int((~ok).sum())} triangles leave their texture area")
 
 
-def check(name, folder):
-    bugs, bad, report = models(name), [], {}
+def check(bugs, folder):
+    bad, report = [], {}
+    worst = min([OUTLINE_WORST, *(OPEN_BEHIND[b.number] for b in bugs if b.number in OPEN_BEHIND)])
     loaded, textures = {n: [] for n in insect.LEVELS}, []
     old = [source.original(b.number) for b in bugs]
     for bug in bugs:
@@ -194,7 +198,7 @@ def check(name, folder):
             r, s = moving(bug.number, mesh, first, bug.handles, length, here)
             flipped, reach, stretch, pieces = max(flipped, f), max(reach, r), max(stretch, s), pieces + k
         agree, overlap, was, now = outline([m for m, _ in old], meshes, old_tex, textures)
-        if agree.mean() < OUTLINE[n] or agree.min() < OUTLINE_WORST:
+        if agree.mean() < OUTLINE[n] or agree.min() < worst:
             here.append(f"outline agrees {agree.mean():.2f}, worst {agree.min():.2f}")
         if np.abs(was - now).max() > COLOUR:
             here.append(f"mean colour {np.round(was, 2).tolist()} became {np.round(now, 2).tolist()}")
@@ -212,19 +216,21 @@ def check(name, folder):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("names", nargs="*", default=PILOT)
+    ap.add_argument("names", nargs="*", default=INSECTS)
     ap.add_argument("--dir", type=Path, default=source.OUT)
+    ap.add_argument("--quiet", action="store_true", help="only the verdicts")
     a = ap.parse_args()
     failed, whole = False, {}
-    for name in a.names:
-        bad, report = check(name, a.dir)
+    for name, bugs in ((label, bugs) for asked in a.names for label, bugs in shown(asked).items()):
+        bad, report = check(bugs, a.dir)
         whole[name] = report
-        for n, r in report.items():
+        for n, r in () if a.quiet else report.items():
             print(f"{name} {n}: {r['triangles']} triangles, {r['draws']} draws, outline {r['outline_mean']}/{r['outline_worst']} (overlap {r['overlap_mean']}), "
                   f"handles within {r['handle_distance']}, stretch {r['stretch']}, flipped {r['flipped']:.2%}, colour {r['colour_before']} -> {r['colour_now']}, floor {r['floor']}")
         print(f"{name}: {'ok' if not bad else 'FAILED: ' + '; '.join(bad)}", flush=True)
         failed |= bool(bad)
-    (a.dir / "check.json").write_text(json.dumps(whole, indent=1))
+    if not a.quiet:
+        (a.dir / "check.json").write_text(json.dumps(whole, indent=1))
     return failed
 
 
