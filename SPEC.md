@@ -294,6 +294,11 @@ frames missed their vblank, none by more than one. Mean CPU 5.5 ms, GPU at most 
 in any second, linear memory steady at 29 to 30 MB free, nothing dropped, a clean exit.
 Not covered: bosses for sure, bonus stages, special weapons, a person playing.
 
+**With the drawing gaps closed** (2026-12-24, all 30 stages at 15 s, `HW_LEVEL=0
+HW_TOUR=900 PROFILE=1`): 13 of 25,187 frames missed, ten of them in one busy moment of
+stage 9. Mean CPU 6.8 ms, GPU 6.0 and at most 8.4 ms, 28.6 MB of linear memory free at
+the least, nothing dropped, a clean exit. Menus and split screen were not in the tour.
+
 **The original look holds too** (2026-12-24, Old 3DS, stereo, textures, models, walls and
 motion all set to the original's, 6 s in each of the 30 stages): 20 of 8,980 frames
 missed. CPU about 4.7 to 6.8 ms; GPU about 8.6 to 9.5 ms, so the old look is not the
