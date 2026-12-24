@@ -114,8 +114,32 @@ A native version for Linux (Vulkan) and Nintendo 3DS (Citro3D), described in
 game is there, with menus, all 30 tunnels, bonus stages, enemies, scoring, sound
 and saves, but it has mostly been played by automated tests, and drawing faults
 are still being fixed. On an Old 3DS it has flown by itself for up to a minute through
-every stage, at close to 60 frames a second in stereo; nobody has played it there,
-and it has not run on a New 3DS. The original's movies are left out.
+every stage, at close to 60 frames a second in stereo; nobody has played it there.
+The owner plays it on a New 3DS, installed as a CIA. The original's movies are left out.
+
+### Screenshots
+
+Drawn by the Linux build at 1920x1080. Each comparison is the same moment twice: on the left
+every look option set to the original (the disc's own models and textures, still drawn by this
+renderer, so not what a PlayStation shows), on the right the new look.
+
+![In game, tube 6](docs/screenshots/in-game.jpg)
+
+The detailed insects, about ten times the triangles of the originals on the 3DS:
+
+![Ladybug, original and remastered](docs/screenshots/ladybug.jpg)
+
+![Eight insects, original and remastered](docs/screenshots/insects.jpg)
+
+In play:
+
+![Tube 6, an insect up close](docs/screenshots/compare-tube6-insect.jpg)
+
+![Tube 6, a firefight](docs/screenshots/compare-tube6-firefight.jpg)
+
+![Tube 2](docs/screenshots/compare-tube2.jpg)
+
+The screenshots show the game's art and are not under this project's licence (see Legal).
 
 Everything is built by one script. Start with `doctor`, which lists what is
 installed and which step needs it:
@@ -189,6 +213,9 @@ both out and has Quit N2O instead: two players play a Network game.
 **Paused.** Start stops the game and offers to continue, the port options and to quit. The options lie over the game, so
 that you see at once what 3D, look and volume do. Select still opens the original's own options. In a network game only the
 host has this menu.
+
+**The bottom screen is dark.** Nothing is drawn there, so the 3DS turns its light off while the game is in front,
+to save battery. HOME, sleep and quitting turn it on again, and it goes dark again when you come back to the game.
 
 **3D on the 3DS.** Port options has the style and the depth, which starts at its most. *Deep*, the default, puts your ship and the walls
 beside it in front of the screen and the far end behind it; *classic* keeps nearly everything behind the glass.
@@ -284,7 +311,7 @@ recompiler translates the whole game from your disc.
   has its own terms (interoperability and preservation only). The native port's network
   library, ENet, is MIT (`third_party/enet/LICENSE`), and so is pycgfx, which writes the 3DS banner
   (`third_party/pycgfx/LICENSE`), and 3ds-updater
-  (`third_party/3ds-updater/LICENSE`). The pictures in `art/` show N2O's own logo and cover and are not under our licence.
+  (`third_party/3ds-updater/LICENSE`). The pictures in `art/` show N2O's own logo and cover, and those in `docs/screenshots` the game's art; neither is under our licence.
 
 ## Credits
 

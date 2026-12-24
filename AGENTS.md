@@ -352,7 +352,9 @@ touch guest state or share unsynchronised plugin state. Keep
 
 Never commit disc images, BIOS dumps, `generated/`, or anything derived from a
 disc, including tube projects. `decomp/` has its own licence and `psxrecomp/`
-is noncommercial; keep every LICENSE file.
+is noncommercial; keep every LICENSE file. The one exception, by the owner's
+decision of 2026-12-24: the README's screenshots in `docs/screenshots`, a few
+frames at most 1920x1080 and JPEG, never textures, models or sounds on their own.
 
 ### P6 — Evidence for changes (review)
 
@@ -454,6 +456,8 @@ clock, stereo setting and scene with every number.
 - Release: `docs/port/RELEASE.md`. **Never upload a `.cia` or `.3dsx` anywhere public unless the owner says so for that
   release**: they hold the disc's art and music. The version is `n2o_3ds/VERSION` and nothing else.
 - No blocking SD access in the frame loop. Check HOME, lid and exit paths.
+- The bottom backlight is off while the game is in front. Open `gsp::Lcd` for one command and close it; a session
+  held across HOME or sleep deadlocks the console (`../mdk-sdl`). Light it on suspend, sleep and every exit.
 
 **Anything that changes the art gets an option** to go back to the original look
 (`SPEC.md` §5.8), saved, working in any mix with the others. New is the default.

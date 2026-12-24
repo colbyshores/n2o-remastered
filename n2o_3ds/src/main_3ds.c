@@ -456,11 +456,46 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
     memset(sum, 0, sizeof *sum);
 }
 
+/* ---- the bottom screen: nothing is drawn there, so its backlight is off while the game is in front (battery) ----
+ * As in ../mdk-sdl (and Turok and Perfect Dark before it, on consoles): gsp::Lcd is opened for one command and closed,
+ * never held, above all not across HOME or sleep, where a held session deadlocks the change of applet. The HOME Menu
+ * needs the screen and the launcher does not light it again, so suspend, sleep and exit light it; coming back only
+ * sets a flag, and the frame loop takes it dark again. Emulators do not answer: the screen stays lit, nothing worse. */
+static aptHookCookie s_screen_hook;
+static volatile bool s_dark_again;
+
+static bool bottom_light(bool lit)
+{
+    if (R_FAILED(gspLcdInit()))
+        return false;
+    const Result result = lit ? GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM) : GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM);
+    gspLcdExit();
+    return R_SUCCEEDED(result);
+}
+
+static void on_screen_apt(APT_HookType type, void *param)
+{
+    (void)param;
+    if (type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP)
+        s_dark_again = true;
+    else if (type == APTHOOK_ONSUSPEND || type == APTHOOK_ONSLEEP || type == APTHOOK_ONEXIT)
+        bottom_light(true);
+}
+
+static void bottom_dark_again(void)
+{
+    if (s_dark_again) {
+        s_dark_again = false;
+        bottom_light(false);
+    }
+}
+
 static void run(bool extra_buttons, bool bench)
 {
     frame_stats stats = { .since = svcGetSystemTick() };
     rd_c3d_totals sum = { 0 };
     while (aptMainLoop()) {
+        bottom_dark_again();
         C3D_FrameSync();        /* start every frame at a vblank: the core's clock then steps evenly */
         const uint64_t start = svcGetSystemTick();
         if (bench)
@@ -475,14 +510,17 @@ static void run(bool extra_buttons, bool bench)
     }
     if (test_hold) {
         plat_log("test: holding the last frame");
-        while (aptMainLoop())
+        while (aptMainLoop()) {
+            bottom_dark_again();
             gspWaitForVBlank();
+        }
     }
 }
 
 /* Without a screen message a missing pack is just a black console. */
 static void show_failure(void)
 {
+    bottom_light(true);                 /* the message is down there */
     consoleInit(GFX_BOTTOM, NULL);
     printf("N2O could not start.\n\n%s\nThe log is in " SD_DIR "n2o.log\n\nPress START.", last_message);
     while (!log_live && aptMainLoop()) {
@@ -521,6 +559,8 @@ int main(void)
         gfxScreenSwapBuffers(GFX_BOTTOM, false);
         gspWaitForVBlank();
     }
+    aptHook(&s_screen_hook, on_screen_apt, NULL);
+    plat_log("screen: the bottom screen's backlight %s", bottom_light(false) ? "is off" : "stays on (gsp::Lcd did not answer)");
     APT_CheckNew3DS(&new_model);
     osSetSpeedupEnable(new_model);              /* 804 MHz and the L2 cache are off until asked for */
     const bool extra_buttons = new_model && R_SUCCEEDED(irrstInit());
@@ -566,6 +606,8 @@ int main(void)
         romfsExit();
     if (extra_buttons)
         irrstExit();
+    bottom_light(true);                 /* the launcher does not light it again */
+    aptUnhook(&s_screen_hook);
     gfxExit();
     plat_log("exit: %s", started ? "clean" : "failed to start");
 #ifdef N2O_HW_SECONDS
