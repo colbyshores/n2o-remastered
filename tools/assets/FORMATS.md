@@ -210,7 +210,7 @@ Optional, made by the `models` step. The format is `hd/NNN` in `n2o_core/include
 |---|---|
 | `models/NNN.bin` | `hd/NNN`, as it is; NNN is the number of the original model |
 | `models/NNN.top.bin` | Linux with `N2O_HD_TOP=1`: its levels go before those of `NNN.bin`. Same format, same handles |
-| `textures/NNN.png`, RGBA, 512x512 | a normal texture of the tier, a new image at the end of `images`, and that image's number as a `u16` in `hdtex/NNN` |
+| `textures/NNN.png`, RGBA, 512x512 | a normal texture of the tier, a new image at the end of `images`, and that image's number as a `u16` in `hdtex/NNN`; models with the same picture share one |
 
 Ranges name the model's own picture as image `0xFFFE`, or any other image by its number. A file that breaks a rule stops
 the conversion and the old pack stays: offsets, indices, at most 1,200 triangles in a level (12,000 in the first one on

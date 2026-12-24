@@ -328,6 +328,13 @@ class DetailTest(unittest.TestCase):
             self.assertEqual(set(t.encode("linux", tmp, "high")), {"tex/000"})
             top = detail.entries(tmp, "linux", texture.Textures(256), [], 147, top=True)["hd/012"]
             self.assertEqual(detail.HEADER.unpack_from(top)[0], 2)
+            for number, shade in ((13, 200), (14, 90)):                    # one picture for two poses; another one
+                (Path(tmp) / "models" / f"{number:03d}.bin").write_bytes(blob)
+                Image.fromarray(np.full((512, 512, 4), shade, np.uint8)).save(Path(tmp) / "textures" / f"{number:03d}.png")
+            many, made = [texture.NOWHERE], texture.Textures(256)
+            got = detail.entries(tmp, "3ds-256", made, many, 147)
+            self.assertEqual([got[f"hdtex/0{n}"] for n in (12, 13, 14)], [struct.pack("<H", n) for n in (1, 1, 2)])
+            self.assertEqual((len(many), len(made.pixels)), (3, 2))
             (Path(tmp) / "models" / "147.bin").write_bytes(blob)
             with self.assertRaises(ValueError):
                 detail.entries(tmp, "linux", t, images, 147)

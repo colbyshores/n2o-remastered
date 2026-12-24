@@ -110,7 +110,7 @@ def picture(path, size):
 def entries(folder, target, textures, images, models, top=False):
     """Pack entries for every model in `folder`; its pictures join `textures` and, at the end, `images`.
     models: how many originals there are. Without files nothing changes."""
-    made, folder = {}, Path(folder)
+    made, folder, known = {}, Path(folder), {}        # known: number of each different picture; poses of one insect share theirs
     for path in sorted((folder / "models").glob("*.bin")):
         number, finer = path.name[:3], path.with_name(f"{path.name[:3]}.top.bin")
         if path == finer and path.with_name(f"{number}.bin").exists():
@@ -122,8 +122,11 @@ def entries(folder, target, textures, images, models, top=False):
             if top and target == "linux" and finer.exists():
                 blob = join(finer.read_bytes(), blob)
             if png.exists():
-                made[f"hdtex/{number}"] = PICTURE.pack(len(images))
-                images.append(textures.add_new(picture(png, textures.size)))
+                rgba = picture(png, textures.size)
+                if rgba.tobytes() not in known:
+                    known[rgba.tobytes()] = len(images)
+                    images.append(textures.add_new(rgba))
+                made[f"hdtex/{number}"] = PICTURE.pack(known[rgba.tobytes()])
             refs = [pack.REF.unpack(i.ref()) for i in images]
             triangles = check(blob, target, refs, png.exists())
         except (ValueError, struct.error) as error:
