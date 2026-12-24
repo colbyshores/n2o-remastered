@@ -326,7 +326,7 @@ point (owner, 2026-12-23):
 | Old 3DS | 600 | 300 | original mesh |
 | New 3DS | 600 | 300 | original mesh |
 | Bosses on either, drawn at double size | 1,200 | 600 | 300 |
-| Linux | up to 12,000 | 1,200 | 300 |
+| Linux | 1,200, or 12,000 if the pilot shows a visible gain | 1,200 | 600 |
 
 An insect is about 40 pixels wide on the 3DS screen, so 1,200 triangles would be
 two or three pixels each.
