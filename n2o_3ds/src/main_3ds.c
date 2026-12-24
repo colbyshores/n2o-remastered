@@ -252,12 +252,12 @@ static n2o_pad read_pad(bool extra_buttons)
 
 /* ---- test settings ----
  * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, tour, bench, cpu_walls
- * as in n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
+ * and net, net_address, net_port, net_local, net_pilot as in n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
 static bool test_hold;
 
 static void read_test_config(n2o_config* config)
 {
-    static char script[128], capture[128], lod[64], look[8];
+    static char script[128], capture[128], lod[64], look[8], address[16];
     char line[192];
     FILE* file = fopen(SD_DIR "n2o_test.cfg", "r");
     if (!file)
@@ -277,6 +277,11 @@ static void read_test_config(n2o_config* config)
         else if (!strcmp(line, "capture") && *value) { snprintf(capture, sizeof capture, "%s", value); config->capture_path = capture; }
         else if (!strcmp(line, "lod") && *value) { snprintf(lod, sizeof lod, "%s", value); config->lod = lod; }
         else if (!strcmp(line, "look") && *value) { snprintf(look, sizeof look, "%s", value); config->look = look; }
+        else if (!strcmp(line, "net")) config->net = atoi(value);
+        else if (!strcmp(line, "net_address") && *value) { snprintf(address, sizeof address, "%s", value); config->net_address = address; }
+        else if (!strcmp(line, "net_port")) config->net_port = atoi(value);
+        else if (!strcmp(line, "net_local")) config->net_local = atoi(value);
+        else if (!strcmp(line, "net_pilot")) config->net_pilot = atoi(value);
         else if (!strcmp(line, "tour")) config->tour = atoi(value);
         else if (!strcmp(line, "bench")) config->bench = atoi(value);
         else if (!strcmp(line, "cpu_walls")) config->cpu_walls = atoi(value);
@@ -498,6 +503,9 @@ int main(void)
     config.start_level = N2O_HW_LEVEL;
     config.bench = N2O_HW_BENCH;
     config.tour = N2O_HW_TOUR;
+    config.net = N2O_HW_NET;
+    config.net_address = N2O_HW_NET_ADDRESS;
+    config.net_pilot = N2O_HW_NET != 0;
     config.lod = N2O_HW_LOD[0] ? N2O_HW_LOD : NULL;
     plat_log("hw: chain of detailed insects %s", config.lod ? config.lod : "of the target");
     plat_log("hw: build %s, %d seconds, level %d, stereo %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,

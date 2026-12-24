@@ -18,6 +18,7 @@ void n2o_sound_step(const n2o_game *g, const n2o_event *events, int count);
 void n2o_sound_reset(void);                                 /* new level or back to the title: silence what follows */
 void n2o_sound_menu(int sound);                             /* 8004C4E0 */
 void n2o_sound_options(const n2o_menu *m);                  /* volumes, mono, rumble on or off, which music */
+void n2o_sound_listen(int who);                             /* the ship whose engine is heard: 0, or 1 as a network game's second player */
 int n2o_sound_rumble(int who);                              /* now: 0 nothing, 1 light, 2 strong */
 
 #endif

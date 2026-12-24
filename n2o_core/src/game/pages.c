@@ -1,6 +1,7 @@
 /* Module 7: the pages of 8006761C that are not options: the main menu, ships, levels, what follows a level, scores,
  * codes and credits. Each has what happens when it opens, a step, and its picture. */
 #include "menu_local.h"
+#include "view_local.h"
 
 #include "n2o/game/rules.h"
 #include "n2o/game/sound.h"
@@ -11,10 +12,10 @@
 
 /* ---------------------------------------------------------------- the wheel */
 
-enum { WHEEL_MOVE = 10, WHEEL_CAUGHT = 0x45, WHEEL_GAP = 512, MAIN_LINES = 7, OPTION_LINES = 6 };
+enum { WHEEL_MOVE = 10, WHEEL_CAUGHT = 0x45, WHEEL_GAP = 512, MAIN_LINES = 8, OPTION_LINES = 6 };
 /* Main menu 800904E8 and options 800905E4, without the pages of the memory card and of the television's edges. The wheel
- * keeps the original's eight places; it turns past the empty ones. Room for a network page. */
-static const uint16_t k_main[MAIN_LINES] = { 122, 123, 124, 126, 127, 340, 173 };
+ * keeps the original's eight places; it turns past the empty ones. 0: the port's own page, of the network or of its options. */
+static const uint16_t k_main[MAIN_LINES] = { 122, 123, 124, 126, 127, 340, 173, 0 };
 static const uint16_t k_options[OPTION_LINES] = { 128, 133, 134, 130, 154, 0 };
 
 int n2o_wheel_line(const n2o_menu *m, int which, int lines)
@@ -60,7 +61,7 @@ static void wheel_build(const n2o_menu *m, const menu_ink *ink, int which, const
             int light = (angle + 0x800) & 0xFFF;
             light = (light > 0x7FF ? 0xFFF - light : light) >> 4;       /* 0-127, brightest at the right */
             const uint32_t c = (uint32_t)(light / 2 + 28);
-            const char *text = line[i] ? n2o_text(line[i]) : "Port options";
+            const char *text = line[i] ? n2o_text(line[i]) : which ? "Port options" : "Network game";
             n2o_ink_box(ink, text, 64.0f * wheel_wave(angle + 1024), 112.0f - 64.0f * wheel_wave(angle), i == chosen ? 0x808080 : c * 2 | c << 8 | c << 16);
         }
     n2o_ink_arrow(ink, ARROW_UP, 64.0f, 98.0f);
@@ -92,6 +93,7 @@ static void main_step(n2o_menu *m, const menu_keys *k)
         m->players = N2O_ONE_PLAYER;
         n2o_menu_go(m, N2O_PAGE_NONE, SOUND_BACK);      /* from here that is the tutorial */
         break;
+    case 7: n2o_menu_go(m, N2O_PAGE_NET, SOUND_YES); break;
     default: break;
     }
 }
@@ -107,85 +109,14 @@ static void options_step(n2o_menu *m, const menu_keys *k)
         n2o_menu_go(m, (n2o_page)k_to[m->row], SOUND_BACK);
 }
 
-/* ---------------------------------------------------------------- ships, 80065394 (without its paint shop) */
-
-static const uint8_t k_ship_model[N2O_SHIPS] = { 2, 91, 92, 93, 130 };          /* 80090020 */
-static const uint16_t k_ship_name[N2O_SHIPS] = { 315, 316, 317, 318, 339 };
-static const uint8_t k_brake[N2O_SHIPS] = { 60, 76, 53, 38, 76 }, k_turn[N2O_SHIPS] = { 63, 50, 69, 76, 76 };  /* 80090B2C, 80090B34 */
-
-static void ship_change(n2o_menu *m, int who, uint16_t pressed)
+/* 800901F0: the backdrop of ships and levels turns by 10 a step, the way of the last choice. menu.c has turned it by 3 already. */
+void n2o_page_turn(n2o_menu *m, uint16_t pressed)
 {
-    int ship = m->ship[who];
     if (pressed & KEY_LEFT)
-        ship = ship ? ship - 1 : m->ship_count - 1;
+        m->turn_right = 1;
     else if (pressed & KEY_RIGHT)
-        ship = ship + 1 < m->ship_count ? ship + 1 : 0;
-    else
-        return;
-    m->ship[who] = (uint8_t)ship;
-    m->slide[who] = 0;
-    n2o_sound_menu(SOUND_CHANGE);
-}
-
-/* Two players: each agrees for himself, and the last one opens the next page. Triangle takes it back, then leaves. */
-static void ship_step(n2o_menu *m, const menu_keys *k)
-{
-    const bool one = m->page == N2O_PAGE_ONE_PLAYER;
-    for (int who = 0; who < (one ? 1 : 2); who++) {
-        const uint8_t bit = (uint8_t)(1 << who);
-        m->slide[who] = (uint8_t)(m->slide[who] < 25 ? m->slide[who] + 1 : 25);
-        if (one || (m->reading & bit))
-            ship_change(m, who, k->pressed[who]);
-        if (k->pressed[who] & KEY_BACK) {
-            if (one || (m->reading & bit)) {
-                m->players = N2O_ONE_PLAYER;
-                n2o_menu_go(m, N2O_PAGE_MAIN, SOUND_BACK);
-                return;
-            }
-            m->reading |= bit;
-            n2o_sound_menu(SOUND_BACK);
-        } else if (k->pressed[who] & KEY_YES) {
-            if (one || !(m->reading & ~bit & 3)) {
-                n2o_menu_go(m, one ? N2O_PAGE_START_LEVEL : N2O_PAGE_START_LEVEL_2, SOUND_YES);
-                return;
-            }
-            m->reading &= (uint8_t)~bit;
-            n2o_sound_menu(SOUND_BACK);
-        }
-    }
-}
-
-static void meter(const menu_ink *i, const char *name, float x, float y, int value)
-{
-    n2o_ink_fill(i, x - 7.0f, y - 38.0f, 14.0f, 76.0f, 0x604020, 0.6f);
-    n2o_ink_fill(i, x - 5.0f, y + 37.0f - (float)value * 74.0f / 76.0f, 10.0f, (float)value * 74.0f / 76.0f, 0x7060F0, 0.9f);
-    n2o_ink_box(i, name, x, y + 40.0f, 0x807070);
-}
-
-static void ship_build(const n2o_menu *m, int page, const menu_ink *ink)
-{
-    const bool one = page == N2O_PAGE_ONE_PLAYER;
-    n2o_ink_footer(ink, n2o_text(900), n2o_text(902));
-    for (int who = 0; who < (one ? 1 : 2); who++) {
-        const float y = one ? 116.0f : who ? 150.0f : 72.0f;
-        const int ship = m->ship[who];
-        const bool ready = !one && !(m->reading & 1 << who);
-        const float turned = (float)(m->clock & 1023) * (N2O_TAU / 1024.0f) * (who ? -1.0f : 1.0f);
-        const float grown = 0.4f + 0.6f * (float)m->slide[who] / 25.0f;
-        n2o_ink_big(ink, n2o_text(k_ship_name[ship]), 0.0f, one ? 166.0f : who ? 184.0f : 14.0f, who ? 7 : 1);
-        meter(ink, n2o_text(140), -128.0f, one ? y : y - 10.0f, k_brake[ship]);
-        meter(ink, n2o_text(141), 128.0f, one ? y : y - 10.0f, k_turn[ship]);
-        if (!ready) {
-            n2o_ink_arrow(ink, ARROW_LEFT, -106.0f, y);
-            n2o_ink_arrow(ink, ARROW_RIGHT, 106.0f, y);
-        }
-        if (ink->shown > 0.5f)              /* models do not fade */
-            n2o_flat_model(ink->out, k_ship_model[ship], 160.0f, y, (one ? 110.0f : 76.0f) * grown, turned);
-        if (ready)
-            n2o_ink_box(ink, n2o_text(416), 0.0f, y - 8.0f, who ? 0xFF5050 : 0x5050FF);
-    }
-    if (one)
-        n2o_ink_box(ink, n2o_text(319), 0.0f, 25.0f, 0x5050FF);
+        m->turn_right = 0;
+    m->turn = (uint16_t)((m->turn - 3 + (m->turn_right ? 10 : -10)) & 4095);
 }
 
 /* ---------------------------------------------------------------- levels, pages 4, 6 and 7 */
@@ -214,12 +145,50 @@ int n2o_code_find(uint16_t code)
     return -1;
 }
 
-static void level_step(n2o_menu *m, const menu_keys *k)
+/* 8006ACE8: once agreed, the drawn tunnel comes nearer, from 4096 to 1280, and slows down from 195 to 70 a step; then the ship
+ * flies in. The game is loaded first, where nothing moves yet, and waits. page_value: how far away, and the speed. */
+enum { LAUNCH_FROM = 0x1000, LAUNCH_TO = 0x500, LAUNCH_SPEED = 0xC3, LAUNCH_SLOWEST = 70 };
+
+static bool launch(n2o_menu *m, n2o_game *g, bool first)
+{
+    if (m->net.role != N2O_NET_ALONE)       /* the other player's machine follows the fade */
+        return false;
+    n2o_menu_play(m, g, m->next_stage, 0, first);
+    if (m->page != N2O_PAGE_START_LEVEL && m->page != N2O_PAGE_START_LEVEL_2 && m->page != N2O_PAGE_NEXT_LEVEL)
+        return true;                        /* it could not be loaded */
+    n2o_pause_set(g, N2O_PAUSE_CENTRE | N2O_PAUSE_OPTIONS, true);
+    m->page_value[0] = LAUNCH_FROM;
+    m->page_value[1] = LAUNCH_SPEED;
+    n2o_sound_menu(SOUND_YES);
+    return true;
+}
+
+static void launch_step(n2o_menu *m, n2o_game *g)
+{
+    int32_t *away = &m->page_value[0], *speed = &m->page_value[1];
+    if (*speed > LAUNCH_SLOWEST)
+        *speed -= (*speed - LAUNCH_SLOWEST) >> 3 ? (*speed - LAUNCH_SLOWEST) >> 3 : 1;
+    const int32_t nearer = (*away - 900) >> 4;
+    *away -= nearer < 11 ? 10 : nearer;
+    if (*away > LAUNCH_TO)
+        return;
+    n2o_pause_set(g, N2O_PAUSE_CENTRE | N2O_PAUSE_OPTIONS, false);
+    m->previous = m->page;
+    m->page = m->next = N2O_PAGE_NONE;
+    m->bonus_for = 0;
+}
+
+static void level_step(n2o_menu *m, n2o_game *g, const menu_keys *k)
 {
     const uint16_t pressed = keys_any(k);
     const int last = m->options.cheat_levels ? MENU_STAGES - 1 : m->best_stage - 1;
     int stage = m->start_stage;
     m->slide[0] = (uint8_t)(m->slide[0] < 25 ? m->slide[0] + 1 : 25);
+    if (m->page_value[0]) {
+        launch_step(m, g);
+        return;
+    }
+    n2o_page_turn(m, pressed);
     stage += pressed & KEY_LEFT ? (stage > 0 ? -1 : 0) : pressed & KEY_RIGHT ? (stage < last ? 1 : 0) : 0;
     if (pressed & (KEY_LEFT | KEY_RIGHT))
         n2o_sound_menu(stage != m->start_stage ? SOUND_CHANGE : SOUND_MOVE);
@@ -233,32 +202,39 @@ static void level_step(n2o_menu *m, const menu_keys *k)
     if (pressed & KEY_YES) {
         m->next_stage = (uint8_t)stage;
         m->bonus_for = 0;
-        n2o_menu_go(m, N2O_PAGE_NONE, SOUND_YES);
+        if (!launch(m, g, true))
+            n2o_menu_go(m, N2O_PAGE_NONE, SOUND_YES);
     } else if (pressed & KEY_BACK) {
         m->reading = 3;
         n2o_menu_go(m, m->page == N2O_PAGE_START_LEVEL ? N2O_PAGE_ONE_PLAYER : N2O_PAGE_SHIP, SOUND_BACK);
     }
 }
 
-static void next_level_step(n2o_menu *m, const menu_keys *k)
+static void next_level_step(n2o_menu *m, n2o_game *g, const menu_keys *k)
 {
-    if (!(keys_any(k) & KEY_YES))
-        return;
-    m->bonus_for = 0;
-    n2o_menu_go(m, N2O_PAGE_NONE, SOUND_YES);
+    n2o_page_turn(m, 0);
+    if (m->page_value[0])
+        launch_step(m, g);
+    else if (keys_any(k) & KEY_YES) {
+        m->bonus_for = 0;
+        if (!launch(m, g, false))
+            n2o_menu_go(m, N2O_PAGE_NONE, SOUND_YES);
+    }
 }
 
-static void level_name(const n2o_menu *m, const menu_ink *ink, int stage, float y)
+void n2o_ink_level_name(const menu_ink *ink, int stage, float spread, float aside, int32_t spin)
 {
-    char text[48], name[40];
-    const menu_ink new_one = { ink->out, ink->shown * n2o_clamp((float)m->slide[0] / 12.0f, 0.0f, 1.0f) };
+    char number[12], name[40];
     /* The name with the sign of a mirrored tube, 80090B88. */
     snprintf(name, sizeof name, stage >= 15 ? "%s [" : "%s", n2o_text(701 + stage % 15));
-    n2o_ink_big(&new_one, name, 36.0f, y, 7 + stage % 15);
-    snprintf(text, sizeof text, "%d", stage + 1);
-    const float scale = 2.4f, width = n2o_text_measure(text, scale);
-    n2o_flat_text(ink->out, text, 40.0f - width * 0.5f + 2.0f, 68.0f + 3.0f, scale, (const float[4]){ 0.0f, 0.0f, 0.0f, new_one.shown });
-    n2o_flat_text(ink->out, text, 40.0f - width * 0.5f, 68.0f, scale, (const float[4]){ 1.0f, 1.0f, 1.0f, new_one.shown });
+    snprintf(number, sizeof number, "%d", stage + 1);
+    n2o_ink_level(ink, name, number, stage % 15, spread, aside, 0.0f, spin);
+}
+
+/* The tunnel is far away while the page appears out of white, or goes (8006AD38). */
+static float tunnel_away(const n2o_menu *m, float fading)
+{
+    return m->page_value[0] ? (float)m->page_value[0] : (float)LAUNCH_FROM + 64.0f * fading;
 }
 
 static void level_build(const n2o_menu *m, int page, const menu_ink *ink)
@@ -268,7 +244,15 @@ static void level_build(const n2o_menu *m, int page, const menu_ink *ink)
     const int stage = next ? m->next_stage : m->start_stage;
     const int32_t bonus = 5000 * stage;
     char text[64];
-    level_name(m, ink, stage, 150.0f);
+    const float away = tunnel_away(m, m->page == N2O_PAGE_FADE_IN || m->page == N2O_PAGE_FADE_OUT ? (float)m->fade : 0.0f);
+    n2o_ink_tunnel(ink, stage, 0, m->difficulty, m->clock, away, m->page_value[0] ? (float)m->page_value[1] : (float)LAUNCH_SPEED);
+    if (m->page_value[0])
+        n2o_ink_insect(ink->out, stage % 15, away, 0.0f, m->spin);
+    n2o_ink_level_name(ink, stage, m->slide[0] < 17 ? 31.0f * (1.0f - (float)m->slide[0] / 17.0f) : 0.0f, 0.0f, m->spin);
+    if (m->page_value[0]) {                 /* 8006AF1C: only the words slide away */
+        n2o_ink_footer(ink, next ? NULL : n2o_text(900), n2o_text(903));
+        return;
+    }
     n2o_ink_box(ink, n2o_text(next ? 327 : 320), 0.0f, 38.0f, 0x00A0A0);
     n2o_ink_box(ink, n2o_text((next ? k_difficulty : k_change)[m->difficulty % 3]), 0.0f, 56.0f, 0x20A0FF);
     if (next) {
@@ -279,18 +263,18 @@ static void level_build(const n2o_menu *m, int page, const menu_ink *ink)
             for (int i = 0; i < 8; i++)
                 sign[i] = "^#@%"[code >> (14 - 2 * i) & 3];
             sign[8] = '\0';
-            n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(164), NULL, sign), 0.0f, 184.0f, 0x50A050);
+            n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(164), NULL, sign), -24.0f, 203.0f, 0x50A050);
         }
         return;
     }
     n2o_ink_footer(ink, n2o_text(900), n2o_text(903));
     if (bonus)
-        n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(322), &bonus, NULL), 0.0f, 184.0f, 0x0050FF);
+        n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(322), &bonus, NULL), 0.0f, 190.0f, 0x0050FF);
     const int last = m->options.cheat_levels ? MENU_STAGES - 1 : m->best_stage - 1;
     if (stage > 0)
-        n2o_ink_arrow(ink, ARROW_LEFT, -144.0f, 130.0f);
+        n2o_ink_arrow(ink, ARROW_LEFT, -144.0f, 118.0f);
     if (stage < last)
-        n2o_ink_arrow(ink, ARROW_RIGHT, 144.0f, 130.0f);
+        n2o_ink_arrow(ink, ARROW_RIGHT, 144.0f, 118.0f);
 }
 
 /* ---------------------------------------------------------------- after a level: insects, 80063E58 */
@@ -554,9 +538,11 @@ static void enter_bonus_step(n2o_menu *m, n2o_game *g)
 
 static void enter_bonus_build(const n2o_menu *m, const menu_ink *ink)
 {
+    const float fading = m->page == N2O_PAGE_FADE_IN || m->page == N2O_PAGE_FADE_OUT ? (float)m->fade : 0.0f;
+    n2o_ink_tunnel(ink, m->next_stage, 1, m->difficulty, m->clock, tunnel_away(m, fading), (float)LAUNCH_SPEED);
+    n2o_ink_level(ink, n2o_text(487), NULL, m->next_stage % 15, fading / 4.0f, 0.0f, -40.0f, m->spin);       /* 8006B0AC */
     n2o_ink_box(ink, n2o_text(m->bonus_for == 2 ? 182 : 181), 0.0f, 40.0f, m->bonus_for == 2 ? 0xFF5050 : 0x5050FF);
     n2o_ink_box(ink, n2o_text(183), 0.0f, 60.0f, 0xA0A0A0);
-    n2o_ink_big(ink, n2o_text(487), 0.0f, 118.0f, 7 + m->next_stage % 15);
     for (int i = 0; i < m->page_value[1]; i++)
         n2o_ink_picture(ink, 113, 128.0f, 128.0f, 120.0f, 29.0f, 7.0f, 8.0f, -4.0f + 12.0f * ((float)i - (float)(m->page_value[1] - 1) * 0.5f), 92.0f);
 }
@@ -670,27 +656,40 @@ static void name_step(n2o_menu *m, const n2o_game *g, const menu_keys *k)
     }
 }
 
+/* 80064A50, 8009034C: glass letters out of picture 91, light on what is behind them, over a shadow three pixels off. */
+static void glass_letters(const menu_ink *ink, int at)
+{
+    static const struct { uint8_t u, v, wide, high, down; } k_glass[28] = {
+        { 0, 0, 18, 20, 6 }, { 0, 21, 18, 26, 0 }, { 0, 75, 16, 20, 6 }, { 20, 21, 17, 26, 0 }, { 16, 75, 18, 20, 6 }, { 38, 21, 12, 26, 0 }, { 0, 48, 18, 26, 6 },
+        { 52, 21, 18, 26, 0 }, { 88, 21, 8, 26, 0 }, { 116, 0, 10, 33, 0 }, { 70, 21, 17, 26, 0 }, { 96, 21, 8, 26, 0 }, { 54, 0, 24, 20, 6 }, { 78, 0, 18, 20, 6 },
+        { 32, 0, 20, 20, 6 }, { 20, 48, 18, 26, 6 }, { 40, 48, 18, 26, 6 }, { 20, 0, 11, 20, 6 }, { 104, 69, 12, 20, 6 }, { 104, 21, 12, 26, 0 }, { 96, 0, 18, 20, 6 },
+        { 78, 48, 18, 20, 6 }, { 98, 48, 24, 20, 6 }, { 34, 75, 18, 20, 6 }, { 60, 48, 17, 26, 6 }, { 52, 75, 18, 20, 6 }, { 78, 68, 24, 12, 11 }, { 78, 81, 24, 12, 11 } };
+    enum { GLASS = 91 };
+    for (int light = 0; light < 2; light++)
+        for (int i = 0; i < 28; i++) {
+            const bool chosen = light && i / 7 * 8 + i % 7 == at;
+            const float off = light ? 0.0f : 3.0f, x = 42.0f + 40.0f * (float)(i % 7) - (float)(k_glass[i].wide >> 1), one = 0.5f * ink->shown;
+            const art_part part = n2o_art_part(GLASS, 128.0f, 96.0f, (float)k_glass[i].u, (float)k_glass[i].v, (float)k_glass[i].wide, (float)k_glass[i].high);
+            n2o_flat_part(ink->out, &part, x + off, 50.0f + 28.0f * (float)(i / 7) + (float)k_glass[i].down + off, (float)k_glass[i].wide, (float)k_glass[i].high,
+                          chosen ? (const float[4]){ 1.125f, 0.75f, 0.75f, 1.0f } : (const float[4]){ one, one, one, 1.0f }, light ? N2O_BLEND_ADD : N2O_BLEND_SUB);
+        }
+}
+
 static void name_build(const n2o_menu *m, const menu_ink *ink)
 {
     const int who = m->score_entry == 2 || (!m->score_entry && !m->name_rank[0]) ? 1 : 0, at = m->name_at[who];
     const int32_t rank = m->name_rank[who];
     char text[48];
-    n2o_ink_box(ink, n2o_text(184), 0.0f, 32.0f, 0x909050);
-    for (int i = 0; i < 31; i++) {
-        if ((i & 7) == 7)
-            continue;
-        const char letter[2] = { k_letter[i], 0 };
-        const char *word = i == KEY_DELETE ? "DEL" : i == KEY_END ? "END" : letter;
-        n2o_ink_box(ink, word, 40.0f * (float)((i & 7) - 3), 62.0f + 28.0f * (float)(i >> 3), i == at ? 0xFFFFFF : 0xA07070);
-    }
-    const float x = 40.0f * (float)((at & 7) - 3), y = 69.0f + 28.0f * (float)(at >> 3);
-    const float out = 15.0f + (float)((m->spin >> 2 & 16 ? ~(m->spin >> 2) : m->spin >> 2) & 15) * 0.5f;
+    n2o_ink_box(ink, n2o_text(184), 0.0f, 32.0f, 0x509090);
+    glass_letters(ink, at);
+    const float x = 40.0f * (float)((at & 7) - 3) + 4.0f, y = 68.0f + 28.0f * (float)(at >> 3);
+    const float out = 20.0f + (float)((m->spin >> 2 & 16 ? ~(m->spin >> 2) : m->spin >> 2) & 15);
     n2o_ink_arrow(ink, ARROW_LEFT, x - out, y);
     n2o_ink_arrow(ink, ARROW_RIGHT, x + out, y);
     n2o_ink_arrow(ink, ARROW_UP, x, y - out);
     n2o_ink_arrow(ink, ARROW_DOWN, x, y + out);
     n2o_ink_box(ink, n2o_text(who ? 182 : 181), 0.0f, 172.0f, who ? 0xFF5050 : 0x5050FF);
-    n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(185), &rank, m->scores[rank ? rank - 1 : 0].name), 0.0f, 189.0f, 0x909050);
+    n2o_ink_box(ink, n2o_text_fill(text, sizeof text, n2o_text(185), &rank, m->scores[rank ? rank - 1 : 0].name), 0.0f, 189.0f, 0x509090);
     n2o_ink_footer(ink, n2o_text(906), n2o_text(902));
 }
 
@@ -866,8 +865,10 @@ static void complete_build(const menu_ink *ink)
 
 void n2o_page_enter(n2o_menu *m, n2o_game *g, int page)
 {
+    n2o_art_page(page == N2O_PAGE_ENTER_BONUS ? m->next_stage : page);
     switch (page) {
     case N2O_PAGE_MAIN: m->players = N2O_ONE_PLAYER; break;
+    case N2O_PAGE_ONE_PLAYER: case N2O_PAGE_SHIP: n2o_page_ship_enter(m); break;
     case N2O_PAGE_KILL_BONUS: kill_bonus_enter(m, g); break;
     case N2O_PAGE_ENTER_BONUS: m->page_value[1] = g->tally[m->bonus_for == 2 ? 1 : 0].stars; break;
     case N2O_PAGE_CREDITS: m->page_value[1] = credits_height(); break;
@@ -885,9 +886,9 @@ void n2o_page_step(n2o_menu *m, n2o_game *g, int page, const menu_keys *k)
     switch (page) {
     case N2O_PAGE_MAIN: main_step(m, k); break;
     case N2O_PAGE_OPTIONS: options_step(m, k); break;
-    case N2O_PAGE_ONE_PLAYER: case N2O_PAGE_SHIP: ship_step(m, k); break;
-    case N2O_PAGE_START_LEVEL: case N2O_PAGE_START_LEVEL_2: level_step(m, k); break;
-    case N2O_PAGE_NEXT_LEVEL: next_level_step(m, k); break;
+    case N2O_PAGE_ONE_PLAYER: case N2O_PAGE_SHIP: n2o_page_ship_step(m, k); break;
+    case N2O_PAGE_START_LEVEL: case N2O_PAGE_START_LEVEL_2: level_step(m, g, k); break;
+    case N2O_PAGE_NEXT_LEVEL: next_level_step(m, g, k); break;
     case N2O_PAGE_KILL_BONUS: kill_bonus_step(m, k); break;
     case N2O_PAGE_LEVEL_BONUS: level_bonus_step(m, g, k); break;
     case N2O_PAGE_ENTER_BONUS: enter_bonus_step(m, g); break;
@@ -920,7 +921,7 @@ void n2o_page_build(const n2o_menu *m, int page, n2o_scene *out)
         n2o_ink_heading(&ink, n2o_text(334));
         n2o_ink_footer(&ink, n2o_text(900), n2o_text(901));
         break;
-    case N2O_PAGE_ONE_PLAYER: case N2O_PAGE_SHIP: ship_build(m, page, &ink); break;
+    case N2O_PAGE_ONE_PLAYER: case N2O_PAGE_SHIP: n2o_page_ship_build(m, page, &ink); break;
     case N2O_PAGE_START_LEVEL: case N2O_PAGE_START_LEVEL_2: case N2O_PAGE_NEXT_LEVEL: level_build(m, page, &ink); break;
     case N2O_PAGE_KILL_BONUS: kill_bonus_build(m, &ink); break;
     case N2O_PAGE_LEVEL_BONUS: level_bonus_build(m, &ink); break;

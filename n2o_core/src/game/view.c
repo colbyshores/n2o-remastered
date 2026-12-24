@@ -148,10 +148,19 @@ static void view_of(view_ctx *c, n2o_view *v)
                      .fade_a = 1.0f, .fade_b = -24.0f * c->h };
     v->view = n2o_mat_view(c->right, c->up, c->fwd, c->eye);
     /* The original's picture is not centred on the screen: the horizon sits lower. That is a shear, y grows with z. */
-    const float lower = (n2o_lerp(centre_of(b), centre_of(n), c->t) - 120.0f) / c->h;
+    c->lower = n2o_lerp(centre_of(b), centre_of(n), c->t) - 120.0f;
+    const float lower = c->lower / c->h;
     for (int i = 0; i < 4; i++)
         v->view.m[1][i] -= lower * v->view.m[2][i];
     memcpy(v->tube_fade, c->fade, sizeof c->fade);
+    /* A split screen has 512 pixels where the whole one has 368, and the same ones to each unit: what each player sees is
+     * squeezed, 128 pixels to each side of the middle (8003F87C, 80060484). Here it is squeezed by as much as the screen asks
+     * for; a wide one does it less. */
+    if (n->split) {
+        int wide = 0, high = 0;
+        rd_size(&wide, &high);
+        v->squeeze = high > 0 ? n2o_clamp(60.0f * (float)wide / (float)high / 128.0f, 0.5f, 1.0f) : 1.0f;
+    }
     v->tube_first = -c->fraction;
     /* 800407E8, the wobble of walls.c: the angles are pixels of the original's screen, 128 to a turn. The phase is folded,
      * so that 24 bits are enough for it. */
@@ -190,6 +199,15 @@ void n2o_ship_lit(view_ctx *c, int who, const n2o_frame *f, float z, float step)
     ship_light[c->view][who].end = c->out->world_count[c->view];
 }
 
+/* ---------------------------------------------------------------- the walls stand back */
+
+/* The original sorted, it had no depth. Walls went 1024 units further back than they are (32 steps, the end of 800407E8), so that
+ * the floor in front of a thing never cuts what goes a little below it: rings of light, flames, wings. Here the walls are drawn
+ * with another depth: at 1000 they lie at 1650, at 2000 at 3100, at 6000 at 7600, and from 12000 on where they are. */
+#define WALLS_NEAR 0.57f                    /* of z_near */
+#define WALLS_FAR 23150.0f
+static struct { uint32_t first, end; } walls_of[2];
+
 /* ---------------------------------------------------------------- calls */
 
 void n2o_scene_clear(n2o_scene *out)
@@ -197,6 +215,7 @@ void n2o_scene_clear(n2o_scene *out)
     out->world_count[0] = out->world_count[1] = out->flat_count = 0;
     out->clear[0] = out->clear[1] = out->clear[2] = 0.0f;
     memset(ship_light, 0, sizeof ship_light);
+    memset(walls_of, 0, sizeof walls_of);
     n2o_flat_begin();
     n2o_shapes_clear();
 }
@@ -227,10 +246,13 @@ void n2o_view_build(const n2o_game *before, const n2o_game *now, float t, int vi
     n2o_prof(N2O_PROF_OBJECTS);
     n2o_draw_effects(&c);
     n2o_prof(N2O_PROF_EFFECTS);
+    walls_of[view].first = out->world_count[view];
     n2o_draw_walls(&c);
+    n2o_shapes_rest();
     n2o_prof(N2O_PROF_WALLS);
     n2o_draw_stars(&c);
-    n2o_shapes_end(&c);
+    walls_of[view].end = out->world_count[view];
+    walls_of[view].end += (uint32_t)n2o_shapes_end(&c);
     n2o_prof(N2O_PROF_FLUSH);
 }
 
@@ -247,7 +269,7 @@ static void set_viewport(n2o_view *v, int view, bool split)
 
 void n2o_scene_draw(const n2o_scene *out)
 {
-    static n2o_view shown[2][3];            /* the renderer reads them until the end of the frame */
+    static n2o_view shown[2][4];            /* the renderer reads them until the end of the frame */
     const bool split = out->world_count[1] != 0;
     uint32_t base = 0;
     for (int view = 0; view < 2; view++) {
@@ -262,11 +284,17 @@ void n2o_scene_draw(const n2o_scene *out)
             rd_draw_3d(&shown[view][who], out->world + base + at, end - at);
             at = end;
         }
-        if (count > at) {
-            shown[view][2] = out->view[view];
-            set_viewport(&shown[view][2], view, split);
-            rd_draw_3d(&shown[view][2], out->world + base + at, count - at);
-        }
+        /* Walls first: what is blended with them must come after, and each call draws the solid things before the others. */
+        shown[view][2] = out->view[view];
+        set_viewport(&shown[view][2], view, split);
+        shown[view][3] = shown[view][2];
+        shown[view][3].z_near *= WALLS_NEAR;
+        shown[view][3].z_far = WALLS_FAR;
+        const uint32_t first = walls_of[view].first, last = walls_of[view].end;
+        const uint32_t cut[3][2] = { { first, last }, { at, first }, { last, count } };
+        for (int i = 0; i < 3; i++)
+            if (cut[i][1] > cut[i][0] && cut[i][1] <= count)
+                rd_draw_3d(&shown[view][i ? 2 : 3], out->world + base + cut[i][0], cut[i][1] - cut[i][0]);
         base += count;
     }
     n2o_flat_draw(out);

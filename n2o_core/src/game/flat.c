@@ -68,6 +68,26 @@ void n2o_flat_line(n2o_scene *out, float x0, float y0, float x1, float y1, const
     add_quad(out, p, &(art_part){ 0 }, color, N2O_BLEND_ADD);
 }
 
+/* From one colour at radius `in` to another at `outer`; 16 pieces. Radii across, a little less up and down. */
+void n2o_flat_ring(n2o_scene *out, float x, float y, float in, float outer, uint32_t color_in, uint32_t color_out)
+{
+    const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    for (int i = 0; i < 16; i++) {
+        float p[4][2];
+        for (int k = 0; k < 4; k++) {
+            const float a = 256.0f * (float)(i + (k & 1)), r = k & 2 ? outer : in;
+            p[k][0] = x + n2o_fast_sin(a) * r;
+            p[k][1] = y + n2o_fast_cos(a) * r * 0.96f;
+        }
+        const uint32_t from = flat.vertices;
+        add_quad(out, (const float (*)[2])p, &(art_part){ 0 }, white, N2O_BLEND_ADD);
+        for (uint32_t k = 0; k < 4 && flat.vertices > from; k++) {
+            const uint32_t c = k & 2 ? color_out : color_in;
+            memcpy(flat.vertex[from + k].color, (const uint8_t[3]){ (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16) }, 3);
+        }
+    }
+}
+
 void n2o_flat_image(n2o_scene *out, int image, float x, float y, float w, float h, const float color[4], int blend)
 {
     const art_part part = image == N2O_NO_TEXTURE ? (art_part){ 0 } : n2o_art_image(image);
@@ -132,34 +152,136 @@ art_part n2o_letter(char letter, float *width)
 
 /* ---------------------------------------------------------------- models */
 
-void n2o_flat_model(n2o_scene *out, int model, float x, float y, float size, float spin)
+static n2o_draw *new_model(n2o_scene *out)
 {
-    if (model <= 0 || model >= ART_MODELS || !n2o_the_art.model[model].mesh)
-        return;
-    const art_model *m = &n2o_the_art.model[model];
     if (!flat.models)
         flat.before_models = out->flat_count;
+    return flat.models < MODEL_DRAWS ? &flat.model[flat.models++] : NULL;
+}
+
+static void set_view(void)
+{
+    flat.view = (n2o_view){ .view = n2o_mat_identity(), .tan_half_fov_y = 0.375f, .z_near = MODEL_Z - flat.reach, .z_far = 1.0e5f,
+        .light_dir = { { 0.0f, 1.0f, -0.5f }, { 0.0f, -1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } },
+        .light_color = { { 2.0f, 2.0f, 2.0f }, { 0.25f, 0.0f, 0.0f }, { 0.0f, 0.25f, 0.0f } }, .ambient = { 60.0f / 256.0f, 0.0f, 0.0f },
+        .fade_a = 0.0f, .fade_b = 0.0f, .convergence = 600.0f };
+}
+
+static void add_model(n2o_scene *out, const art_model *m, const n2o_mat34 *matrix, float pixels, const n2o_vec3 *moved)
+{
+    const art_lod *lod = m->hd ? n2o_lod_mesh(m, n2o_lod_alone(false, pixels)) : NULL;
+    const n2o_model_range *ranges = lod ? lod->ranges : m->ranges;
+    for (uint32_t r = 0; r < (lod ? lod->range_count : m->range_count); r++) {
+        const n2o_model_range *range = &ranges[r];
+        n2o_draw *d = new_model(out);
+        if (!d)
+            return;
+        *d = (n2o_draw){ .mesh = lod ? lod->mesh : m->mesh, .texture = n2o_model_texture(m->hd, range->image),
+            .first_index = range->first_index, .index_count = range->index_count, .blend = range->blend,
+            .flags = (uint8_t)(range->flags & ~N2O_DRAW_FADE), .color = { 1.0f, 1.0f, 1.0f, 1.0f }, .model = *matrix,
+            .handles = moved, .handle_count = moved ? m->groups : 0 };
+    }
+}
+
+static float screen_height(void)
+{
+    int width, height;
+    rd_size(&width, &height);
+    return (float)height;
+}
+
+void n2o_flat_model(n2o_scene *out, int model, float x, float y, float size, float spin)
+{
+    if (model <= 0 || model >= ART_ALL || !n2o_the_art.model[model].mesh)
+        return;
+    const art_model *m = &n2o_the_art.model[model];
     const float z = MODEL_Z, scale = m->radius > 0.0f ? size * z / 320.0f / m->radius : 1.0f;
     n2o_frame f = { { (x - 160.0f) * z / 320.0f, (120.0f - y) * z / 320.0f, z }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
     f = n2o_turn_x(n2o_turn_y_axis(f, spin * (4096.0f / N2O_TAU)), -150.0f);     /* seen a little from above: 8005F5E4 */
     const n2o_mat34 matrix = n2o_mat_basis(n2o_scale(f.right, scale), n2o_scale(f.up, scale), n2o_scale(f.fwd, scale), f.pos);
-    int width, height;
-    rd_size(&width, &height);
-    const art_lod *lod = m->hd ? n2o_lod_mesh(m, n2o_lod_alone(false, 2.0f * size * (float)height / 240.0f)) : NULL;
-    const n2o_model_range *ranges = lod ? lod->ranges : m->ranges;
-    for (uint32_t r = 0; r < (lod ? lod->range_count : m->range_count) && flat.models < MODEL_DRAWS; r++) {
-        const n2o_model_range *range = &ranges[r];
-        flat.model[flat.models++] = (n2o_draw){ .mesh = lod ? lod->mesh : m->mesh, .texture = n2o_model_texture(m->hd, range->image),
-            .first_index = range->first_index, .index_count = range->index_count, .blend = range->blend,
-            .flags = (uint8_t)(range->flags & ~N2O_DRAW_FADE), .color = { 1.0f, 1.0f, 1.0f, 1.0f }, .model = matrix };
-    }
+    add_model(out, m, &matrix, 2.0f * size * screen_height() / 240.0f, NULL);
     /* The world's depths are still there and nothing of it may cover these. Depth here is about z_near / z, so a near
      * plane just before the models puts them in front of all that is more than a little past the world's own. */
     flat.reach = fmaxf(flat.reach, 1.25f * size * z / 320.0f);      /* a little more than the largest one's radius */
-    flat.view = (n2o_view){ .view = n2o_mat_identity(), .tan_half_fov_y = 0.375f, .z_near = z - flat.reach, .z_far = 1.0e5f,
-        .light_dir = { { 0.0f, 1.0f, -0.5f }, { 0.0f, -1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } },
-        .light_color = { { 2.0f, 2.0f, 2.0f }, { 0.25f, 0.0f, 0.0f }, { 0.0f, 0.25f, 0.0f } }, .ambient = { 60.0f / 256.0f, 0.0f, 0.0f },
-        .fade_a = 0.0f, .fade_b = 0.0f, .convergence = 600.0f };
+    set_view();
+}
+
+/* 8002C5C8: the insect on the dial tumbles about all three axes, 455 away; here it hangs where flat models do, as large as that. */
+void n2o_flat_tumbling(n2o_scene *out, int model, float x, float y, float clock)
+{
+    if (model <= 0 || model >= ART_ALL || !n2o_the_art.model[model].mesh)
+        return;
+    const art_model *m = &n2o_the_art.model[model];
+    const float z = MODEL_Z, scale = z / 455.0f, size = m->radius * 320.0f / 455.0f;
+    n2o_frame f = { { (x - 160.0f) * z / 320.0f, (120.0f - y) * z / 320.0f, z }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    f = n2o_turn_z(n2o_turn_y_axis(n2o_turn_x(f, clock * 40.0f), clock * 2.0f), clock * 13.0f);
+    const n2o_mat34 matrix = n2o_mat_basis(n2o_scale(f.right, scale), n2o_scale(f.up, scale), n2o_scale(f.fwd, scale), f.pos);
+    add_model(out, m, &matrix, 2.0f * size * screen_height() / 240.0f, NULL);
+    flat.reach = fmaxf(flat.reach, 1.25f * m->radius * scale);
+    set_view();
+}
+
+void n2o_flat_model_as(n2o_scene *out, int model, const n2o_frame *f, float scale, float timer)
+{
+    static anim_move moves[2][ART_GROUPS];  /* read until the end of the frame; a widow and a firefly are two models */
+    static int next;
+    if (model <= 0 || model >= ART_ALL || !n2o_the_art.model[model].mesh)
+        return;
+    const art_model *m = &n2o_the_art.model[model];
+    const n2o_mat34 matrix = n2o_mat_basis(n2o_scale(f->right, scale), n2o_scale(f->up, scale), n2o_scale(f->fwd, scale), f->pos);
+    bool moving = false;
+    next ^= 1;
+    if (m->group)
+        n2o_anim_pose(model, timer, timer, moves[next], &moving);
+    add_model(out, m, &matrix, 640.0f * m->radius * scale / f->pos.z * screen_height() / 240.0f, moving ? moves[next] : NULL);
+    set_view();
+}
+
+void n2o_flat_model_at(n2o_scene *out, int model, n2o_vec3 at, float turn, float pitch, float clock)
+{
+    n2o_frame f = { at, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    f = n2o_turn_x(n2o_turn_y_axis(f, turn), pitch);
+    n2o_flat_model_as(out, model, &f, 1.0f, clock);
+}
+
+void n2o_flat_space(n2o_scene *out, n2o_mesh mesh, n2o_texture texture, uint32_t indices, n2o_blend blend)
+{
+    n2o_draw *d = mesh ? new_model(out) : NULL;
+    if (d)
+        *d = (n2o_draw){ .mesh = mesh, .texture = texture, .index_count = indices, .blend = (uint8_t)blend, .flags = N2O_DRAW_TWO_SIDED, .color = { 1.0f, 1.0f, 1.0f, 1.0f },
+                         .model = n2o_mat_identity() };
+    set_view();
+}
+
+/* A ship of the pages, 1000 away as large as it is. The flames are pictures that face the eye, one draw for all. */
+void n2o_flat_ship(n2o_scene *out, int who, int ship, float x, float y, float turn, uint32_t clock)
+{
+    enum { STEP = 150, BEAT = 0xE0, PUFF = 74 };                                /* 80065904: its speed while the page is there */
+    n2o_frame f = { { x, 120.0f - y, 1000.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    f.pos.y *= 1000.0f / 320.0f;
+    f = n2o_turn_z(n2o_turn_x(n2o_turn_y_axis(f, turn), -80.0f), 60.0f);         /* 8009129C */
+    const int model = n2o_ship_model(who, ship);
+    const art_model *m = &n2o_the_art.model[model];
+    if (!m->mesh)
+        return;
+    const n2o_mat34 matrix = n2o_mat_basis(f.right, f.up, f.fwd, f.pos);
+    add_model(out, m, &matrix, 640.0f * m->radius / 1000.0f * screen_height() / 240.0f, NULL);
+    engine_puff puff[ENGINE_PUFFS];
+    n2o_vertex v[ENGINE_PUFFS * 4];
+    uint16_t index[ENGINE_PUFFS * 6];
+    const art_part part = n2o_art_image(PUFF);
+    const int count = n2o_engine_puffs(who, ship, (float)(clock * BEAT & 2047), (float)STEP, 0.0f, puff);
+    for (int i = 0; i < count; i++) {
+        const n2o_vec3 at = n2o_local(&f, puff[i].at.x, puff[i].at.y, puff[i].at.z);
+        const float half = puff[i].size * (128.0f / 320.0f);
+        for (int k = 0; k < 4; k++)
+            v[4 * i + k] = (n2o_vertex){ { at.x + (k & 1 ? half : -half), at.y + (k & 2 ? -half : half), at.z - half }, { k & 1 ? part.u1 : part.u0, k & 2 ? part.v1 : part.v0 },
+                { (uint8_t)puff[i].color, (uint8_t)(puff[i].color >> 8), (uint8_t)(puff[i].color >> 16), 128 }, { 0, 0, 0, 0 } };
+        static const uint8_t order[6] = { 0, 1, 3, 0, 3, 2 };
+        for (int k = 0; k < 6; k++)
+            index[6 * i + k] = (uint16_t)(4 * i + order[k]);
+    }
+    n2o_flat_space(out, count ? rd_mesh_dynamic(v, (uint32_t)count * 4, index, (uint32_t)count * 6) : 0, part.texture, (uint32_t)count * 6, N2O_BLEND_ADD);
 }
 
 /* ---------------------------------------------------------------- to the renderer */

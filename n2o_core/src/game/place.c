@@ -42,25 +42,17 @@ static float wave(float v, float half)
 
 /* ---------------------------------------------------------------- the ship */
 
-/* 80090020 */
-static int ship_model(int ship)
-{
-    static const uint8_t k_model[N2O_SHIPS] = { 0x02, 0x5B, 0x5C, 0x5D, 0x82 };
-    return k_model[ship < N2O_SHIPS ? ship : 0];
-}
-
 /* 8004EB48: puffs of the engines, shorter and brighter the slower it flies; a turn of the ship bends them. */
-static void draw_engines(view_ctx *c, int who, const n2o_frame *f, float step, float roll)
+int n2o_engine_puffs(int who, int ship, float beat, float step, float roll, engine_puff out[ENGINE_PUFFS])
 {
     typedef struct { int16_t x, y, back; } engine;
     static const engine k_engine[N2O_SHIPS][3] = {
         { { 35, -20, 140 }, { -35, -20, 140 } }, { { 58, -16, 133 }, { -56, -16, 133 }, { 0, -16, 133 } },
         { { 178, 46, 69 }, { -178, 46, 69 }, { 0, -11, 149 } }, { { 40, 22, 127 }, { -40, 22, 127 } },
         { { 85, 21, 136 }, { -85, 21, 136 } } };
-    const n2o_player *p = &c->now->player[who];
-    const int ship = p->ship < N2O_SHIPS ? p->ship : 0;
     const float less = step * 0.875f < 118.0f ? 128.0f - step * 0.875f : 10.0f;
-    float beat = (float)p->engine;
+    int count = 0;
+    ship = ship >= 0 && ship < N2O_SHIPS ? ship : 0;
     for (int e = 0; e < 3 && k_engine[ship][e].back; e++) {
         const engine *k = &k_engine[ship][e];
         const float phase = beat - 128.0f * floorf(beat / 128.0f);
@@ -76,11 +68,21 @@ static void draw_engines(view_ctx *c, int who, const n2o_frame *f, float step, f
             const float n = (float)i, more = i == bright ? 32.0f : 0.0f;
             const uint32_t color = who == 0 ? n2o_rgb(128.0f - 7.0f * n + more, 80.0f - 4.0f * n + more, 32.0f - n + more)
                                             : n2o_rgb(56.0f - 3.0f * n + more, 64.0f - 3.0f * n + more, 160.0f - 9.0f * n + more);
-            n2o_draw_spark(c, n2o_local(f, x, (float)k->y, z), (size + 5.0f) * 256.0f, 0.0f, 74, color);
+            out[count++] = (engine_puff){ { x, (float)k->y, z }, size + 5.0f, color };
             x += roll;
         }
         beat += 45.0f;
     }
+    return count;
+}
+
+static void draw_engines(view_ctx *c, int who, const n2o_frame *f, float step, float roll)
+{
+    const n2o_player *p = &c->now->player[who];
+    engine_puff puff[ENGINE_PUFFS];
+    const int count = n2o_engine_puffs(who, p->ship, (float)p->engine, step, roll, puff);
+    for (int i = 0; i < count; i++)
+        n2o_draw_spark(c, n2o_local(f, puff[i].at.x, puff[i].at.y, puff[i].at.z), puff[i].size * 256.0f, 0.0f, 74, puff[i].color);
 }
 
 /* Model 36, a dark patch; the original bent two of its corners to the wall, here all follow it. */
@@ -124,7 +126,7 @@ void n2o_draw_ship(view_ctx *c, int who)
     f = n2o_turn_y_axis(n2o_turn_z(f, tilt * 4.0f), kick - lean * 8.0f);
     f.pos = n2o_add(f.pos, n2o_scale(f.up, 100.0f + fabsf(tilt) + rise));
     model_look look = { .part = MODEL_SOLID };
-    const int model = ship_model(n->ship);
+    const int model = n2o_ship_model(who, n->ship);
     n2o_draw_model(c, model, &f, &look);
     n2o_ship_lit(c, who, &f, p.z, step);
 
@@ -152,6 +154,21 @@ typedef struct {
     uint8_t lod;                            /* LOD_CODE */
 } thing;
 
+/* 8005AB20. When it is about to hatch the light goes out and comes back: `sub` counts by threes, over and over. */
+static void beam_of(const view_ctx *c, const thing *k, int model, anim_move out[3])
+{
+    static const float k_beside[3] = { 32.0f, -32.0f, 0.0f };
+    const n2o_object *b = &c->before->objects[k->o - c->now->objects];
+    float sub = (float)k->o->sub, length[3];
+    if (!k->p.steady && b->type == k->o->type)
+        sub = (float)b->sub + (float)(uint8_t)(k->o->sub - b->sub) * c->t;
+    sub -= sub >= 256.0f ? 256.0f : 0.0f;
+    const float shown = sub < 208.0f ? 1.0f : sub < 240.0f ? (240.0f - sub) / 32.0f : (sub - 239.0f) / 16.0f;
+    for (int i = 0; i < 3; i++)
+        length[i] = (n2o_wall_at(c->now, k->p.z, n2o_wrap_lane(k->p.lane + k_beside[i])).radius + 32.0f) * (shown > 1.0f ? 1.0f : shown);
+    n2o_anim_beam(model, length, out);
+}
+
 static void put_model(view_ctx *c, const thing *k, int model, const n2o_frame *f, model_look look)
 {
     static const float k_hit[4] = { 2.0f, 0.35f, 0.35f, 1.0f };     /* 80059C48: a boss that was just hit glows */
@@ -160,6 +177,10 @@ static void put_model(view_ctx *c, const thing *k, int model, const n2o_frame *f
     if (model > 0 && model < ART_MODELS && n2o_the_art.model[model].group) {
         const float timer = model >= 0x32 && model <= 0x34 ? k->p.link : k->p.timer;
         n2o_anim_pose(model, c->clock, timer, move, &moves);
+    }
+    if (k->o->type == N2O_T_EGG && (model == 3 || model == 0x14)) {
+        beam_of(c, k, model, move);
+        moves = true;
     }
     look.move = moves ? move : NULL;
     look.lod = k->lod;
@@ -212,9 +233,14 @@ static float height_of(const thing *k)
     }
 }
 
-/* The drawing group in the low bits of the flags chooses the turn: against the wall (f) or the path's upright (axis). */
-static n2o_frame turn_of(n2o_frame f, n2o_frame axis, uint16_t flags, float z, float t, float s)
+/* The drawing group in the low bits of the flags chooses the turn: against the wall (f) or towards the axis of the tube. The
+ * original turned to the object's angle first (8005B084), so that up is where the middle is, and then to the wall or not. */
+static n2o_frame turn_of(n2o_frame f, n2o_frame axis, n2o_vec3 in, uint16_t flags, float z, float t, float s)
 {
+    const n2o_vec3 right = axis.right, up = axis.up;
+    const float co = n2o_dot(in, up), si = -n2o_dot(in, right);
+    axis.right = n2o_add(n2o_scale(right, co), n2o_scale(up, si));
+    axis.up = n2o_sub(n2o_scale(up, co), n2o_scale(right, si));
     axis.pos = f.pos;
     switch (flags & N2O_F_GROUPS) {
     case 1: return n2o_turn_y_axis(n2o_turn_z(axis, z), 2048.0f);
@@ -234,12 +260,16 @@ static n2o_frame turned(const thing *k)
 {
     n2o_frame f = k->wall;
     f.pos = n2o_add(f.pos, n2o_scale(k->in, k->height));
-    return turn_of(f, k->centre, k->o->flags, k->p.z, k->p.timer, k->p.state);
+    return turn_of(f, k->centre, k->in, k->o->flags, k->p.z, k->p.timer, k->p.state);
 }
 
 n2o_frame n2o_stand(view_ctx *c, float z, float lane, float height, uint16_t flags, float timer, float state)
 {
-    return turn_of(n2o_ctx_place(c, z, lane, height), n2o_ctx_path(c, z), flags, z, timer, state);
+    n2o_frame f = n2o_ctx_place(c, z, lane, 0.0f);
+    const n2o_frame axis = n2o_ctx_path(c, z);
+    const n2o_vec3 in = n2o_normalize(n2o_sub(axis.pos, f.pos));
+    f.pos = n2o_add(f.pos, n2o_scale(in, height));
+    return turn_of(f, axis, in, flags, z, timer, state);
 }
 
 /* 80059194: legs that walk, a jaw that opens, a body that rears. */
@@ -248,9 +278,9 @@ static void draw_last_boss(view_ctx *c, const thing *k, n2o_frame f)
     const float t = k->p.timer;
     float rear = 0.0f;
     if (t > 0.0f && t < 288.0f)
-        rear = n2o_fast_sin(8.0f * n2o_clamp(t >= 160.0f ? 288.0f - t : t, 0.0f, 128.0f)) * -256.0f;
+        rear = n2o_fast_sin(8.0f * n2o_clamp(t >= 160.0f ? 288.0f - t : t, 0.0f, 128.0f)) * 256.0f;
     else if (t >= 288.0f && t < 416.0f)
-        rear = n2o_fast_sin(16.0f * wave(t - 288.0f, 64.0f)) * 128.0f;
+        rear = n2o_fast_sin(16.0f * wave(t - 288.0f, 64.0f)) * -128.0f;
     f = n2o_turn_x(f, rear);
     const float size = k->o->boss ? 1.0f : 2.0f;             /* always double; put_model does it for a boss */
     const model_look large = { .scale = { size, size, size } };
@@ -269,7 +299,8 @@ static void draw_last_boss(view_ctx *c, const thing *k, n2o_frame f)
         for (int left = 0; left < 2; left++) {
             const float a = phase + (left ? 1165.0f : -200.0f) , at = a - 2048.0f * floorf(a / 2048.0f);
             const float swing = (at < 1638.0f ? at * 0.25f - 200.0f : 1838.0f - at) + side;
-            const float lift = n2o_fast_sin(phase + (left ? 1365.0f : 0.0f)) * 128.0f + (left ? 100.0f : 200.0f);
+            const float step = phase + (left ? 1365.0f : 0.0f);                  /* 80059888: only half a turn of it is used */
+            const float lift = n2o_fast_sin(step - 2048.0f * floorf(step / 2048.0f)) * -512.0f + (left ? 100.0f : 200.0f);
             const float up = lift > 0.0f ? 0.0f : lift;
             const n2o_frame leg = n2o_turn_y_axis(n2o_turn_z(f, left ? -up : up), left ? -swing : swing);
             put_model(c, k, left ? 0x88 : 0x87, &leg, large);
@@ -291,9 +322,14 @@ static void draw_by_type(view_ctx *c, const thing *k)
         put_model(c, k, 0x4A, &f, (model_look){ 0 });
         put_model(c, k, 0x60, &f, (model_look){ 0 });
         break;
-    case N2O_T_TERMITE: case N2O_T_TERMITE_DEAD:
+    case N2O_T_TERMITE:
         put_model(c, k, 0x55, &f, (model_look){ 0 });
-        f.pos = n2o_local(&f, 0.0f, o->type == N2O_T_TERMITE ? (wave(c->clock * 5.0f, 64.0f) - 32.0f) * 0.5f : 80.0f - s * 0.25f, 0.0f);
+        f.pos = n2o_local(&f, 0.0f, (wave(c->clock * 5.0f, 64.0f) - 32.0f) * 0.5f, 0.0f);
+        put_model(c, k, 0x85, &f, (model_look){ 0 });
+        break;
+    case N2O_T_TERMITE_DEAD:                /* it lies flat and gets up */
+        f.pos = n2o_local(&f, 0.0f, 80.0f - s * 0.25f, 0.0f);
+        put_model(c, k, 0x55, &f, (model_look){ 0 });
         put_model(c, k, 0x85, &f, (model_look){ 0 });
         break;
     case N2O_T_LAST_BOSS: draw_last_boss(c, k, f); break;
@@ -339,20 +375,18 @@ static void draw_web(view_ctx *c, const thing *k)
             continue;
         float lane = k->p.lane + (float)i * 512.0f;
         lane -= lane >= 4096.0f ? 4096.0f : 0.0f;
-        const n2o_frame wall = n2o_ctx_place(c, k->p.z, lane, 12.0f);
+        const n2o_frame wall = n2o_ctx_place(c, k->p.z, lane, 0.0f);
         n2o_frame knot = n2o_turn_y_axis(wall, 2048.0f);
         knot.pos = n2o_lerp3(wall.pos, axis.pos, out);
         put_model(c, k, 0x43, &knot, (model_look){ 0 });
-        /* Three threads sag from the knot to the middle: 80053414. */
-        const n2o_vec3 way = n2o_sub(axis.pos, knot.pos), half = n2o_lerp3(knot.pos, axis.pos, 0.5f);
-        for (int side = -1; side <= 1; side++) {
-            const float sag = side ? 500.0f : 300.0f, strong = side ? 60.0f : 240.0f;
-            const n2o_vec3 from = n2o_local(&knot, 0.0f, 0.0f, side ? -200.0f : 0.0f);
-            const n2o_vec3 bend = n2o_add(half, n2o_sub(n2o_scale(knot.right, 60.0f * (float)side), n2o_scale(knot.fwd, sag)));
-            if (n2o_dot(way, way) < 1.0f)
-                break;
-            n2o_draw_line(c, from, bend, n2o_gray(strong * 0.5f), n2o_gray(strong));
-            n2o_draw_line(c, bend, axis.pos, n2o_gray(strong), n2o_gray(strong * 0.5f));
+        /* 80053414: three threads go straight up from the wall, half as far as the middle is, and from there to the middle. */
+        const n2o_vec3 way = n2o_sub(axis.pos, knot.pos);
+        const float half = 0.5f * sqrtf(n2o_dot(way, way));
+        for (int side = -1; side <= 1 && half > 1.0f; side++) {
+            const float strong = side ? 120.0f : 240.0f;
+            const n2o_vec3 from = n2o_local(&knot, 0.0f, 0.0f, side ? -200.0f : 0.0f), bend = n2o_local(&knot, 60.0f * (float)side, -half, side ? -500.0f : -300.0f);
+            n2o_draw_line(c, from, bend, n2o_gray(strong * 0.25f), n2o_gray(strong));
+            n2o_draw_line(c, bend, axis.pos, n2o_gray(strong), n2o_gray(strong * 0.25f));
         }
     }
 }
@@ -392,6 +426,7 @@ static void draw_thing(view_ctx *c, thing *k)
     case N2O_T_COIN: case N2O_T_DISC_SHOT: case N2O_T_DISC_RESTING: f = n2o_turn_y_axis(wall, t); break;
     case N2O_T_CATERPILLAR: case N2O_T_CATERPILLAR_BODY: f = n2o_turn_y_axis(wall, -1024.0f - t); break;
     case N2O_T_CATERPILLAR_LOOSE: f = n2o_turn_z(n2o_turn_y_axis(wall, -1024.0f - t), s * 2.0f); break;
+    case N2O_T_HOMING_SHOT: f = wall; break;    /* 8005A86C: this one is not turned round, its flame is behind */
     case N2O_T_ORBIT_SHOT: look.scale[0] = look.scale[1] = (t + 10440.0f) / 8192.0f; break;
     case N2O_T_LOUSE:                       /* it breathes along its length while it walks */
         if (!(o->state & 0x80))

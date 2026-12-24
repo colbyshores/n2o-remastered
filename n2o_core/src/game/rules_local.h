@@ -53,5 +53,9 @@ void n2o_help_step(n2o_game *g);                                        /* the t
 void n2o_objects_step(n2o_game *g, const n2o_input in[2]);              /* 80033690 */
 void n2o_level_step(n2o_game *g, const n2o_input in[2]);                /* 8003F758 and 8003F498 */
 void n2o_play_begin(n2o_game *g);                                       /* 80060208 */
+void n2o_speeds_step(n2o_game *g);                                      /* the speeds' part of n2o_level_step */
+/* spare[5][0]: which events of this step the second ship's own step made, first << 16 | end. A network client makes
+ * them itself. Nothing in the game reads it. */
+static inline int32_t *n2o_ship2_events(n2o_game *g) { return &g->spare[5][0]; }
 
 #endif

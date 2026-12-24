@@ -7,6 +7,8 @@
 #include <string.h>
 
 #define PACK_FILE "n2o.pak"
+#define BACKDROPS 16
+#define LETTERS_SIZE 928                    /* tables.py */
 
 n2o_art n2o_the_art;
 int n2o_wall_detail;
@@ -271,7 +273,7 @@ static void load_model(n2o_art *a, int number)
     find_lines(m);
 }
 
-/* Those of the pages, the effects and the original models: all but the detailed models' own. */
+/* Those of the pages, the effects and the original models: all but the detailed models' own and the backdrops. */
 static void load_images(n2o_art *a)
 {
     bool *own = calloc((size_t)a->image_count + 1, sizeof *own);
@@ -280,6 +282,8 @@ static void load_images(n2o_art *a)
         if (image >= 0)
             own[image] = true;
     }
+    for (int i = 1; own && a->backdrops && i < BACKDROPS; i++)                   /* n2o_art_page */
+        own[a->backdrops[i]] = true;
     for (int i = 0; i < a->image_count; i++)
         if (!own || !own[i])
             want_texture(a, a->image[i].texture, ART_FOR_IMAGES);
@@ -332,6 +336,24 @@ bool n2o_art_load(const n2o_pack *pack)
     if (!a->image)
         return false;
     a->image_count = (int)(size / sizeof *a->image);
+    uint32_t of = 0;
+    a->letters = n2o_pack_find(pack, "table/letters", &size);
+    a->letter_of = n2o_pack_find(pack, "table/letter_of", &of);
+    if (size < LETTERS_SIZE || of < 256)
+        a->letters = NULL;
+    uint32_t have[3] = { 0, 0, 0 };
+    a->signs = n2o_pack_find(pack, "table/signs", &have[0]);
+    a->digits = n2o_pack_find(pack, "table/digits", &have[1]);
+    a->sign_names = n2o_pack_find(pack, "table/sign_names", &have[2]);
+    if (have[0] < 192 || have[1] < 40 || have[2] < 188) {
+        a->signs = a->digits = NULL;
+        a->sign_names = NULL;
+    }
+    a->backdrops = n2o_pack_find(pack, "backdrops", &size);
+    for (int i = 0; a->backdrops && i < BACKDROPS; i++)
+        if (size < BACKDROPS * sizeof *a->backdrops || a->backdrops[i] >= a->image_count)
+            a->backdrops = NULL;
+    a->ship_colors = n2o_pack_find(pack, "table/ship_colours", &size);
     load_images(a);
     for (int i = 0; i < ART_MODELS; i++)
         load_model(a, i);
@@ -355,6 +377,7 @@ void n2o_art_free(void)
 {
     n2o_art *a = &n2o_the_art;
     free_level(a);
+    n2o_paint_free();
     drop_textures(a, 255);
     for (int i = 0; i < ART_MODELS; i++) {
         free_hd(&a->model[i]);
@@ -395,6 +418,10 @@ bool n2o_art_level(const n2o_game *g)
     char name[24];
     uint32_t size = 0;
     free_level(a);
+    for (int who = 0; who < 2; who++)
+        n2o_paint_ship(who, g->player[who].ship);
+    if (g->bonus)
+        n2o_art_page(g->stage);
     const n2o_level *l = &g->data->level;
     snprintf(name, sizeof name, "walls/%02d", l->number);
     a->wall = a->pack ? n2o_pack_find(a->pack, name, &size) : NULL;
@@ -424,6 +451,23 @@ bool n2o_art_level(const n2o_game *g)
 }
 
 /* ---------------------------------------------------------------- pictures */
+
+void n2o_art_page(int page)
+{
+    n2o_art *a = &n2o_the_art;
+    const int number = page & (BACKDROPS - 1), id = a->backdrops ? a->image[a->backdrops[number]].texture : N2O_NO_TEXTURE;
+    if (id >= ART_TEXTURES || (a->texture_use[id] & ART_FOR_PAGE))
+        return;
+    drop_textures(a, ART_FOR_PAGE);
+    want_texture(a, id, ART_FOR_PAGE);
+}
+
+art_part n2o_art_backdrop(int number)
+{
+    const n2o_art *a = &n2o_the_art;
+    const art_part own = n2o_art_image(133), part = a->backdrops ? n2o_art_image(a->backdrops[number & (BACKDROPS - 1)]) : own;
+    return part.texture ? part : own;
+}
 
 art_part n2o_art_image(int image)
 {

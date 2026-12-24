@@ -115,7 +115,7 @@ game is there, with menus, all 30 tunnels, bonus stages, enemies, scoring, sound
 and saves, but it has mostly been played by automated tests, and drawing faults
 are still being fixed. On an Old 3DS it has flown by itself for some seconds through
 every stage, at close to 60 frames a second in stereo; nobody has played it there,
-and it has not run on a New 3DS. There is no network play yet, and the original's movies are left out.
+and it has not run on a New 3DS. The original's movies are left out.
 
 Everything is built by one script. Start with `doctor`, which lists what is
 installed and which step needs it:
@@ -136,8 +136,8 @@ build-linux/n2o
 | `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
 | `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru and citro3d |
 | `cia` | `build-3ds/n2o.cia` | the same, and `makerom` and `bannertool` (set `MAKEROM` and `BANNERTOOL` to where they are) |
-| `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself | the same as `3ds` |
-| `test` | nothing: runs the tests | SDL3, Vulkan and its validation layer |
+| `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself; `HW_NET=2 HW_NET_ADDRESS=...` joins a network game there, `HW_NET=1` hosts one | the same as `3ds` |
+| `test` | nothing: runs the tests; those of the network stay on 127.0.0.1 | SDL3, Vulkan and its validation layer |
 | `test-game` | nothing: compares the game rules with the original code | your disc; slow the first time |
 | `emulator` | nothing: runs the 3DS build off screen | Mandarine (set `MANDARINE`), Xvfb |
 | `all` | checks, disc, assets, tests, Linux and 3DS builds | all of the above except `models`, the CIA tools and the emulator |
@@ -161,6 +161,23 @@ N2O_ART=plain tools/build_port.sh assets
 the original textures, enemy models, tunnel walls and motion, each by itself or all at once. The
 choice is saved; saves from before it existed still load. If a pack lacks a set, its row says so and
 the other set is shown.
+
+**Paint.** On the page where you choose your ship, square goes on to its colours and its pattern, as in
+the original. The paint is saved with the options.
+
+**Network game.** Two players, each with a full screen, PC or 3DS in any mix. In the main menu
+choose Network game; one hosts, the other picks Find a game or types the host's address. The host
+uses UDP port 27100, and 27101 to announce the game on the local network. Both need the same version
+and the same levels; the host's rules and cheats count. If the other player leaves or the
+connection is lost, the host flies on alone. **So far this has only run on one PC**, between two
+copies of the program and against the 3DS build in the emulator. Real Wi-Fi, finding a game over
+it, a real 3DS and two consoles are untested. To try it on one machine, without sending
+anything to a network, start these in two terminals:
+
+```bash
+build-linux/n2o --net-local --net-host
+build-linux/n2o --net-local --net-join 127.0.0.1
+```
 
 The converted files, the `.3dsx` and the `.cia` contain the game's art, sound and
 music. Keep them to yourself.
@@ -218,7 +235,8 @@ recompiler translates the whole game from your disc.
   them to yourself.
 - Licenses: see [LICENSE](LICENSE). Our own code is MIT; the psxrecomp engine
   is PolyForm Noncommercial, so the project as a whole may not be sold; `decomp/`
-  has its own terms (interoperability and preservation only).
+  has its own terms (interoperability and preservation only). The native port's network
+  library, ENet, is MIT (`third_party/enet/LICENSE`).
 
 ## Credits
 

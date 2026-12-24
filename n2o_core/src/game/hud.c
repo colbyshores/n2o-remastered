@@ -1,7 +1,7 @@
 /* Module 6: the instruments (800292E4, 80029ED0, 8002B884, 80044F14) and the messages in big letters.
  * Positions are the original's on its 368 lines wide picture. The flat screen here is 320 wide, more on a wide display:
  * what stood at the left stays as far from the left edge, the same at the right, and the middle stays the middle. */
-#include "n2o/game/menu.h"
+#include "menu_local.h"
 #include "view_local.h"
 
 #include <stdio.h>
@@ -9,7 +9,7 @@
 
 #define WHITE 1.0f, 1.0f, 1.0f, 1.0f
 
-typedef struct { n2o_scene *out; float edge; } board;                            /* edge: how far the display goes on beyond 0 */
+typedef struct { n2o_scene *out; float edge, drop; } board;                      /* edge: how far the display goes on beyond 0; drop: everything this much lower */
 
 static float widest(void)
 {
@@ -26,7 +26,7 @@ static void piece(const board *b, int image, float iw, float ih, float u, float 
 {
     const art_part part = n2o_art_part(image, iw, ih, u, v, w, h);
     const float c[4] = { (float)(color & 255) / 128.0f, (float)(color >> 8 & 255) / 128.0f, (float)(color >> 16 & 255) / 128.0f, 1.0f };
-    n2o_flat_part(b->out, &part, x, y, w, h, c, blend);
+    n2o_flat_part(b->out, &part, x, y + b->drop, w, h, c, blend);
 }
 static void sign(const board *b, float u, float v, float w, float h, float x, float y, uint32_t color)       /* of the page of signs, 113 */
 {
@@ -123,7 +123,7 @@ static void draw_eggs(const board *b, const n2o_game *g)
     if (tens)
         piece(b, 97, 32.0f, 22.0f, (float)(tens & 3) * 8.0f, 7.0f + 5.0f * (float)(tens >> 2), 5.0f, 5.0f, c - 5.0f, 20.0f, 0x808080, N2O_BLEND_ALPHA);
     piece(b, 97, 32.0f, 22.0f, (float)(ones & 3) * 8.0f, 7.0f + 5.0f * (float)(ones >> 2), 5.0f, 5.0f, c + 1.0f, 20.0f, 0x808080, N2O_BLEND_ALPHA);
-    if (g->allow_drills && !g->drills_on && !g->bonus) {
+    if (g->allow_drills && !g->drills_on) {                                     /* 800292E4: in a bonus stage too */
         char text[24];
         snprintf(text, sizeof text, "%d", (int)(g->drill_timer >> 6));
         centred(b, g->drill_timer >> 6 ? text : words(172, "Driller time..."), c, 28.0f, (const float[4]){ 1.0f, 0.1f, 0.1f, 1.0f });
@@ -134,6 +134,9 @@ static void draw_eggs(const board *b, const n2o_game *g)
 
 /* What the view remembers about the chain, because the state only says that it changed. */
 static struct { uint16_t shown; uint8_t age; } chain[2];
+/* 346, 340: the dials come up from below when play begins, 4 lines a step, the scores from above while the ship flies in, 2 a step. */
+enum { DIAL_HIDDEN = 58, SCORES_HIDDEN = 62 };
+static int play_age;                        /* steps since play began, as far as it matters */
 
 static int insect_model(int type)           /* the small models of 8002B884 */
 {
@@ -216,7 +219,8 @@ static void draw_dial(const board *b, const n2o_game *g, int who)
         piece(b, 128, 128.0f, 25.0f, 0.0f, 0.0f, tray, 25.0f, x + 9.0f - tray, y + 35.0f, 0x808080, N2O_BLEND_ALPHA);
     else
         piece(b, 127, 128.0f, 25.0f, 128.0f - tray, 0.0f, tray, 25.0f, x + 46.0f, y + 35.0f, 0x808080, N2O_BLEND_ALPHA);
-    piece(b, mirrored ? 126 : 125, 36.0f, 31.0f, 0.0f, 0.0f, 34.0f, 31.0f, x + (mirrored ? 7.0f : 14.0f), y + 22.0f, 0x808080, N2O_BLEND_ALPHA);
+    /* its glass is light on what lies behind it */
+    piece(b, mirrored ? 126 : 125, 36.0f, 31.0f, 0.0f, 0.0f, 34.0f, 31.0f, x + (mirrored ? 7.0f : 14.0f), y + 22.0f, 0x808080, N2O_BLEND_ADD);
     piece(b, mirrored ? 130 : 129, 56.0f, 64.0f, 0.0f, 0.0f, 54.0f, 64.0f, x, y, 0x808080, N2O_BLEND_ALPHA);
     draw_brake(b, p, x, y, mirrored);
 
@@ -231,27 +235,35 @@ static void draw_dial(const board *b, const n2o_game *g, int who)
         draw_stock(b, k_weapon[p->weapon2 < 9 ? p->weapon2 : 0], p->ammo2, at, y + 39.0f, mirrored, 0x303030);
     draw_shield_time(b, p, cx, cy, (float)g->clock);
 
-    if (g->bonus) {                         /* how far it has come, on a small counter */
+    if (g->bonus) {                         /* 8002B884: its speed, on a small counter of light without noughts in front */
         char d[8];
+        bool any = false;
         const float ox = x + (mirrored ? 7.0f : 14.0f);
-        piece(b, 225, 32.0f, 32.0f, 0.0f, 0.0f, 32.0f, 32.0f, ox, y + 22.0f, 0x808080, N2O_BLEND_ALPHA);
+        piece(b, 225, 32.0f, 32.0f, 0.0f, 0.0f, 32.0f, 32.0f, ox, y + 22.0f, 0x808080, N2O_BLEND_ADD);
         digits_of((g->advance[who] * 6 / 5) % 10000, 4, d);
         for (int i = 0; i < 4; i++)
-            piece(b, 226, 48.0f, 7.0f, 4.0f + (float)d[i] * 4.0f, 0.0f, 4.0f, 7.0f, ox + 7.0f + 5.0f * (float)i, y + 35.0f, 0x808080, N2O_BLEND_ALPHA);
+            if ((any |= d[i] || i == 3))
+                piece(b, 226, 48.0f, 7.0f, (float)d[i] * 4.0f, 0.0f, 4.0f, 7.0f, ox + 7.0f + 5.0f * (float)i, y + 35.0f, 0x808080, N2O_BLEND_ALPHA);
         return;
     }
     const int count = g->chain_show[who] >> 8, model = insect_model(g->chain_type[who]);
-    if (chain[who].age && chain[who].age < 17) {                                 /* 80091: a burst of colours behind a new one */
-        const float by = 1.0f - (float)chain[who].age / 17.0f;
-        piece(b, 22, 48.0f, 45.0f, 0.0f, 0.0f, 46.0f, 45.0f, cx - 23.0f, cy - 22.0f, n2o_gray(128.0f * by), N2O_BLEND_ADD);
+    if (chain[who].age && chain[who].age < 17) {
+        /* 8002B884, 48B3: picture 22 is 15 rings one in another, and each step it is drawn with the next palette of picture 23: a
+         * ring that runs outward with a tail, white, yellow, red. Half as bright as the palette. */
+        static const uint32_t k_tail[6] = { 0x7C7C7C, 0x2C6C68, 0x284458, 0x201C48, 0x101024, 0x000000 };
+        for (int i = 0; i < 5; i++) {
+            const float head = (float)chain[who].age - 1.8f * (float)i, tail = head - 1.8f;
+            if (head > 0.0f)
+                n2o_flat_ring(b->out, cx, cy, 1.52f * (tail > 0.0f ? tail : 0.0f), 1.52f * (head < 15.5f ? head : 15.5f), k_tail[i + 1], k_tail[i]);
+        }
     } else if (count > 1) {
         char text[8];
         const float gray = 0.55f + 0.45f * n2o_fast_sin((float)g->clock * 128.0f);
         snprintf(text, sizeof text, "X%d", count);
         centred(b, text, cx - 1.0f, 203.0f, (const float[4]){ gray, gray, gray, 1.0f });
     }
-    if (model)
-        n2o_flat_model(b->out, model, cx, cy, 18.0f, (float)g->clock * (40.0f * N2O_TAU / 4096.0f));
+    if (model && b->drop <= 0.0f)
+        n2o_flat_tumbling(b->out, model, cx, cy, (float)g->clock);
 }
 
 /* Buttons that are not ready glow while they cool down. */
@@ -272,15 +284,15 @@ static void draw_cooldowns(const board *b, const n2o_game *g, int who)
 static void draw_map(const board *b, const n2o_game *g)
 {
     static const float k_back[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    n2o_flat_part(b->out, &(art_part){ 0 }, 157.5f, 0.0f, 5.0f, 240.0f, k_back, N2O_BLEND_ALPHA);
+    const float one = (320.0f + 2.0f * b->edge) / 512.0f;                        /* a pixel of the original's wide screen */
+    n2o_flat_part(b->out, &(art_part){ 0 }, 160.0f - 3.0f * one, 52.0f, 5.0f * one, 168.0f, k_back, N2O_BLEND_ALPHA);
     for (int i = N2O_OBJECTS - 1; i >= 0; i--) {
         const n2o_object *o = &g->objects[i];
         if (!n2o_object_active(o) || !(o->type == N2O_T_SHIP1 || o->type == N2O_T_SHIP2 || o->type == N2O_T_EGG) || g->tube_length <= 0)
             continue;
         const float y = 54.0f + (float)(g->tube_length - o->z) * 160.0f / (float)g->tube_length;
-        const float color[4] = { o->type == N2O_T_SHIP1 ? 1.0f : o->type == N2O_T_SHIP2 ? 0.5f : 0.35f,
-                                 o->type == N2O_T_SHIP1 ? 1.0f : o->type == N2O_T_SHIP2 ? 0.5f : 0.2f, o->type == N2O_T_SHIP2 ? 1.0f : o->type == N2O_T_EGG ? 0.4f : 0.0f, 1.0f };
-        n2o_flat_part(b->out, &(art_part){ 0 }, 158.5f, y, 3.0f, o->type == N2O_T_EGG ? 1.5f : 3.0f, color, N2O_BLEND_ALPHA);
+        static const float k_color[3][4] = { { 1.0f, 1.0f, 0.0f, 1.0f }, { 0.5f, 0.5f, 1.0f, 1.0f }, { 0.125f, 0.125f, 0.25f, 1.0f } };
+        n2o_flat_part(b->out, &(art_part){ 0 }, 160.0f - 2.0f * one, y, 3.0f * one, 2.0f, k_color[o->type == N2O_T_SHIP1 ? 0 : o->type == N2O_T_SHIP2 ? 1 : 2], N2O_BLEND_ALPHA);
     }
 }
 
@@ -292,9 +304,29 @@ static void cover(const board *b, float r, float g, float blue, float alpha)
         n2o_flat_part(b->out, &(art_part){ 0 }, -60.0f, 0.0f, 440.0f, 240.0f, (const float[4]){ r, g, blue, alpha > 1.0f ? 1.0f : alpha }, N2O_BLEND_ALPHA);
 }
 
+/* 8006A8CC, 8005F5E4: the page before the level goes on while the ship flies in. Its words slide out to the right from the
+ * middle of the flight on, and so does the insect. */
+static void draw_entry(const n2o_game *g, n2o_scene *out)
+{
+    const menu_ink ink = { out, 1.0f };
+    const float entry = (float)g->entry, aside = entry > 256.0f ? (entry - 256.0f) * 4.0f : 0.0f;
+    draw_scores(&(board){ out, widest(), n2o_clamp(0.4f * entry - (float)SCORES_HIDDEN, -(float)SCORES_HIDDEN, 0.0f) }, g);
+    if (g->bonus) {                         /* 8006B0AC */
+        if (aside < 400.0f)
+            n2o_ink_level(&ink, words(487, "Bonus stage"), NULL, g->stage % 15, 0.0f, aside, -40.0f, g->clock * 5);
+        return;
+    }
+    if (g->split || g->options.tutorial)
+        return;
+    if (g->entry < 300)
+        n2o_ink_insect(out, g->stage % 15, 1280.0f, entry, g->clock * 5);
+    if (aside < 400.0f)
+        n2o_ink_level_name(&ink, g->stage, 0.0f, aside, g->clock * 5);
+}
+
 void n2o_hud_build(const n2o_game *now, n2o_scene *out)
 {
-    const board b = { out, widest() };
+    board b = { out, widest(), 0.0f };
     const bool flying = now->state == N2O_STATE_PLAY || now->state == N2O_STATE_FADE;
     cover(&b, 1.0f, 1.0f, 0.95f, n2o_glare(1.0f));
     cover(&b, 1.0f, 1.0f, 1.0f, now->flash == 2 ? 0.3f : now->flash == 1 ? 0.5f : 0.0f);      /* one step of white, softened */
@@ -302,12 +334,16 @@ void n2o_hud_build(const n2o_game *now, n2o_scene *out)
         if (now->split)
             draw_map(&b, now);
         for (int who = 0; who < (now->players == N2O_ONE_PLAYER ? 1 : 2); who++) {
+            b.drop = play_age * 4 < DIAL_HIDDEN ? (float)(DIAL_HIDDEN - 4 * play_age) : 0.0f;
             draw_dial(&b, now, who);
+            b.drop = 0.0f;
             draw_cooldowns(&b, now, who);
         }
         draw_eggs(&b, now);
         draw_scores(&b, now);
     }
+    if (now->state == N2O_STATE_MENU && now->entry)
+        draw_entry(now, out);
     if ((now->pause_flags & N2O_PAUSE_PAUSED) && !(now->pause_flags & (N2O_PAUSE_QUIT | N2O_PAUSE_OPTIONS))) {
         static uint32_t blink;
         if (blink++ & 0x20)
@@ -319,13 +355,14 @@ void n2o_hud_build(const n2o_game *now, n2o_scene *out)
 
 /* ---------------------------------------------------------------- messages: words that fly toward the player, 8003C390 */
 
-enum { WORDS = 12, WORD_LETTERS = 15 };
+enum { WORDS = 12, WORD_LETTERS = 15, DOT = 241 };
 static struct { char text[WORD_LETTERS + 1]; uint8_t who; bool used; float z[2]; } word[WORDS];
 
 void n2o_popups_reset(void)
 {
     memset(word, 0, sizeof word);
     memset(chain, 0, sizeof chain);
+    play_age = 0;
 }
 
 static void add_word(const char *text, size_t length, int who, float z)
@@ -347,7 +384,7 @@ static void add_word(const char *text, size_t length, int who, float z)
     word[slot].z[0] = word[slot].z[1] = z;
 }
 
-static const char *message_of(int popup)
+static const char *message_of(int popup, bool bonus)
 {
     switch (popup) {
     case N2O_POPUP_OFFSPRING: return words(116, "Wasp bonus %d");
@@ -356,7 +393,7 @@ static const char *message_of(int popup)
     case N2O_POPUP_ANTS: return words(167, "Ant bonus %d");
     case N2O_POPUP_CATERPILLAR: return words(168, "Cat bonus %d");
     case N2O_POPUP_WEB: return words(176, "Web bonus %d");
-    case N2O_POPUP_LEVEL: return words(112, "Entering level %d");
+    case N2O_POPUP_LEVEL: return bonus ? words(492, "Bonus stage %d") : words(112, "Entering level %d");       /* 8003C544 */
     case N2O_POPUP_LIFE: return words(113, "Player%d extra life");
     case N2O_POPUP_BOSS: return words(490, "Beware - of - BOSS");
     case N2O_POPUP_CRASH: return words(111, "Game over man");
@@ -383,7 +420,7 @@ void n2o_popup_begin(const n2o_game *g, const n2o_event *e)
 {
     char text[64];
     const int view = g->split && e->who == 1 ? 1 : 0;
-    fill_in(message_of(e->a), e->b, text, sizeof text);
+    fill_in(message_of(e->a, g->bonus != 0), e->b, text, sizeof text);
     float z = (float)g->camera[view].z + (float)e->z;
     for (const char *p = text; *p;) {
         const char *end = strchr(p, ' ');
@@ -408,11 +445,52 @@ void n2o_popups_step(void)
 
 void n2o_chain_seen(const n2o_game *g)
 {
+    play_age = g->state == N2O_STATE_MENU ? 0 : play_age < DIAL_HIDDEN ? play_age + 1 : play_age;
     for (int i = 0; i < 2; i++)
         if (chain[i].shown != g->chain_show[i]) {
             chain[i].shown = g->chain_show[i];
             chain[i].age = (g->chain_show[i] & 255) != 0;
         }
+}
+
+/* 8005119C: every dot of the letters is a soft point of three pixels, however far away the word is; a letter is 8 dots
+ * wide, 14 high, and the next begins 10 further on. Added to what is behind, so that far away, where they lie over each
+ * other, the word is brightest. One letter costs up to 90 points of light, 4 vertices each, and a word no more than one draw. */
+static void draw_dots(view_ctx *c, const char *text, n2o_vec3 middle, float depth, uint32_t color)
+{
+    const uint8_t *const letters = n2o_the_art.letters, *const letter_of = n2o_the_art.letter_of;
+    const art_part part = n2o_art_part(DOT, 4.0f, 4.0f, 0.0f, 0.0f, 3.0f, 3.0f);
+    const float pixel = depth / c->h, cell = 81920.0f / 14.0f / c->h, wide = 3.0f * pixel;
+    const n2o_vec3 right = n2o_scale(c->right, cell), down = n2o_scale(c->up, -cell), across = n2o_scale(c->right, wide), high = n2o_scale(c->up, -wide);
+    int count = 0;
+    for (const char *p = text; *p; p++)
+        count += letter_of[(uint8_t)*p] != 0;
+    n2o_vec3 corner = n2o_sub(n2o_sub(middle, n2o_scale(right, 5.0f * (float)count)), n2o_scale(down, 7.0f));
+    for (; *text; text++) {
+        const int n = letter_of[(uint8_t)*text] - 1;
+        if (n < 0 || n > 63)
+            continue;
+        const uint8_t *row = letters + n + (n & 32 ? 448 : 0);
+        int dots = 0;
+        for (int y = 0; y < 14; y++)
+            dots += __builtin_popcount(row[32 * y]);
+        n2o_vertex *v = dots ? n2o_shape_quads(dots, part.texture, N2O_BLEND_ADD) : NULL;
+        n2o_vec3 line = corner;
+        for (int y = 0; v && y < 14; y++, line = n2o_add(line, down)) {
+            n2o_vec3 at = line;
+            for (uint32_t bits = row[32 * y]; bits; bits = bits << 1 & 255u, at = n2o_add(at, right)) {
+                if (!(bits & 128u))
+                    continue;
+                const n2o_vec3 low = n2o_add(at, high);
+                const float p[4][3] = { { at.x, at.y, at.z }, { at.x + across.x, at.y + across.y, at.z + across.z },
+                                        { low.x, low.y, low.z }, { low.x + across.x, low.y + across.y, low.z + across.z } };
+                for (int k = 0; k < 4; k++, v++)
+                    *v = (n2o_vertex){ { p[k][0], p[k][1], p[k][2] }, { k & 1 ? part.u1 : part.u0, k & 2 ? part.v1 : part.v0 },
+                                       { (uint8_t)color, (uint8_t)(color >> 8), (uint8_t)(color >> 16), 128 }, { 0, 0, 0, 0 } };
+            }
+        }
+        corner = n2o_add(corner, n2o_scale(right, 10.0f));
+    }
 }
 
 void n2o_draw_popups(view_ctx *c)
@@ -425,15 +503,21 @@ void n2o_draw_popups(view_ctx *c)
         while (z - c->cam_z > lap * 0.5f)
             z -= lap;
         const float ahead = z - c->cam_z;
-        if (ahead < 64.0f) {
+        if (ahead < 0.0f) {
             word[i].used = false;
             continue;
         }
-        if (ahead > (float)(N2O_TUBE_VIEW * N2O_SEGMENT))
-            continue;
         const n2o_vec3 middle_of = n2o_ctx_path(c, z).pos;
-        const float size = 256.0f / 14.0f, bright = n2o_clamp(350.0f - ahead / 32.0f, 20.0f, 255.0f) * 0.4f;
+        const float depth = n2o_ctx_depth(c, middle_of), size = 256.0f / 14.0f;
+        if (depth < 64.0f || depth > VIEW_FAR)
+            continue;
+        n2o_light_ring(z / 512.0f - 0.5f, word[i].who == 1 ? 0.0f : 25.0f, 25.0f, word[i].who == 0 ? 0.0f : 25.0f);         /* 80036C30: on the wall round it */
+        const float bright = n2o_clamp(350.0f - depth / 32.0f, 20.0f, 255.0f) * (n2o_the_art.letters ? 0.25f : 0.4f);
         const uint32_t color = word[i].who == 0 ? n2o_rgb(bright, bright, 0.0f) : word[i].who == 1 ? n2o_rgb(0.0f, bright, bright) : n2o_gray(bright);
+        if (n2o_the_art.letters) {
+            draw_dots(c, word[i].text, middle_of, depth, color);
+            continue;
+        }
         float width = 0.0f, w;
         for (const char *p = word[i].text; *p; p++, width += w)
             n2o_letter(*p, &w);

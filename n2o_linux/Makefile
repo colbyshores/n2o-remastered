@@ -24,7 +24,8 @@ CFLAGS := $(CORE_CFLAGS) $(OPT) $(PKG_CFLAGS) -Isrc -I$(OBJ) -MMD -MP
 
 AUDIO := $(or $(wildcard src/audio_sdl.c),src/audio_null.c)
 RENDER_SRC := src/platform.c src/render_vk.c src/vk_device.c src/vk_resources.c
-core_objects := $(patsubst $(CORE_DIR)src/%.c,$(OBJ)/core/%.o,$(CORE_SRC))
+enet_objects := $(patsubst $(ENET_DIR)%.c,$(OBJ)/enet/%.o,$(ENET_SRC) $(ENET_DIR)unix.c)
+core_objects := $(patsubst $(CORE_DIR)src/%.c,$(OBJ)/core/%.o,$(CORE_SRC)) $(enet_objects) $(OBJ)/net_linux.o
 render_objects := $(RENDER_SRC:src/%.c=$(OBJ)/%.o)
 app_objects := $(core_objects) $(render_objects) $(OBJ)/main.o $(AUDIO:src/%.c=$(OBJ)/%.o)
 shaders := $(OBJ)/mesh_vert.h $(OBJ)/moving_vert.h $(OBJ)/walls_vert.h $(OBJ)/mesh_frag.h
@@ -55,6 +56,10 @@ $(BUILD)/make_look$(SUFFIX): $(OBJ)/tests/make_look.o $(core_objects) $(render_o
 
 $(BUILD)/make_pack$(SUFFIX): $(OBJ)/tests/make_pack.o
 	$(CC) $(OPT) -o $@ $^ -lm
+
+$(OBJ)/enet/%.o: $(ENET_DIR)%.c
+	@mkdir -p $(@D)
+	$(CC) $(ENET_CFLAGS) -DHAS_POLL -DHAS_SOCKLEN_T -DHAS_FCNTL $(OPT) -MMD -MP -c -o $@ $<
 
 $(OBJ)/core/%.o: $(CORE_DIR)src/%.c
 	@mkdir -p $(@D)

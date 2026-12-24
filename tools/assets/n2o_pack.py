@@ -202,6 +202,11 @@ def _level(blob):
         raise ValueError("bad level block")
 
 
+def _backdrops(blob, images):
+    if len(blob) != 32 or any(n >= len(images) or images[n][0] == NO_TEXTURE for n in struct.unpack("<16H", blob)):
+        raise ValueError("not the numbers of 16 pictures")
+
+
 def check(path, target, size, tables):
     """size: of tex/ textures; tables: {name: size} the game needs. Problems found in a pack file, as text; an empty
     list means it is good."""
@@ -213,13 +218,13 @@ def check(path, target, size, tables):
     except (OSError, ValueError, struct.error) as error:
         return [f"{path}: {error}"]
     want = [f"level/{i:02d}" for i in range(LEVELS)] + [f"walls/{i:02d}" for i in range(LEVELS)]
-    want += [f"model/{i:03d}" for i in range(MODELS)] + ["images", "text/english"]
+    want += [f"model/{i:03d}" for i in range(MODELS)] + ["images", "backdrops", "text/english"]
     want += [f"sfx/{i:02d}" for i in range(SOUNDS)] + list(tables)
     problems = [f"{name}: missing" for name in want if name not in entries]
     problems += [f"{name}: wrong length" for name, n in tables.items() if len(entries.get(name, bytes(n))) != n]
     kinds = {}                                              # kind -> its entries
     for name in entries:
-        if re.fullmatch(r"(tex|old|model|hd|hdtex)/\d{3}|(walls|level|sfx)/\d{2}|images|text/english", name):
+        if re.fullmatch(r"(tex|old|model|hd|hdtex)/\d{3}|(walls|level|sfx)/\d{2}|images|backdrops|text/english", name):
             kinds.setdefault(name.split("/")[0], []).append(name)
         elif name not in tables:
             problems.append(f"{name}: unknown entry")
@@ -245,6 +250,7 @@ def check(path, target, size, tables):
     each("level", _level)
     each("sfx", n2o_sound.check_dsp)
     each("text", n2o_text.check)
+    each("backdrops", _backdrops, images)
 
     # Detailed models, and the textures that have no original because they belong to one.
     own = {name[6:]: image[0] for name, image in each("hdtex", n2o_detail.check_picture, images).items() if image}

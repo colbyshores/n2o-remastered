@@ -3,6 +3,7 @@
 #ifndef N2O_GAME_MENU_LOCAL_H
 #define N2O_GAME_MENU_LOCAL_H
 
+#include "n2o/game/level.h"
 #include "n2o/game/menu.h"
 #include "n2o/game/view.h"
 
@@ -40,6 +41,7 @@ bool n2o_option_step(n2o_menu *m, int page, const menu_keys *k);
 bool n2o_option_build(const n2o_menu *m, int page, n2o_scene *out);
 void n2o_pause_step(n2o_menu *m, n2o_game *g, const menu_keys *k);
 void n2o_pause_build(const n2o_menu *m, n2o_scene *out);
+void n2o_pause_end(n2o_menu *m, n2o_game *g);                                    /* play goes on */
 void n2o_setup_apply(n2o_menu *m, int who);                                      /* 800607C4: the set-up's buttons */
 
 /* 80064590: the place 1-8 that `score` takes in the table, 0 if none; the lines below move down. */
@@ -55,6 +57,12 @@ menu_pay n2o_bonus_count(n2o_menu *m, int who);
 /* The wheel of the main menu and the options, 8006761C from 8006B8B8 on. -1: between two lines. */
 void n2o_wheel_step(n2o_menu *m, int which, int lines, bool up, bool down);
 int n2o_wheel_line(const n2o_menu *m, int which, int lines);
+
+/* ---------------------------------------------------------------- net_page.c */
+
+void n2o_net_page_step(n2o_menu *m, const menu_keys *k);
+void n2o_net_page_build(const n2o_menu *m, n2o_scene *out);
+void n2o_net_note_build(const n2o_menu *m, n2o_scene *out);                      /* a line over the game */
 
 /* ---------------------------------------------------------------- text.c */
 
@@ -78,6 +86,7 @@ void n2o_ink_big(const menu_ink *i, const char *text, float x, float y, int pale
 void n2o_ink_fill(const menu_ink *i, float x, float y, float w, float h, uint32_t color, float alpha);
 void n2o_ink_picture(const menu_ink *i, int image, float iw, float ih, float u, float v, float w, float h, float x, float y);
 typedef enum { ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN } menu_arrow;
+float n2o_ink_fit(void);                    /* by how much places near the sides move in on a display that is not wide */
 void n2o_ink_arrow(const menu_ink *i, menu_arrow which, float x, float y);
 void n2o_ink_bar(const menu_ink *i, float x, float y, int value, int most, bool chosen);
 void n2o_ink_heading(const menu_ink *i, const char *text);
@@ -87,6 +96,24 @@ void n2o_ink_backdrop(const n2o_menu *m, int page, n2o_scene *out);
 void n2o_ink_window(const n2o_menu *m, n2o_scene *out);                          /* the title: all but the demo's window */
 void n2o_ink_best(const menu_ink *i, int32_t score);
 void n2o_ink_white(n2o_scene *out, float strength);
+/* From x on, the letters `spread` further apart than they are; palette -1: any, for shadows. */
+void n2o_ink_big_at(const menu_ink *i, const char *text, float x, float y, float spread, int palette, const float color[4]);
+float n2o_ink_big_width(const char *text, float spread);
+
+/* ---------------------------------------------------------------- menu_ship.c */
+
+void n2o_page_ship_enter(n2o_menu *m);
+void n2o_page_ship_paint(const n2o_menu *m);
+void n2o_page_ship_step(n2o_menu *m, const menu_keys *k);
+void n2o_page_ship_build(const n2o_menu *m, int page, const menu_ink *i);
+void n2o_page_turn(n2o_menu *m, uint16_t pressed);                               /* pages.c: the backdrop goes round, left and right change the way */
+
+/* ---------------------------------------------------------------- menu_level.c */
+
+void n2o_ink_tunnel(const menu_ink *i, int stage, int bonus, int difficulty, uint32_t clock, float distance, float speed);
+void n2o_ink_level(const menu_ink *i, const char *name, const char *number, int tube, float spread, float aside, float down, int32_t spin);
+void n2o_ink_level_name(const menu_ink *i, int stage, float spread, float aside, int32_t spin);    /* pages.c: 1 to 30, and its name */
+void n2o_ink_insect(n2o_scene *out, int tube, float launch, float entry, int32_t spin);
 
 /* ---------------------------------------------------------------- sound_events.c */
 

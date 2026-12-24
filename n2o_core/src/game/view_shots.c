@@ -100,8 +100,8 @@ static void draw_trail(view_ctx *c, const n2o_object *o, const n2o_vec3 head, fl
 }
 
 /* 80051904: a curtain of fire round the whole tube. It opens from the ship for the first twelve steps. */
-void n2o_draw_curtain(view_ctx *c, const n2o_frame *path, n2o_vec3 from, float z, float grown, float inside, int first, int count,
-                      const float *strength, float scroll)
+void n2o_draw_curtain(view_ctx *c, const n2o_frame *path, n2o_vec3 from, float z, float grown, const float *inside, int first, int count,
+                      const float *strength, float scroll, n2o_vec3 outer[17])
 {
     const n2o_game *g = c->now;
     const n2o_segment *segment = g->data->level.segment;
@@ -111,7 +111,7 @@ void n2o_draw_curtain(view_ctx *c, const n2o_frame *path, n2o_vec3 from, float z
     k = k < 0 ? k + g->segments : k >= g->segments ? k - g->segments : k;
     const int next = k + 1 < g->segments ? k + 1 : 0;
     const float scale = n2o_lerp(n2o_ring_scale(&segment[k]), n2o_ring_scale(&segment[next]), place) * 0.985f;
-    n2o_vec3 outer[17], inner[17];
+    n2o_vec3 inner[17];
     for (int i = 0; i <= count; i++) {
         float a[2], b[2];
         n2o_outline_at(n2o_ctx_outline(c, segment[k].shapes & 15), first + i, 0.0f, a);
@@ -119,7 +119,7 @@ void n2o_draw_curtain(view_ctx *c, const n2o_frame *path, n2o_vec3 from, float z
         const float x = n2o_lerp(a[0], b[0], place) * scale, y = n2o_lerp(a[1], b[1], place) * scale;
         const n2o_vec3 wall = n2o_add(path->pos, n2o_sub(n2o_scale(path->right, x), n2o_scale(path->up, y)));
         outer[i] = n2o_lerp3(from, wall, n2o_clamp(grown, 0.0f, 1.0f));
-        inner[i] = n2o_lerp3(from, outer[i], inside);
+        inner[i] = n2o_lerp3(from, outer[i], inside[i]);
     }
     for (int i = 0; i < count; i++) {
         const uint32_t ca = n2o_gray(strength[i]), cb = n2o_gray(strength[i + 1]);
@@ -134,14 +134,18 @@ static void draw_firewall(view_ctx *c, const n2o_object *o, const n2o_frame *cen
 {
     const float depth = n2o_ctx_depth(c, centre->pos), haze = n2o_clamp(depth / 128.0f - 20.0f, 0.0f, 118.0f);
     const float grown = t < 128.0f ? (t + 8.0f) / 128.0f : 1.0f;
+    z -= 384.0f;                            /* 80051904 takes the ring before it, or half way to the one before that */
     const n2o_frame path = n2o_ctx_path(c, z);
     const n2o_vec3 from = t < 128.0f ? n2o_ctx_place(c, z, (float)(o->lane & 4095), 90.0f).pos : path.pos;
-    float strength[17];
-    for (int i = 0; i < 17; i++)
+    float strength[17], inside[17];
+    n2o_vec3 wall[17];
+    for (int i = 0; i < 17; i++) {
         strength[i] = 154.0f - haze;
+        inside[i] = 0.5f;
+    }
     float scroll = t * 0.25f;
     scroll -= 128.0f * floorf(scroll / 128.0f);
-    n2o_draw_curtain(c, &path, from, z, grown, 0.5f, 0, 16, strength, scroll > 64.0f ? 128.0f - scroll : scroll);
+    n2o_draw_curtain(c, &path, from, z, grown, inside, 0, 16, strength, scroll > 64.0f ? 128.0f - scroll : scroll, wall);
 }
 
 /* 80052F38: the weapon's picture, with sparks round it. */

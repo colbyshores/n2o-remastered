@@ -51,7 +51,7 @@ uint32_t n2o_gray(float v) { return channel(v) * 0x010101u; }
 
 /* ---------------------------------------------------------------- the collection */
 
-typedef struct { uint16_t first; uint8_t corners, key; } shape;          /* 3, 4, or (n + 1)^2 for a grid */
+typedef struct { uint16_t first; uint8_t corners, key, times; } shape;   /* 3, 4, or (n + 1)^2 for a grid; so many one after another */
 typedef struct { n2o_texture texture; uint8_t blend; uint32_t indices; } shape_key;
 
 static struct {
@@ -60,6 +60,7 @@ static struct {
     shape shapes[VIEW_SHAPES];
     shape_key key[VIEW_KEYS];
     uint32_t vertices, shape_count, key_count, shape_indices, most_vertices;
+    uint32_t wall_key[2], key_from;         /* the keys of walls that the CPU makes: they are drawn before the rest (view.c) */
     uint32_t kept_vertices, kept_draws;     /* of the budget: for the walls, which come last and must not be missing; vertices only when the CPU makes them */
 } made;
 
@@ -69,11 +70,11 @@ static uint32_t sent;                       /* vertices of this frame, both view
 #define VIEW_HANDLES (2 * N2O_OBJECTS * ART_GROUPS)
 static struct { n2o_vec3 at[VIEW_HANDLES]; uint32_t count; } handles;
 
-/* Two views share a frame's budget. */
 void n2o_shapes_begin(const view_ctx *c)
 {
     made.vertices = made.shape_count = made.key_count = made.shape_indices = 0;
-    made.most_vertices = c->now->split ? VIEW_VERTICES / 2 : VIEW_VERTICES;
+    made.wall_key[0] = made.wall_key[1] = made.key_from = 0;
+    made.most_vertices = c->now->split ? SPLIT_VERTICES : VIEW_VERTICES;
     const int cut = n2o_the_art.tube.detail > 2 ? 2 : n2o_the_art.tube.detail;
     int moving = 0;
     for (int r = 0; r < N2O_TUBE_VIEW + c->behind; r++)
@@ -81,7 +82,16 @@ void n2o_shapes_begin(const view_ctx *c)
     made.kept_vertices = (uint32_t)(moving * N2O_TUBE_SIDES * (cut + 1) * (cut + 1));
     made.kept_draws = N2O_SCENE_DRAWS / 8;
 }
-void n2o_shapes_walls(void) { made.kept_vertices = made.kept_draws = 0; }
+void n2o_shapes_walls(void)
+{
+    made.kept_vertices = made.kept_draws = 0;
+    made.wall_key[0] = made.key_from = made.key_count;
+}
+void n2o_shapes_rest(void)
+{
+    made.wall_key[1] = made.key_count;
+    made.key_from = made.wall_key[1] > made.wall_key[0] ? made.key_count : 0;
+}
 static uint32_t most_indices(void) { return made.most_vertices * 3 < VIEW_INDICES ? made.most_vertices * 3 : VIEW_INDICES; }
 #define KEPT_INDICES (made.kept_vertices * 24 / 9)
 
@@ -93,7 +103,7 @@ static bool room(uint32_t vertices, uint32_t indices)
 
 static int key_of(n2o_texture texture, n2o_blend blend)
 {
-    for (uint32_t i = 0; i < made.key_count; i++)
+    for (uint32_t i = made.key_from; i < made.key_count; i++)
         if (made.key[i].texture == texture && made.key[i].blend == blend)
             return (int)i;
     if (made.key_count == VIEW_KEYS)
@@ -102,21 +112,24 @@ static int key_of(n2o_texture texture, n2o_blend blend)
     return (int)made.key_count++;
 }
 
-static n2o_vertex *new_shape(uint32_t corners, n2o_texture texture, n2o_blend blend)
+static n2o_vertex *new_shapes(uint32_t corners, uint32_t times, n2o_texture texture, n2o_blend blend)
 {
-    const uint32_t indices = corners == 3 ? 3 : corners == 4 ? 6 : 24;
-    if (made.shape_count == VIEW_SHAPES || !room(corners, indices))
+    const uint32_t indices = times * (corners == 3 ? 3 : corners == 4 ? 6 : 24);
+    if (made.shape_count == VIEW_SHAPES || !room(times * corners, indices))
         return NULL;
     const int key = key_of(texture, blend);
     if (key < 0)
         return NULL;
-    made.shapes[made.shape_count++] = (shape){ (uint16_t)made.vertices, (uint8_t)corners, (uint8_t)key };
+    made.shapes[made.shape_count++] = (shape){ (uint16_t)made.vertices, (uint8_t)corners, (uint8_t)key, (uint8_t)times };
     made.key[key].indices += indices;
     made.shape_indices += indices;
     n2o_vertex *v = &made.vertex[made.vertices];
-    made.vertices += corners;
+    made.vertices += times * corners;
     return v;
 }
+static n2o_vertex *new_shape(uint32_t corners, n2o_texture texture, n2o_blend blend) { return new_shapes(corners, 1, texture, blend); }
+
+n2o_vertex *n2o_shape_quads(int n, n2o_texture texture, n2o_blend blend) { return new_shapes(4, (uint32_t)n, texture, blend); }
 
 /* n x n four-cornered pieces, n = 1 or 2; the caller fills the (n + 1)^2 vertices row by row. */
 n2o_vertex *n2o_shape_grid(int n, n2o_texture texture, n2o_blend blend)
@@ -262,7 +275,8 @@ static void draw_sprites(view_ctx *c, const art_model *m, const n2o_model_range 
         }
         const n2o_vec3 middle = n2o_mat_point(matrix, n2o_v3((low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, low[2]));
         const art_part part = { texture, u0, v0, u1, v1 };
-        n2o_draw_sprite(c, middle, (high[0] - low[0]) * 0.5f, (high[1] - low[1]) * 0.5f, &part, n2o_gray((float)q->color[0]), (n2o_blend)r->blend);
+        n2o_draw_sprite(c, middle, (high[0] - low[0]) * 0.5f, (high[1] - low[1]) * 0.5f, &part,
+                        n2o_rgb((float)q->color[0], (float)q->color[1], (float)q->color[2]), (n2o_blend)r->blend);
     }
 }
 
@@ -295,7 +309,7 @@ static void draw_lines(view_ctx *c, const art_model *m, const n2o_mat34 *matrix,
 
 void n2o_draw_model(view_ctx *c, int model, const n2o_frame *f, const model_look *look)
 {
-    if (model <= 0 || model >= ART_MODELS)
+    if (model <= 0 || model >= ART_ALL)
         return;
     const art_model *m = &n2o_the_art.model[model];
     if (!m->mesh)
@@ -381,38 +395,91 @@ void n2o_draw_exploding(view_ctx *c, int model, const n2o_frame *f, const model_
     }
 }
 
-void n2o_draw_shattered(view_ctx *c, int model, const n2o_frame *f, float distance, float strength)
+void n2o_draw_rising(view_ctx *c, int model, const n2o_frame *f, float size, float high, uint32_t color)
 {
-    if (model <= 0 || model >= ART_MODELS || strength <= 0.0f)
+    const art_model *m = &n2o_the_art.model[model];
+    const n2o_mat34 matrix = model_matrix(f, &(model_look){ .scale = { size, size, size } });
+    if (!m->mesh)
+        return;
+    for (uint32_t r = 0; r < m->range_count; r++) {
+        const n2o_model_range *range = &m->ranges[r];
+        const n2o_texture texture = n2o_model_texture(NULL, range->image);
+        const bool picture = m->sprites >> r & 1;
+        for (uint32_t t = range->first_index; t + 3 <= range->first_index + range->index_count; t += 3) {
+            const n2o_vertex *v[3] = { &m->vertices[m->indices[t]], &m->vertices[m->indices[t + 1]], &m->vertices[m->indices[t + 2]] };
+            n2o_vec3 p[4];
+            float u[4], w[4];
+            if (picture && (t - range->first_index) % 6 == 0 && t + 6 <= range->first_index + range->index_count) {
+                float low[3] = { v[0]->pos[0], v[0]->pos[1], v[0]->pos[2] }, top[2] = { v[0]->pos[0], v[0]->pos[1] };
+                for (uint32_t k = 1; k < 6; k++) {
+                    const float *q = m->vertices[m->indices[t + k]].pos;
+                    low[0] = q[0] < low[0] ? q[0] : low[0], low[1] = q[1] < low[1] ? q[1] : low[1];
+                    top[0] = q[0] > top[0] ? q[0] : top[0], top[1] = q[1] > top[1] ? q[1] : top[1];
+                }
+                const art_part part = n2o_art_image(range->image);
+                n2o_draw_sprite(c, n2o_mat_point(&matrix, n2o_v3((low[0] + top[0]) * 0.5f, (low[1] + top[1]) * 0.5f + high, low[2])),
+                                (top[0] - low[0]) * 0.5f, (top[1] - low[1]) * 0.5f, &part, n2o_gray((float)v[0]->color[0]), (n2o_blend)range->blend);
+            }
+            if (picture)
+                continue;
+            for (int k = 0; k < 4; k++) {
+                const n2o_vertex *q = v[k < 3 ? k : 2];
+                p[k] = n2o_mat_point(&matrix, n2o_v3(q->pos[0], q->pos[1] < high ? q->pos[1] : high, q->pos[2]));
+                u[k] = q->uv[0];
+                w[k] = q->uv[1];
+            }
+            /* lit from above, as models are; the original's light on it is much the same all round */
+            const n2o_vec3 normal = n2o_normalize(n2o_sub(n2o_mat_point(&matrix, n2o_v3((float)v[0]->normal[0], (float)v[0]->normal[1], (float)v[0]->normal[2])), f->pos));
+            const float light = 0.25f + 2.0f * n2o_clamp(n2o_dot(normal, n2o_sub(c->up, n2o_scale(c->fwd, 0.5f))), 0.0f, 1.0f);
+            n2o_draw_quad_uv(c, p, texture, u, w, faded(color, light), (n2o_blend)range->blend);
+        }
+    }
+}
+
+/* 80023948 and 80026C30: every surface goes away from the middle of the thing on the screen, without turning or shrinking, `apart`
+ * times as far as it is from there. A surface of four corners is two triangles here that stay together. */
+void n2o_draw_shattered(view_ctx *c, int model, const n2o_frame *f, const anim_move *move, float apart, float strength)
+{
+    if (model <= 0 || model >= ART_ALL || strength <= 0.0f)
         return;
     const art_model *m = &n2o_the_art.model[model];
     const n2o_mat34 matrix = model_matrix(f, NULL);
-    for (uint32_t r = 0; m->mesh && r < m->range_count; r++) {
+    const float zc = n2o_ctx_depth(c, f->pos);
+    if (!m->mesh || zc < 64.0f)
+        return;
+    const n2o_vec3 centre = n2o_scale(n2o_sub(f->pos, c->eye), 1.0f / zc);
+    for (uint32_t r = 0; r < m->range_count; r++) {
         const n2o_model_range *range = &m->ranges[r];
         const int id = range->image < n2o_the_art.image_count ? n2o_the_art.image[range->image].texture : N2O_NO_TEXTURE;
         const n2o_texture texture = id < ART_TEXTURES ? n2o_the_art.texture[id] : 0;
         if (m->sprites >> r & 1)
             continue;
-        for (uint32_t t = range->first_index / 3; t < (range->first_index + range->index_count) / 3; t++) {
+        const uint32_t end = (range->first_index + range->index_count) / 3;
+        for (uint32_t t = range->first_index / 3; t < end; t++) {
+            const uint16_t *i = &m->indices[3 * t];
             n2o_vec3 p[4];
             uint32_t own[3];
             float u[4], v[4];
             triangle_at(m, &matrix, t, p, own);
-            const n2o_vec3 middle = n2o_scale(n2o_add(n2o_add(p[0], p[1]), p[2]), 1.0f / 3.0f);
-            /* Away from the centre, each at a pace of its own, turning as it goes. */
-            const n2o_vec3 away = n2o_normalize(n2o_sub(middle, f->pos)), out = n2o_scale(away, distance * (0.7f + 0.08f * (float)(t % 9)));
-            const float turn = distance * (1.5f + (float)(t % 5)), s = n2o_fast_sin(turn), co = n2o_fast_cos(turn);
-            for (int k = 0; k < 3; k++) {
-                const n2o_vec3 arm = n2o_sub(p[k], middle);
-                p[k] = n2o_add(n2o_add(middle, out), n2o_add(n2o_scale(arm, co), n2o_scale(n2o_cross(away, arm), s)));
-                const n2o_vertex *w = &m->vertices[m->indices[t * 3 + (uint32_t)k]];
-                u[k] = w->uv[0];
-                v[k] = w->uv[1];
+            const bool four = t + 1 < end && i[3] == i[1] && i[5] == i[2];
+            const uint16_t corner_of[4] = { i[0], i[1], i[2], four ? i[4] : i[2] };
+            for (int k = 0; k < 4; k++) {
+                const n2o_vertex *w = &m->vertices[corner_of[k]];
+                const int part = move && m->group ? m->group[corner_of[k]] : 0;
+                p[k] = n2o_mat_point(&matrix, n2o_add(n2o_v3(w->pos[0], w->pos[1], w->pos[2]), part ? move[part - 1] : n2o_v3(0.0f, 0.0f, 0.0f)));
             }
-            p[3] = p[2];
-            u[3] = u[2];
-            v[3] = v[2];
-            n2o_draw_quad_uv(c, p, texture, u, v, faded(texture ? 0xA0A0A0 : own[0], strength), (n2o_blend)range->blend);
+            t += four;
+            const n2o_vec3 middle = n2o_sub(n2o_scale(n2o_add(n2o_add(p[0], p[1]), p[2]), 1.0f / 3.0f), c->eye);
+            const float z = n2o_dot(middle, c->fwd);
+            if (z < 64.0f)
+                continue;
+            const n2o_vec3 away = n2o_scale(n2o_sub(middle, n2o_scale(centre, z)), apart);
+            for (int k = 0; k < 4; k++) {
+                p[k] = n2o_add(p[k], away);
+                u[k] = m->vertices[corner_of[k]].uv[0];
+                v[k] = m->vertices[corner_of[k]].uv[1];
+            }
+            n2o_draw_quad_uv(c, p, texture, u, v, faded(texture ? 0x808080 : own[0], strength), (n2o_blend)range->blend);
         }
     }
 }
@@ -421,25 +488,29 @@ void n2o_draw_shattered(view_ctx *c, int model, const n2o_frame *f, float distan
 
 static uint32_t shape_corners(const shape *s, uint16_t *out)
 {
-    const uint16_t a = s->first;
+    uint16_t a = s->first;
     if (s->corners == 9) {
         static const uint8_t k_grid[24] = { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7 };
         for (int i = 0; i < 24; i++)
             out[i] = (uint16_t)(a + k_grid[i]);
         return 24;
     }
-    out[0] = a;
-    out[1] = (uint16_t)(a + 1);
-    out[2] = (uint16_t)(a + 2);
-    if (s->corners == 3)
+    if (s->corners == 3) {
+        out[0] = a;
+        out[1] = (uint16_t)(a + 1);
+        out[2] = (uint16_t)(a + 2);
         return 3;
-    out[3] = (uint16_t)(a + 1);
-    out[4] = (uint16_t)(a + 3);
-    out[5] = (uint16_t)(a + 2);
-    return 6;
+    }
+    for (int i = 0; i < s->times; i++, a = (uint16_t)(a + 4), out += 6) {
+        out[0] = a;
+        out[1] = out[3] = (uint16_t)(a + 1);
+        out[2] = out[5] = (uint16_t)(a + 2);
+        out[4] = (uint16_t)(a + 3);
+    }
+    return 6u * s->times;
 }
 
-void n2o_shapes_end(view_ctx *c)
+int n2o_shapes_end(view_ctx *c)
 {
     uint32_t next[VIEW_KEYS], at = 0;
     for (uint32_t k = 0; k < made.key_count; k++) {
@@ -452,14 +523,17 @@ void n2o_shapes_end(view_ctx *c)
     }
     const n2o_mesh mesh = at ? rd_mesh_dynamic(made.vertex, made.vertices, made.index, at) : 0;
     sent += made.vertices;
-    for (uint32_t k = 0; k < made.key_count; k++) {
+    const uint32_t from = made.wall_key[0], walls = made.wall_key[1] > from ? made.wall_key[1] - from : 0;
+    for (uint32_t i = 0; i < made.key_count; i++) {
+        const uint32_t k = i < walls ? from + i : i < walls + from ? i - walls : i;       /* walls, what was made before them, the rest */
         n2o_draw *d = new_draw(c);
         if (!d)
-            return;
+            return (int)(i < walls ? i : walls);
         *d = (n2o_draw){ .mesh = mesh, .texture = made.key[k].texture, .first_index = next[k] - made.key[k].indices,
                          .index_count = made.key[k].indices, .blend = made.key[k].blend, .flags = N2O_DRAW_TWO_SIDED,
                          .color = { 1.0f, 1.0f, 1.0f, 1.0f }, .model = n2o_mat_identity() };
     }
+    return (int)walls;
 }
 
 uint32_t n2o_shapes_sent(void) { return sent; }

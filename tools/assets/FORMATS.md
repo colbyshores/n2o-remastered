@@ -53,6 +53,7 @@ Bold modes are the game's own. The first texture word is `u, v, palette`, the se
   the model's radius wide. **That width is a guess.**
 - **Sprites** face the camera; `size` is the half width and half height in view units, not scaled by
   the model. The pack holds them as a quad in the model's xy plane, in a two-sided range of its own.
+  `C` tints the picture (the mine's glow is blue only by it), unless bit 0 of its top byte is set.
   To turn one to the camera, take four consecutive corners' centre and half extents.
 
 ### In the pack
@@ -87,10 +88,12 @@ Blended ranges weight the source by the texture's alpha, so clear texels add not
 
 - Image 88 is 22 palettes. The text code around `0x8005F770` draws image 116 with them (from the
   code for rows 0-5 and 7; the others are assumed to be used the same way).
-- Image 121 is 256 x 16 colours of palettes. No code that uses it was found, and it is left out
-  (`N2O_NO_TEXTURE`).
-- Images 23 and 203 hold 16 rotated copies of one 16-colour ramp, so they may be palette animations.
-  They are kept as pictures; their use was not traced.
+- Image 121 is 256 x 16 colours of palettes for image 133, the backdrop of the pages: page n uses the
+  palette n rows above the last (`0x80061EC0`), a bonus stage that of its number (`0x800624FC`). It is no
+  picture itself (`N2O_NO_TEXTURE`). The pack has the backdrop in all of them: `backdrops`, 16 x u16, the
+  texture of each; number 0 is image 133 as it is.
+- Image 23 is 16 palettes for image 22, one a step: a ring that runs outward on the dial (`0x8002B884`).
+  The port draws rings instead. Image 203 looks alike; its use was not traced.
 
 ### Atlas pages
 

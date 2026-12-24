@@ -91,286 +91,6 @@ float n2o_light_column(const view_ctx *c, float lane)
     return (float)i - (width > 0.0f ? n2o_clamp(((float)r->lane[i] - lane) / width, 0.0f, 1.0f) : 0.0f);
 }
 
-/* 8008F2A4: a diamond that grows by one cell in 32 of the timer; its edge in front is weaker. */
-void n2o_light_diamond(float ring, float column, float grown, float r, float g, float b)
-{
-    grown = grown > 0.5f ? grown - 0.5f : 0.0f;     /* the original counts whole cells */
-    const int reach = (int)grown + 2;
-    for (int k = -reach; k <= reach; k++)
-        for (int i = -reach; i <= reach; i++) {
-            const float d = (float)((k < 0 ? -k : k) + (i < 0 ? -i : i)) - grown;
-            const float by = d < -1.0f || d > 1.4f ? 0.0f : d < 0.0f ? 1.0f + d : 1.0f - d * 0.6f;
-            if (by > 0.0f)
-                n2o_light_add(ring + (float)k, column + (float)i, r * by, g * by, b * by);
-        }
-}
-
-/* ---- light in patterns round one point */
-
-static void star(float ring, float column, float r, float g, float b, float sides)
-{
-    n2o_light_add(ring, column, r, g, b);
-    n2o_light_add(ring, column - 1.0f, r * sides, g * sides, b * sides);
-    n2o_light_add(ring, column + 1.0f, r * sides, g * sides, b * sides);
-}
-
-/* Falls off by `less` with every point round the wall, `count` points to each side. */
-static void arc(float ring, float column, float r, float g, float b, float less, int count)
-{
-    n2o_light_add(ring, column, r, g, b);
-    for (int i = 1; i <= count; i++) {
-        const float by = 1.0f - less * (float)i;
-        if (by <= 0.0f)
-            return;
-        n2o_light_add(ring, column + (float)i, r * by, g * by, b * by);
-        n2o_light_add(ring, column - (float)i, r * by, g * by, b * by);
-    }
-}
-
-static void shadow(float q, float column)                                        /* 800386C0 */
-{
-    n2o_light_shade(q + 0.5f, column, 0.5f, 0.5f, 0.5f);
-    n2o_light_shade(q + 1.5f, column, 0.25f, 0.25f, 0.25f);
-    n2o_light_shade(q + 1.5f, column - 1.0f, 0.5f, 0.5f, 0.5f);
-    n2o_light_shade(q + 1.5f, column + 1.0f, 0.5f, 0.5f, 0.5f);
-    n2o_light_shade(q + 2.5f, column, 0.5f, 0.5f, 0.5f);
-}
-
-static void red_shadow(float q, float column)                                    /* 8003855C: keeps the red */
-{
-    n2o_light_shade(q + 0.5f, column, 1.0f, 0.25f, 0.25f);
-    n2o_light_shade(q + 1.5f, column, 1.0f, 0.5f, 0.5f);
-    n2o_light_shade(q + 1.5f, column - 1.0f, 1.0f, 0.5f, 0.5f);
-    n2o_light_shade(q + 1.5f, column + 1.0f, 1.0f, 0.5f, 0.5f);
-}
-
-static float beat(float v, float half)
-{
-    v -= 2.0f * half * floorf(v / (2.0f * half));
-    return v > half ? 2.0f * half - v : v;
-}
-
-static void laser_light(const view_ctx *c, float q, float column, float timer, bool second)   /* 8003AEE8, 8003AFD8 */
-{
-    (void)c;
-    const float red = 120.0f - 16.0f * (timer - 8.0f * floorf(timer / 8.0f));
-    star(q + 0.5f, column, second ? 0.0f : red, second ? red * 0.5f : 60.0f, second ? red : 0.0f, 0.5f);
-}
-
-static void bolt_light(float q, float column, float state)                       /* 80035C00, below termite_bolt */
-{
-    for (float back = 0.0f, left = state / 16.0f; left > 0.0f && back < 24.0f; back += 1.0f, left -= 1.0f)
-        star(q - 0.5f - back, column + beat(state / 8.0f - back * 1.5f, 1.0f), 90.0f, 90.0f, 200.0f, 0.3f);
-}
-
-/* 80036760: white in the middle, orange beside it, over three rings. */
-static void crash_light(float q, float column, float t)
-{
-    static const uint8_t k_wide[4] = { 5, 7, 8, 6 };
-    const float wide = t < 10.0f ? t * 0.5f + 2.0f : t < 91.0f ? (float)k_wide[(int)(t * 0.25f) & 3] : (100.0f - t) * 0.5f + 2.0f;
-    static const float k_strength[3] = { 32.0f, 64.0f, 32.0f };
-    for (int k = 0; k < 3; k++) {
-        const float most = wide * k_strength[k] > 255.0f ? 255.0f : wide * k_strength[k];
-        arc(q - 0.5f + (float)k, column, most, most * 0.55f, most * 0.35f, 1.0f / wide, (int)wide);
-    }
-}
-
-/* 80037BF8: a wave of yellow both ways along the tube, and a blue patch where it began. */
-static void chain_light(float q, float column, float t)
-{
-    const float blue = t > 128.0f ? 256.0f - t : t, yellow = t < 2.0f ? 192.0f : 110.0f * n2o_clamp((200.0f - t) / 100.0f, 0.0f, 1.0f);
-    for (int k = -2; k <= 2; k++) {
-        const int wide = 3 - (k < 0 ? -k : k);
-        for (int i = -wide; i <= wide; i++) {
-            const float own = 1.0f - 0.8f * n2o_clamp(blue / 64.0f, 0.0f, 1.0f);
-            n2o_light_shade(q + 0.5f + (float)k, column + (float)i, own, own, 1.0f);
-            n2o_light_add(q + 0.5f + (float)k, column + (float)i, 0.0f, 0.0f, i == wide || i == -wide ? blue : blue * 2.0f);
-        }
-    }
-    for (int i = 0; i < 16 && yellow > 0.0f; i++) {
-        const float bent = beat((float)i + 4.0f, 8.0f) - 4.0f, away = t / 8.0f;
-        n2o_light_add(q + 0.5f + bent - away, column + (float)i, yellow, yellow, 0.0f);
-        n2o_light_add(q + 0.5f + bent + away, column + (float)i, yellow, yellow, 0.0f);
-    }
-}
-
-static void firewall_light(float q, float t)                                     /* 80038010 */
-{
-    static const float k_at[5] = { 0.5f, -0.5f, 1.5f, -1.5f, -2.5f }, k_by[5] = { 1.0f, 1.0f, 0.5f, 0.5f, 0.25f };
-    const float red = (t * 16.0f > 250.0f ? 250.0f : t * 16.0f) - (q + 2.0f - (float)light.first) * 8.0f;
-    for (int i = 0; red > 0.0f && i < 5; i++)
-        n2o_light_ring(q + k_at[i], red * k_by[i], red * 0.5f * k_by[i], 0.0f);
-}
-
-static void wasp_light(float q, float column, float s, bool boss_shot)           /* 80038CC8 */
-{
-    if (!boss_shot) {
-        n2o_light_diamond(q + 0.5f, column, s / 30.0f, 0.0f, 160.0f * n2o_clamp((300.0f - s) / 150.0f, 0.0f, 1.0f), 0.0f);
-        return;
-    }
-    const float n = s / 8.0f + 1.0f, bright = n < 8.0f ? n * 16.0f : 128.0f, away = n < 16.0f ? 0.0f : (n - 15.0f) * 2.0f;
-    for (int side = -1; side <= 1; side += 2)
-        for (int i = 0; i < 3; i++) {
-            const float by = bright * (1.0f - 0.25f * (float)i) * n2o_clamp((300.0f - s) / 60.0f, 0.0f, 1.0f);
-            n2o_light_ring(q + 0.5f + (float)side * (away + (float)i), by, 0.0f, 0.0f);
-        }
-}
-
-/* The table 8003B210 fills, one case for each kind of light. q: the object's place in rings. */
-void n2o_light_object(view_ctx *c, const n2o_object *o, float z, float lane, float t, float s)
-{
-    const float q = z / (float)N2O_SEGMENT, column = n2o_light_column(c, lane), x = q + 0.5f, near_x = q + 1.5f, back = q - 0.5f;
-    const float beat8 = c->clock - 8.0f * floorf(c->clock / 8.0f);
-    switch (o->type) {
-    case N2O_T_SHIP1: case N2O_T_SHIP2: {                                        /* 8003B0C8 */
-        const float red = 80.0f - 8.0f * beat8;
-        n2o_light_add(near_x, column, red, 0.0f, 0.0f);
-        star(x, column, red, 30.0f, 0.0f, 0.5f);
-        n2o_light_add(back, column, red * 0.5f, 0.0f, 0.0f);
-        break;
-    }
-    case N2O_T_LASER1: laser_light(c, q, column, t, false); break;
-    case N2O_T_LASER2: laser_light(c, q, column, t, true); break;
-    case N2O_T_ENEMY_SHOT: case N2O_T_COCOON_LOOSE: case N2O_T_WEB_SHOT: arc(near_x, column, 120.0f, 50.0f, 60.0f, 0.12f, 6); break;
-    case N2O_T_WASP_SHOT: arc(near_x, column, 0.0f, 128.0f, 0.0f, 0.1f, 6); break;
-    case N2O_T_SCORPION: case N2O_T_ENEMY_22: case N2O_T_LARVA: case N2O_T_TERMITE_DEAD: case N2O_T_BUTTERFLY: case N2O_T_BEETLE_BLUE:
-    case N2O_T_BEETLE_YELLOW: case N2O_T_BEETLE_RED: case N2O_T_LADYBUG: case N2O_T_MOSQUITO: case N2O_T_FLY: case N2O_T_LOUSE:
-        red_shadow(q, column); break;
-    case N2O_T_ANT: case N2O_T_LOUSE_BALL: case N2O_T_SPINNER: case N2O_T_BONUS_EGG: case N2O_T_CATERPILLAR: case N2O_T_CATERPILLAR_BODY:
-    case N2O_T_CATERPILLAR_LOOSE: case N2O_T_BUTTERFLY_FLYING: case N2O_T_WIDOW: case N2O_T_TARANTULA: case N2O_T_LAST_BOSS:
-    case N2O_T_WASP: case N2O_T_FX_BEETLE:
-        shadow(q, column); break;
-    case N2O_T_COCOON: case N2O_T_COCOON_FALLING: arc(near_x, column, 0.0f, 80.0f, 0.0f, 0.125f, 7); break;
-    case N2O_T_TERMITE:
-        bolt_light(q, column, s);
-        red_shadow(q, column);
-        break;
-    case N2O_T_COLORADO:                                                         /* 80036E18: while it sleeps, far away, stripes run toward the ship */
-        if (o->timer != 50 || q < (float)light.first + 20.0f)
-            break;
-        for (float k = x - 3.0f + beat(c->clock * 0.5f, 3.0f); k > (float)light.first; k -= 3.0f)
-            n2o_light_add(k, column, 196.0f, 196.0f, 196.0f);
-        break;
-    case N2O_T_LAST_BOSS_SHOT: n2o_light_add(x, column, 0.0f, 0.0f, 255.0f); break;
-    case N2O_T_MINE: n2o_light_diamond(x, column, beat(c->clock / 8.0f, 2.0f), 0.0f, 0.0f, 80.0f); break;
-    case N2O_T_COIN: n2o_light_diamond(x, column, beat(t / 256.0f, 1.0f), 80.0f, 80.0f, 0.0f); break;
-    case N2O_T_CRATE: n2o_light_diamond(x, column, beat(c->clock * 5.0f / 16.0f, 3.0f), 50.0f, 50.0f, 50.0f); break;
-    case N2O_T_ACID: star(near_x, column, 0.0f, 255.0f, 0.0f, 0.25f); break;
-    case N2O_T_FIREFLY:                                                          /* 80038924 */
-        n2o_light_add(x, column, 0.0f, 32.0f, 0.0f);
-        star(near_x, column, 0.0f, 128.0f, 0.0f, 0.5f);
-        n2o_light_add(near_x + 1.0f, column, 0.0f, 32.0f, 0.0f);
-        break;
-    case N2O_T_FIREFLY_FLYING:
-        n2o_light_ring(x, 0.0f, 32.0f, 0.0f);
-        n2o_light_ring(near_x, 0.0f, 64.0f, 0.0f);
-        n2o_light_ring(near_x + 1.0f, 0.0f, 32.0f, 0.0f);
-        break;
-    case N2O_T_DRILL: {                                                          /* 80036124: three colours go round it */
-        const int turn = (int)(c->clock * 25.0f / 64.0f);
-        for (int i = 0; i < 6; i++) {
-            const int hue = (turn + i) % 3;
-            const float a = 682.7f * (float)i;
-            n2o_light_add(x + n2o_fast_sin(a) * 1.5f, column + n2o_fast_cos(a) * 1.5f, hue == 0 ? 64.0f : 0.0f, hue == 1 ? 64.0f : 0.0f, hue == 2 ? 64.0f : 0.0f);
-        }
-        break;
-    }
-    case N2O_T_EGG:                                                              /* 8003AD58 */
-        star(near_x, column, 30.0f, 0.0f, 50.0f, 0.6f);
-        n2o_light_add(near_x + 1.0f, column, 30.0f, 0.0f, 0.0f);
-        break;
-    case N2O_T_LIGHTNING: {                                                      /* 800377F8 */
-        const float wide = 6.0f;
-        arc(x, column, 96.0f, 96.0f, 96.0f, 0.16f, (int)wide);
-        arc(near_x, column, 160.0f, 160.0f, 160.0f, 0.16f, (int)wide);
-        break;
-    }
-    case N2O_T_CHAIN_SHOT: {
-        static const uint8_t k_bright[4] = { 0x34, 0xC8, 0x80, 0x20 };           /* 8008F4A0 */
-        const float apart = beat(t, 8.0f) * 0.5f;
-        for (int k = 0; k < 2; k++)
-            for (int i = 0; i < 4; i++)
-                for (int side = -1; side <= 1; side += 2)
-                    n2o_light_add(x + (float)k, column + (float)side * (apart + (float)i), (float)k_bright[i], 0.0f, (float)k_bright[i] * 0.5f);
-        break;
-    }
-    case N2O_T_FIREWALL: firewall_light(q, t); break;
-    case N2O_T_ZIGZAG_SHOT: {                                                    /* 80037E34 */
-        static const uint8_t k_wide[6] = { 2, 4, 7, 5, 3, 2 };
-        const float wide = (float)k_wide[t < 0.0f ? 0 : t > 5.0f ? 5 : (int)t];
-        arc(back, column, wide * 32.0f, wide * 16.0f, wide * 16.0f, 1.0f / wide, (int)wide);
-        arc(near_x, column, wide * 36.0f, wide * 18.0f, wide * 18.0f, 1.0f / wide, (int)wide);
-        break;
-    }
-    case N2O_T_BEAM_SHOT:                                                        /* 80035F64 */
-        for (int i = 0; i < 10 && (float)i < t * 0.25f; i++)
-            n2o_light_add(q - 1.5f - (float)i, column, 0.0f, 240.0f - 21.0f * (float)i, 0.0f);
-        break;
-    case N2O_T_HOMING_SHOT:                                                      /* 80036584 */
-        if (!(o->sub & 8))
-            for (int i = 0; i < 6; i++)
-                n2o_light_add(x - (float)i, column, 96.0f - 12.0f * (float)i, 96.0f - 12.0f * (float)i, 0.0f);
-        break;
-    case N2O_T_DISC_SHOT: case N2O_T_DISC_RESTING: n2o_light_diamond(x, column, beat(c->clock * 5.0f / 16.0f, 2.0f), 50.0f, 50.0f, 0.0f); break;
-    case N2O_T_FAN_SHOT: n2o_light_add(x, column, 255.0f, 0.0f, 0.0f); break;
-    case N2O_T_ORBIT_SHOT: arc(x, column, 200.0f, 0.0f, 0.0f, 0.15f, 5); break;
-    /* effects */
-    case N2O_T_FX_LASER_HIT: n2o_light_diamond(x, column, t / 32.0f, 100.0f * (1.0f - t / 256.0f), 70.0f * (1.0f - t / 256.0f), 0.0f); break;
-    case N2O_T_FX_BOSS_HIT: case N2O_T_FX_BIG_BURST: n2o_light_diamond(x, column, s / 32.0f, 80.0f * (1.0f - s / 300.0f), 40.0f * (1.0f - s / 300.0f), 0.0f); break;
-    case N2O_T_FX_BUTTERFLY: case N2O_T_FX_HOMING_HIT: case N2O_T_FX_SHATTER:
-        n2o_light_diamond(x, column, t / 32.0f, 100.0f * (1.0f - t / 300.0f), 40.0f * (1.0f - t / 300.0f), 0.0f);
-        break;
-    case N2O_T_FX_FLY: case N2O_T_FX_EGG: n2o_light_diamond(x, column, s / 32.0f, 0.0f, 100.0f * (1.0f - s / 300.0f), 0.0f); break;
-    case N2O_T_FX_LADYBUG: {                                                     /* 8003642C */
-        if (s < 75.0f) {
-            n2o_light_diamond(x, column, s / 32.0f, 100.0f, 70.0f, 0.0f);
-            break;
-        }
-        const float bright = s < 203.0f ? s - 75.0f : 331.0f - s;
-        for (int k = -2; k <= 2; k++) {
-            const float by = bright / (float)(1 << (k < 0 ? -k : k)) * n2o_clamp((300.0f - s) / 100.0f, 0.0f, 1.0f);
-            n2o_light_ring(x + (float)k, by * 2.0f, by, by * 0.5f);
-        }
-        break;
-    }
-    case N2O_T_FX_CRASH_RING: crash_light(q, column, t); break;
-    case N2O_T_FX_CRASH_DEBRIS: n2o_light_ring(back, 100.0f, 100.0f, 0.0f); break;
-    case N2O_T_FX_CRASH_GLOW: star(back, column + beat(s / 8.0f, 1.5f) - 0.75f, s > 100.0f ? 100.0f : s, s > 100.0f ? 100.0f : s, 0.0f, 1.0f); break;
-    case N2O_T_FX_TARANTULA: {                                                   /* 80036B54 */
-        const float by = n2o_clamp((300.0f - s) / 150.0f, 0.0f, 1.0f), flick = beat(s / 8.0f, 1.0f);
-        for (int k = 0; k < 2; k++)
-            for (int i = -2; i <= 1; i++)
-                n2o_light_add(x + (float)k, column + (float)i + flick, 80.0f * by, 34.0f * by, 0.0f);
-        break;
-    }
-    case N2O_T_FX_MOSQUITO: n2o_light_add(x, column, t < 81.0f ? t * 2.0f : t < 600.0f ? 160.0f * (1.0f - t / 600.0f) : 0.0f, 0.0f, 0.0f); n2o_light_add(near_x, column, t < 300.0f ? 224.0f * (1.0f - t / 300.0f) : 0.0f, 0.0f, 0.0f); break;
-    case N2O_T_FX_MUSHROOM: {                                                    /* 80036D74: nine spots that part */
-        const float apart = t > 16.0f ? t / 32.0f - 0.5f : 0.0f, by = n2o_clamp((300.0f - t) / 60.0f, 0.0f, 1.0f);
-        for (int k = -1; k <= 1; k++)
-            for (int i = -1; i <= 1; i++)
-                n2o_light_add(x + (float)k * apart, column + (float)i * apart, 120.0f * by, 40.0f * by, 0.0f);
-        break;
-    }
-    case N2O_T_FX_SCORPION: {                                                    /* 800376E8 */
-        const float bright = (s > 39.0f ? 100.0f - s : s) * 4.0f;
-        n2o_light_ring(x, bright, bright, 0.0f);
-        n2o_light_ring(back, bright * 0.5f, bright * 0.5f, 0.0f);
-        n2o_light_ring(near_x, bright * 0.5f, bright * 0.5f, 0.0f);
-        break;
-    }
-    case N2O_T_FX_LOUSE: {                                                       /* 80037A08 */
-        const float bright = s < 64.0f ? s * 4.0f : (319.0f - s) * 0.5f;
-        if (bright > 0.0f)
-            n2o_light_ring(x, bright, bright * 0.75f, bright);
-        break;
-    }
-    case N2O_T_FX_CHAIN_HIT: chain_light(q, column, t); break;
-    case N2O_T_FX_WASP: wasp_light(q, column, s, o->sub != 0); break;
-    case N2O_T_FX_WALL_SPARK: n2o_light_add(near_x, column, 64.0f, 64.0f, 64.0f); break;
-    default: break;
-    }
-}
-
 /* ---------------------------------------------------------------- stripes that announce an insect, 800357E4, 80035978 */
 
 enum { STRIPES = 8 };
@@ -630,12 +350,16 @@ static void mean_colors(const color_row *a, const color_row *b, color_row *out)
             out->at[i][n] = (uint8_t)((a->at[i][n] + b->at[i][n]) >> 1);
 }
 
+/* Two tubes have tiles with holes, half of all texels: stars show through 12, the backdrop through bonus tube 18. (21 has a few
+ * clear texels too, but also points that never darken, whose alpha is 0: it stays whole.) */
+static bool holes(const n2o_game *g) { return g->data->level.number == 12 || g->data->level.number == 18; }
+
 /* Panel i of segment k, cut `n` x n, out of n + 1 rows of points and colours. */
 static void make_panel(const view_ctx *c, int k, int i, const point_row *const rows[3], const color_row *const colors[3], int n)
 {
     const n2o_panel *panel = &c->now->data->level.panel[k][i];
     const n2o_image_ref *ref = &n2o_the_art.wall[n2o_tile_now(panel->tile, c->now->tile_phase)];
-    n2o_vertex *v = n2o_shape_grid(n, ref->texture < ART_TEXTURES ? n2o_the_art.texture[ref->texture] : 0, N2O_BLEND_OPAQUE);
+    n2o_vertex *v = n2o_shape_grid(n, ref->texture < ART_TEXTURES ? n2o_the_art.texture[ref->texture] : 0, holes(c->now) ? N2O_BLEND_CUTOUT : N2O_BLEND_OPAQUE);
     if (!v)
         return;
     const int apart = n == 2 ? 1 : 2;
@@ -812,9 +536,42 @@ static void light_mesh(const view_ctx *c)
     }
 }
 
+/* 800440DC: while the ship flies in, the walls are there only up to a ring that moves away by 5 / 16 a step; what lies beyond is
+ * still the drawing of the page before (menu_level.c). At most 21 rings of 192 vertices, which leaves room for the ships. */
+static int rings_there(const n2o_game *g)
+{
+    const int most = g->state == N2O_STATE_MENU && g->entry ? 3 + (g->entry >> 4) : N2O_TUBE_VIEW;
+    return most < N2O_TUBE_VIEW ? most : N2O_TUBE_VIEW;
+}
+
+static void draw_wires(view_ctx *c, int from)
+{
+    enum { WIRE_LAST = 22 };
+    const n2o_level *l = &c->now->data->level;
+    n2o_vec3 ring[2][SIDES];
+    point_row row;
+    for (int r = from; r <= WIRE_LAST; r++) {
+        find_row(c, c->segment + r, 0, &row);
+        for (int i = 0; i < SIDES; i++)
+            ring[r & 1][i] = n2o_v3(row.at[2 * i][0], row.at[2 * i][1], row.at[2 * i][2]);
+        if (r == from)
+            continue;
+        const int k = (c->segment + r - 1) % l->segments;
+        n2o_vertex made[SIDES * 12];
+        const float tone = 1.6f * n2o_wire_tone(384.0f, (float)(r - 1) - c->fraction - 3.0f);     /* 800449D8; brighter, for the glow of the backdrop that lay behind it */
+        const int count = n2o_wire_ring(made, ring[~r & 1], ring[r & 1], l->panel[k], k, l->reversed, tone, c->eye, 0.5f / c->h);
+        n2o_vertex *to = count ? n2o_shape_quads(count / 4, 0, N2O_BLEND_ADD) : NULL;
+        if (to)
+            memcpy(to, made, (size_t)count * sizeof *to);
+    }
+}
+
 void n2o_draw_walls(view_ctx *c)
 {
     const n2o_game *g = c->now;
+    const int there = rings_there(g);
+    if (there < N2O_TUBE_VIEW && !g->bonus)
+        draw_wires(c, there);
     n2o_light_effects(c);
     light_stripes(c);
     if (g->life_flash[c->view])
@@ -843,63 +600,8 @@ void n2o_draw_walls(view_ctx *c)
     n2o_scene *s = c->out;
     const uint32_t used = c->first + s->world_count[c->view], most = g->split && !c->view ? N2O_SCENE_DRAWS / 2 : N2O_SCENE_DRAWS;
     s->world_count[c->view] += n2o_tube_draws_at(&n2o_the_art.tube, &place, c->segment - c->behind, (float)c->behind + c->fraction,
-        N2O_TUBE_VIEW + c->behind, g->tile_phase, &s->world[used], used < most ? most - used : 0);
-}
-
-/* ---------------------------------------------------------------- the sky of open tubes */
-
-/* 80071670: 198 stars that stream past. Here each is a place in a box that repeats, so nothing has to be remembered. */
-static void draw_starfield(view_ctx *c)
-{
-    enum { STARS = 128 };
-    const float box = 8192.0f, deep = 9000.0f;
-    uint16_t seed = 0x1D3B;
-    for (int i = 0; i < STARS; i++) {
-        seed = n2o_random(seed);
-        const float x = (float)(seed >> 3) - box * 0.5f;
-        seed = n2o_random(seed);
-        const float y = (float)(seed >> 3) - box * 0.5f;
-        seed = n2o_random(seed);
-        float z = (float)seed * (deep / 65536.0f) - c->cam_z;
-        z -= deep * floorf(z / deep);
-        if (x * x + y * y < 160000.0f || z < 200.0f)
-            continue;
-        const float bright = (deep - z) / 32.0f, size = 0.9f * z / c->h;
-        const n2o_vec3 at = n2o_add(c->eye, n2o_add(n2o_scale(c->fwd, z + 2000.0f), n2o_add(n2o_scale(c->right, x), n2o_scale(c->up, y))));
-        const n2o_vec3 behind = n2o_add(at, n2o_scale(c->fwd, 120.0f));
-        n2o_draw_sprite(c, at, size, size, &(art_part){ 0 }, n2o_gray(bright), N2O_BLEND_ADD);
-        n2o_draw_line(c, at, behind, n2o_gray(bright * 0.5f), n2o_gray(32.0f));
-    }
-}
-
-/* 800624FC: behind the open tube of a bonus stage a funnel of five rings turns, papered with one of 16 pictures. */
-static void draw_funnel(view_ctx *c)
-{
-    const int picture = 26 + (15 - (c->now->stage & 15));
-    const float turn = c->clock * 6.0f, far = 15000.0f;
-    const art_part part = n2o_art_image(picture);
-    float r = 320.0f, bright = 128.0f;
-    for (int ring = 0; ring < 5; ring++, r *= 0.5f, bright -= 25.0f)
-        for (int i = 0; i < 16; i++) {
-            n2o_vec3 p[4];
-            for (int k = 0; k < 4; k++) {
-                const float a = turn + 256.0f * (float)(i + (k & 1)), at = (k & 2 ? r * 0.5f : r) * far / 320.0f;
-                p[k] = n2o_add(c->eye, n2o_add(n2o_scale(c->fwd, far), n2o_add(n2o_scale(c->right, n2o_fast_sin(a) * at), n2o_scale(c->up, n2o_fast_cos(a) * at))));
-            }
-            const uint32_t color = n2o_gray(bright), inner = n2o_gray(bright - 25.0f);
-            art_part own = part;
-            if (i & 1) {
-                own.u0 = part.u1;
-                own.u1 = part.u0;
-            }
-            n2o_draw_quad(c, p, &own, (const uint32_t[4]){ color, color, inner, inner }, N2O_BLEND_OPAQUE);
-        }
-}
-
-void n2o_draw_stars(view_ctx *c)
-{
-    if (c->now->bonus)
-        draw_funnel(c);
-    else if (c->now->starfield)
-        draw_starfield(c);
+        there + c->behind, g->tile_phase, &s->world[used], used < most ? most - used : 0);
+    if (holes(g))
+        for (uint32_t i = used - c->first; i < s->world_count[c->view]; i++)
+            s->world[c->first + i].blend = N2O_BLEND_CUTOUT;
 }

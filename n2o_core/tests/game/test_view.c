@@ -667,7 +667,7 @@ static int holes(int view)
         const int side = i / 6 % 4;
         const float along = (float)(i % 6) / 3.0f - 1.0f, wide = k_wide[i / 24] * (now.split ? 0.5f : 1.0f);
         const float sx = side == 0 ? along : side == 1 ? 1.0f : side == 2 ? -along : -1.0f, sy = side == 0 ? 1.0f : side == 1 ? -along : side == 2 ? -1.0f : along;
-        x[i] = sx * wide * v->tan_half_fov_y;
+        x[i] = sx * wide * v->tan_half_fov_y / (v->squeeze > 0.0f ? v->squeeze : 1.0f);
         y[i] = sy * v->tan_half_fov_y;
     }
     const uint32_t from = view ? scene.world_count[0] : 0;
@@ -729,7 +729,7 @@ static void test_closed(int stage, flight how, int steps)
         before = now;
         n2o_step(&now, in);
         n2o_view_events(&now);
-        if (step % (how == FLY_IN ? 5 : 37))
+        if (step % (how == FLY_IN ? 5 : 37) || (now.state == N2O_STATE_MENU && now.entry < 32))     /* 800440DC: five rings at first, and wires */
             continue;
         build(0.5f);
         for (int view = 0; view < (now.split ? 2 : 1); view++) {
@@ -814,6 +814,10 @@ static void test_hud(void)
         now.tally[i] = (n2o_tally){ .score = 1234567, .coins = 987, .lives = 5, .stars = 6 };
         now.player[i].firewalls = 3;
         now.player[i].ammo = 12;
+    }
+    for (int i = 0; i < 60; i++) {          /* until the dials have come up */
+        now.clock++;
+        n2o_view_events(&now);
     }
     before = now;
     build(1.0f);

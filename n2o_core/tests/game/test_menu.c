@@ -321,26 +321,41 @@ static void wheel_to(int which, int lines, int line)
 
 static int looked;
 
-/* Everything but the backdrop and the white must lie on the 320 x 240 that every display shows. */
-static void look(const char *where)
+static int screen_wide = 400;
+void rd_size(int *width, int *height) { *width = screen_wide; *height = 240; }
+
+/* Everything but the backdrop and the white must lie on the screen, be it 320 or 400 wide. What slides in and out while pages
+ * change may pass its sides. */
+static void look_at(const char *where, int wide)
 {
+    screen_wide = wide;
     sent_count = sent_first = 0;
     n2o_scene_clear(&scene);
     n2o_menu_build(&menu, &scene);
     const uint32_t before = sent_count;
     n2o_scene_flush(&scene);
-    looked++;
     CHECK(scene.flat_count < N2O_SCENE_FLAT && sent_count < N2O_MAX_DYNAMIC_VERTICES);
+    const bool slides = menu.page == N2O_PAGE_FADE_IN || menu.page == N2O_PAGE_FADE_OUT;
+    const float side = (float)(wide - 320) * 0.5f;
     for (uint32_t i = before; i < sent_count; i++) {
         const float x = sent[i].pos[0], y = sent[i].pos[1];
         const bool white = x < -199.0f || x > 519.0f;
-        if (!white && !(x >= 0.0f && x <= 320.0f && y >= 0.0f && y <= 240.0f)) {
-            printf("FAILED %s: something at %d, %d\n", where, (int)x, (int)y);
+        if (!white && !(((x >= -side && x <= 320.0f + side) || slides) && y >= 0.0f && y <= 240.0f)) {
+            printf("FAILED %s, %d wide: something at %d, %d\n", where, wide, (int)floorf(x), (int)floorf(y));
             n2o_failures++;
             return;
         }
     }
-    CHECK(sent_count > before || menu.page == N2O_PAGE_NONE || menu.page == N2O_PAGE_PAUSED);     /* "Paused" blinks */
+    if (sent_count <= before && menu.page != N2O_PAGE_NONE && menu.page != N2O_PAGE_PAUSED && menu.page != N2O_PAGE_CREDITS) {      /* "Paused" blinks, the credits come from below */
+        printf("FAILED %s, %d wide: page %02X shows nothing\n", where, wide, menu.page);
+        n2o_failures++;
+    }
+}
+static void look(const char *where)
+{
+    looked++;
+    look_at(where, 320);
+    look_at(where, 400);
 }
 
 /* ---------------------------------------------------------------- every page */
@@ -488,6 +503,84 @@ static void option_pages(void)
     ON(N2O_PAGE_MAIN);
     press(N2O_PAD_TRIANGLE);
     ON(N2O_PAGE_TITLE);
+}
+
+/* The page of the network with nothing behind it: this test plays the part of src/net. */
+static void network_page(void)
+{
+    to_main();
+    wheel_to(0, 8, 7);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_NET);
+    look("network");
+    CHECK(menu.net.want == N2O_NET_WANT_NOTHING && menu.net.role == N2O_NET_ALONE);
+    press(N2O_PAD_CROSS);
+    CHECK(menu.net.want == N2O_NET_WANT_HOST);
+    menu.net.state = N2O_NET_HOSTING;
+    menu.net.own_known = 1;
+    memset(menu.net.own, 255, 4);
+    look("network, waiting");
+    menu.net.want = N2O_NET_WANT_NOTHING;               /* the network gives up */
+    menu.net.state = N2O_NET_OFF;
+    idle(2);
+    for (int why = 0; why < N2O_NET_WHYS; why++) {
+        menu.net.why = (uint8_t)why;
+        look("network, a reason");
+    }
+    press(N2O_PAD_DOWN);
+    CHECK(menu.net.why == N2O_NET_FINE);
+    press(N2O_PAD_CROSS);
+    CHECK(menu.net.want == N2O_NET_WANT_SEARCH);
+    look("network, looking");
+    menu.net.state = N2O_NET_SEARCHING;
+    menu.net.found_count = N2O_NET_FOUND;
+    for (int i = 0; i < N2O_NET_FOUND; i++)
+        menu.net.found[i] = (n2o_net_found){ .ip = { 192, 168, 100, (uint8_t)(200 + i) }, .port = (uint16_t)(100 + i), .open = i != 1, .same = i != 2 };
+    look("network, four games");
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);                               /* that one is full */
+    CHECK(menu.net.want == N2O_NET_WANT_SEARCH);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);                               /* and that one a different version */
+    CHECK(menu.net.want == N2O_NET_WANT_SEARCH);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    CHECK(menu.net.want == N2O_NET_WANT_JOIN && menu.net.address[3] == 203 && menu.net.port == 103);
+    look("network, calling");
+    press(N2O_PAD_TRIANGLE);
+    CHECK(menu.net.want == N2O_NET_WANT_NOTHING);
+    ON(N2O_PAGE_NET);
+    menu.net.state = N2O_NET_OFF;
+
+    /* The address with the buttons alone: 203 becomes 25x, never more than 255. */
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_CROSS);
+    look("network, address");
+    CHECK(menu.net.digit == 9 && menu.net.port == 0);
+    press(N2O_PAD_RIGHT);
+    for (int i = 0; i < 5; i++)
+        press(N2O_PAD_UP);
+    CHECK(menu.net.address[3] == 253);
+    press(N2O_PAD_UP);
+    CHECK(menu.net.address[3] == 203);
+    press(N2O_PAD_LEFT);
+    press(N2O_PAD_DOWN);
+    CHECK(menu.net.address[3] == 103);
+    press(N2O_PAD_LEFT);
+    press(N2O_PAD_DOWN);
+    CHECK(menu.net.address[2] == 109);
+    press(N2O_PAD_CROSS);
+    CHECK(menu.net.want == N2O_NET_WANT_JOIN);
+    press(N2O_PAD_TRIANGLE);
+    for (int note = 1; note <= N2O_NOTE_CUT; note++) {
+        menu.net.note = (uint8_t)note;
+        look("network, a note");
+    }
+    menu.net.note = N2O_NOTE_NONE;
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_MAIN);
+    printf("ok    menu network    host, find, type an address\n");
 }
 
 static void controller(void)
@@ -954,7 +1047,7 @@ static void old_saves(int f, const n2o_menu *first)
     CHECK(back.scores[0].score == 123456 && !strcmp(back.scores[0].name, "OLD") && back.own_setup[0][11] == 11 && back.setup[1] == 2 && !back.rumble);
     CHECK(!back.old_textures && !back.old_models && !back.old_walls && !back.old_motion);
     back.old_textures = 1;                  /* and goes on as one of this version */
-    CHECK(n2o_save_write(&back, NULL) && data[4] == 2);
+    CHECK(n2o_save_write(&back, NULL) && data[4] == 4 && data[6] == 132);
     n2o_menu_init(&back, &pack);
     CHECK(back.save_problem == N2O_SAVE_GOOD && back.old_textures && back.best_stage == 17);
 
@@ -969,7 +1062,36 @@ static void old_saves(int f, const n2o_menu *first)
     seal(data);
     n2o_menu_init(&back, &pack);
     CHECK(back.save_problem == N2O_SAVE_DAMAGED && same_saved(&back, first));
+
+    /* Version 2 ends before the address of the last network game. */
+    memcpy(back.net.address, (const uint8_t[4]){ 10, 1, 2, 3 }, 4);
+    back.old_walls = 1;
+    CHECK(n2o_save_write(&back, NULL) && data[128] == 10 && data[131] == 3);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && back.net.address[0] == 10 && back.net.address[3] == 3);
+    data[4] = 2;
+    data[6] = 120;
+    seal(data);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && back.old_walls && back.net.address[0] == 0 && back.net.address[3] == 0);
+
+    /* Version 3 ends before the paint. A choice of paint is kept, and only with its mark. */
+    n2o_menu_init(&back, &pack);
+    memcpy(back.paint[1], (const uint8_t[4]){ 5, 63, 0, 0x80 | 9 }, 4);
+    CHECK(n2o_save_write(&back, NULL) && data[136] == 5 && data[139] == 0x89);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && !memcmp(back.paint[1], (const uint8_t[4]){ 5, 63, 0, 0x89 }, 4) && !back.paint[0][3]);
+    CHECK(!memcmp(n2o_paint_of(1), (const uint8_t[4]){ 5, 63, 0, 9 }, 4));
+    data[136] = data[139] = 0xFF;
+    seal(data);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && back.paint[1][0] == 63 && back.paint[1][3] == 0x8F);
     data[4] = 3;
+    data[6] = 124;
+    seal(data);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.save_problem == N2O_SAVE_GOOD && !back.paint[1][0] && !back.paint[1][3]);
+    data[4] = 5;
     seal(data);
     const uint8_t mark = data[8] = 0xAB;
     seal(data);
@@ -1005,7 +1127,7 @@ static void saving(void)
     CHECK(f >= 0 && files[f].size == 512);
     /* The layout itself, so that no compiler or later change moves it. */
     const uint8_t *d = files[f].data;
-    CHECK(!memcmp(d, "N2OS\2\0\170\0", 8) && d[8] == 2 && d[12] == N2O_EASY && d[26] == 17 && d[27] == 0);
+    CHECK(!memcmp(d, "N2OS\4\0\204\0", 8) && d[8] == 2 && d[12] == N2O_EASY && d[26] == 17 && d[27] == 0);
     CHECK(d[52] == 0x87 && d[53] == 0xD6 && d[54] == 0x12 && d[55] == 0 && d[56] == 29 && !memcmp(d + 58, "XYZ", 3));
     CHECK(d[124] == 0 && d[125] == 1 && d[126] == 0 && d[127] == 1 && !d[128]);
     n2o_menu_init(&back, &pack);
@@ -1200,6 +1322,7 @@ int main(void)
     boxes();
     saving();
     option_pages();
+    network_page();
     controller();
     credits();
     every_sound();

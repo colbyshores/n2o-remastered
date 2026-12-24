@@ -1,5 +1,5 @@
 /* Module 7: the one save, "n2o.sav", in place of the original's memory-card pages. It holds the options, the high
- * scores, the opened levels, the ships and the controller set-ups; no game in progress.
+ * scores, the opened levels, the ships with their paint and the controller set-ups; no game in progress.
  *
  * Little-endian, field by field, never a struct: "N2OS", u16 version, u16 size of the fields, the fields in the order of
  * `fields`, zeros, and at byte 508 the CRC-32 of everything before it. Always 512 bytes, because platform.h can only read
@@ -11,11 +11,11 @@
 
 #define NAME "n2o.sav"
 #define MARK "n2o.has"
-enum { MAGIC = 0x534F324E, VERSION = 2, HEAD = 8, NAME_LETTERS = 3, FIELDS = 120, SIZE = 512, BODY = SIZE - 4 };
+enum { MAGIC = 0x534F324E, VERSION = 4, HEAD = 8, NAME_LETTERS = 3, FIELDS = 132, SIZE = 512, BODY = SIZE - 4 };
 _Static_assert(HEAD + FIELDS <= BODY, "room for the fields");
 /* The size of the fields of each version. New ones go to the end of `fields`, and the version goes up: an older save then
  * leaves them at their defaults, and an older program says that the save is a newer one instead of throwing it away. */
-static const uint16_t k_fields[VERSION + 1] = { 0, 116, FIELDS };
+static const uint16_t k_fields[VERSION + 1] = { 0, 116, 120, 124, FIELDS };
 
 /* Reads or writes, so both always agree. */
 typedef struct { uint8_t *at; bool writing; } stream;
@@ -57,6 +57,15 @@ static void fields(stream *s, n2o_menu *m, uint32_t version)
     uint8_t *const look[] = { &m->old_textures, &m->old_models, &m->old_walls, &m->old_motion };
     for (size_t i = 0; i < sizeof look / sizeof look[0]; i++)
         byte(s, look[i]);
+    if (version < 3)
+        return;
+    for (int i = 0; i < 4; i++)
+        byte(s, &m->net.address[i]);        /* the last one a network game was looked for at */
+    if (version < 4)
+        return;
+    for (int who = 0; who < 2; who++)
+        for (int i = 0; i < 4; i++)
+            byte(s, &m->paint[who][i]);
 }
 
 static uint32_t crc32(const uint8_t *data, size_t size)
@@ -99,6 +108,8 @@ static void tidy(n2o_menu *m)
         m->setup[who] = at_most(m->setup[who], MENU_SETUPS - 1, 0);
         for (int b = 0; b < 12; b++)
             m->own_setup[who][b] = at_most(m->own_setup[who][b] & 15, 11, 0);
+        for (int i = 0; i < 4; i++)
+            m->paint[who][i] &= i < 3 ? 63 : 0x8F;
     }
     for (int i = 0; i < MENU_SCORES; i++) {
         n2o_score_line *line = &m->scores[i];
@@ -166,6 +177,7 @@ bool n2o_save_read(n2o_menu *m, n2o_game *g)
         stream s = { data + HEAD, false };
         fields(&s, m, version);
         tidy(m);
+        n2o_page_ship_paint(m);
         return true;
     }
     if (m->save_problem == N2O_SAVE_DAMAGED) {

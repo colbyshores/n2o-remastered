@@ -10,6 +10,8 @@
 /* ---------------------------------------------------------------- art: view_art.c */
 
 #define ART_MODELS 147
+#define ART_SHIPS ART_MODELS                /* and after the disc's: the ships as the players painted them, view_paint.c */
+#define ART_ALL (ART_SHIPS + 2 * N2O_SHIPS)
 #define ART_IMAGES 384
 #define ART_TEXTURES 512
 #define ART_GROUPS N2O_MAX_HANDLES          /* parts of a model that move by themselves, view_anim.c */
@@ -38,19 +40,28 @@ typedef struct art_model {
 
 struct n2o_art {
     const n2o_pack *pack;
-    art_model model[ART_MODELS];
+    art_model model[ART_ALL];
     const n2o_image_ref *image;
     int image_count;
     n2o_texture texture[ART_TEXTURES];
     uint8_t texture_use[ART_TEXTURES];      /* ART_FOR_*: who it is loaded for; freed with the last of them */
     n2o_look look;                          /* what is loaded */
     uint8_t missing;                        /* N2O_LOOK_NO_* */
+    const uint8_t *letters, *letter_of;     /* 8008454C, 8007FB60: letters made of dots (hud.c); NULL in packs without them */
+    const uint32_t *signs, *digits;         /* 80083CE0, 80090324: pieces of pictures 94 and 102 (menu_level.c) */
+    const uint8_t *sign_names;              /* 800901FC; all three are there, or NULL */
+    const uint16_t *backdrops;              /* [16]: image of the backdrop in the palette of page n & 15; NULL: only its own */
+    const uint32_t *ship_colors;            /* 80083F20 [64]; NULL in packs without them: ships keep the marks' colours */
     const n2o_image_ref *wall;              /* of the level, [256] */
     n2o_tube tube;                          /* tube.motion: which segments move, and who moves them */
     bool level_ready;
 };
 extern n2o_art n2o_the_art;
-enum { ART_FOR_IMAGES = 1, ART_FOR_LEVEL = 2, ART_FOR_MODELS = 4 };
+enum { ART_FOR_IMAGES = 1, ART_FOR_LEVEL = 2, ART_FOR_MODELS = 4, ART_FOR_PAGE = 8 };
+
+/* One of the 15 other backdrops is in memory at a time: loaded between two frames, when a page opens. */
+void n2o_art_page(int page);
+art_part n2o_art_backdrop(int number);      /* what is there of it: else the picture in its own colours */
 
 /* 0: by the size of the screen. 1, 2 or 4: how finely walls are cut (SPEC.md 5.6). For app.c and tests. */
 extern int n2o_wall_detail;
@@ -67,7 +78,24 @@ typedef n2o_vec3 anim_move;                         /* model axes, y up */
 bool n2o_anim_groups(int model, const n2o_vertex *vertices, uint32_t count, uint8_t *out);
 /* Where the parts are now. `clock`: steps of the game, `timer`: the object's own. Returns how much the body bobs (units
  * down), and false in *moves when the model stands as it was made. */
+void n2o_anim_beam(int model, const float length[3], anim_move out[3]);           /* models 3 and 0x14, an egg */
 float n2o_anim_pose(int model, float clock, float timer, anim_move out[ART_GROUPS], bool *moves);
+
+/* ---------------------------------------------------------------- the flames of the engines, 8004EB48: place.c */
+
+#define ENGINE_PUFFS 24
+typedef struct { n2o_vec3 at; float size; uint32_t color; } engine_puff;         /* relative to the ship: x, y down, z ahead; pixels at distance 256 */
+int n2o_engine_puffs(int who, int ship, float beat, float step, float roll, engine_puff out[ENGINE_PUFFS]);
+
+/* ---------------------------------------------------------------- the ships' paint: view_paint.c */
+
+int n2o_ship_model(int who, int ship);              /* the number of his painted ship, for every call that takes a model */
+const uint8_t *n2o_paint_of(int who);               /* [4]: three colours 0-63, as the paint shop counts them, and a pattern 0-15 */
+void n2o_paint_choose(int who, const uint8_t colors[4]);    /* what n2o_paint_of says from now on */
+void n2o_paint_ship(int who, int ship);              /* makes it if it is not there in this paint; between frames */
+void n2o_paint_free(void);
+uint32_t n2o_paint_color(int number);               /* 0xBBGGRR */
+int n2o_paint_pattern(int number);                  /* its picture */
 
 /* ---------------------------------------------------------------- near, middle, far: view_lod.c */
 
@@ -85,6 +113,7 @@ void n2o_lod_forget(void);                                                      
 /* ---------------------------------------------------------------- one view being built: view.c */
 
 #define VIEW_VERTICES 6800                  /* of N2O_MAX_DYNAMIC_VERTICES; the rest is for the flat list */
+#define SPLIT_VERTICES 5400                 /* the same for each half of a split screen: both show the same messages */
 #define VIEW_INDICES 21000
 #define VIEW_SHAPES 4096
 #define VIEW_KEYS 48
@@ -99,6 +128,7 @@ typedef struct view_ctx {
     uint32_t first;                         /* this view's first entry of out->world */
     float clock;                            /* steps, between the two states */
     float h;                                /* projection: pixels of 240 at distance 1 */
+    float lower;                            /* pixels of 240: how far below the middle of the screen the horizon is */
     float cam_z;                            /* along the tube, near now's camera */
     int segment;                            /* the ring at or behind the camera, and how far past it */
     float fraction;
@@ -141,6 +171,7 @@ n2o_frame n2o_turn_z(n2o_frame f, float angle);
 /* ---- shapes made each frame: view_shape.c. Colours are the original's words, 0xBBGGRR, 0x80 = unchanged picture. */
 void n2o_draw_quad(view_ctx *c, const n2o_vec3 p[4], const art_part *part, const uint32_t color[4], n2o_blend blend);  /* Z order */
 n2o_vertex *n2o_shape_grid(int n, n2o_texture texture, n2o_blend blend);     /* (n + 1)^2 vertices for the caller to fill */
+n2o_vertex *n2o_shape_quads(int n, n2o_texture texture, n2o_blend blend);    /* n x 4 vertices, each four in Z order; n up to 255 */
 void n2o_draw_quad_uv(view_ctx *c, const n2o_vec3 p[4], n2o_texture texture, const float u[4], const float v[4], uint32_t color, n2o_blend blend);
 void n2o_draw_triangle(view_ctx *c, const n2o_vec3 p[3], const uint32_t color[3], n2o_blend blend);
 void n2o_draw_line(view_ctx *c, n2o_vec3 a, n2o_vec3 b, uint32_t ca, uint32_t cb);      /* one pixel wide, added */
@@ -155,7 +186,8 @@ uint32_t n2o_rgb(float r, float g, float b);
 void n2o_shapes_begin(const view_ctx *c);
 void n2o_shapes_walls(void);                /* from here on the part of the budget kept for the walls may be used */
 void n2o_shapes_clear(void);                /* a new frame */
-void n2o_shapes_end(view_ctx *c);           /* hands them over and adds their draws */
+void n2o_shapes_rest(void);                 /* after the walls */
+int n2o_shapes_end(view_ctx *c);            /* hands them over and adds their draws; so many of them, the first ones, are walls */
 float n2o_model_pixels(const view_ctx *c, n2o_vec3 at, float radius);           /* how large on the screen */
 n2o_texture n2o_model_texture(const art_hd *hd, int image);                     /* of a range; hd NULL: of the original */
 uint32_t n2o_shapes_sent(void);             /* vertices given to the renderer since n2o_scene_clear */
@@ -172,8 +204,10 @@ enum { MODEL_ALL, MODEL_SOLID, MODEL_BLENDED };
 void n2o_draw_model(view_ctx *c, int model, const n2o_frame *f, const model_look *look);
 /* 80056CEC: its triangles vanish one after another; triangle n is gone when start + n * step reaches 128. */
 void n2o_draw_exploding(view_ctx *c, int model, const n2o_frame *f, const model_look *look, uint32_t color, float step, float start);
-/* Its triangles fly apart (types 45 and 47). */
-void n2o_draw_shattered(view_ctx *c, int model, const n2o_frame *f, float distance, float strength);
+/* 80058B1C: it rises out of the ground: nothing of it is higher than `high` yet, and its pictures stand on that. */
+void n2o_draw_rising(view_ctx *c, int model, const n2o_frame *f, float size, float high, uint32_t color);
+/* Its surfaces fly apart; `apart` 1: each is twice as far from the middle as it was. */
+void n2o_draw_shattered(view_ctx *c, int model, const n2o_frame *f, const anim_move *move, float apart, float strength);
 
 /* ---- parts of a view */
 void n2o_draw_objects(view_ctx *c);                                             /* place.c */
@@ -186,23 +220,24 @@ void n2o_draw_shot(view_ctx *c, const n2o_object *o, const n2o_frame *f, const n
 void n2o_walls_prepare(view_ctx *c);                                            /* walls.c: the outlines now */
 void n2o_trails_reset(void);                                                    /* view_shots.c: where the homing shots were */
 void n2o_trails_step(const n2o_game *g);
-/* A curtain of fire along edges `first` .. first + count - 1 of the outline at z: from the wall inwards to `inside` of the
- * way back to `from`; `grown` below 1 is still opening. strength[count + 1]: 0-255 per point. */
-void n2o_draw_curtain(view_ctx *c, const n2o_frame *path, n2o_vec3 from, float z, float grown, float inside, int first, int count,
-                      const float *strength, float scroll);
+/* A curtain of fire along edges `first` .. first + count - 1 of the outline at z: from the wall inwards to inside[] of the
+ * way back to `from`; `grown` below 1 is still opening. strength: 0-255. Both count + 1 long; outer: gets the points on the wall. */
+void n2o_draw_curtain(view_ctx *c, const n2o_frame *path, n2o_vec3 from, float z, float grown, const float *inside, int first, int count,
+                      const float *strength, float scroll, n2o_vec3 outer[17]);
 void n2o_walls_level(void);                                                     /* once for each tube */
 void n2o_draw_walls(view_ctx *c);                                               /* walls.c: moving panels, light, tube */
-void n2o_draw_stars(view_ctx *c);
+void n2o_draw_stars(view_ctx *c);                                               /* sky.c */
+void n2o_stars_step(const n2o_game *g);
+void n2o_stars_reset(void);
 
 /* ---- light on the wall, 25 rings x 16 points. ring: along the tube in segments (z / 512), like the original's
- * object at +0.5: cells `dr` rings and `dc` points away get r, g, b (0-255) more. Fractions are shared out. */
+ * segments; a point there gets r, g, b (0-255) more. Fractions are shared out. */
 void n2o_light_begin(view_ctx *c);
 void n2o_light_add(float ring, float column, float r, float g, float b);
 void n2o_light_ring(float ring, float r, float g, float b);
 void n2o_light_shade(float ring, float column, float r, float g, float b);      /* multiplies: 1 = as it was */
 float n2o_light_column(const view_ctx *c, float lane);
-void n2o_light_diamond(float ring, float column, float grown, float r, float g, float b);     /* 80036204's rings */
-void n2o_light_object(view_ctx *c, const n2o_object *o, float z, float lane, float timer, float state);
+void n2o_light_object(view_ctx *c, const n2o_object *o, float z, float lane, float timer, float state);          /* light.c */
 void n2o_light_effects(view_ctx *c);
 void n2o_stripe_begin(int lane, int type, int who);
 void n2o_stripes_step(void);
@@ -216,9 +251,21 @@ void n2o_chain_seen(const n2o_game *g);
 void n2o_draw_popups(view_ctx *c);
 float n2o_glare(float t);
 
+/* ---- the drawing of a tunnel, menu_level.c: 12 vertices a panel at most, each four in Z order; returns how many */
+int n2o_wire_ring(n2o_vertex *v, const n2o_vec3 a[16], const n2o_vec3 b[16], const n2o_panel *panel, int ring, bool second, float tone, n2o_vec3 eye, float pixel);
+float n2o_wire_tone(float distance, float ring);
+
 /* ---- the flat list */
+/* In front of what is in the list so far, seen by the original's eye (320 pixels at distance 1) from the middle of the screen: a mesh as it
+ * is, and a model at its own size; angles are 4096 to a turn. */
+void n2o_flat_space(n2o_scene *out, n2o_mesh mesh, n2o_texture texture, uint32_t indices, n2o_blend blend);
+void n2o_flat_ship(n2o_scene *out, int who, int ship, float x, float y, float turn, uint32_t clock);     /* 80065394: with its flames */
+void n2o_flat_tumbling(n2o_scene *out, int model, float x, float y, float clock);        /* on the dial */
+void n2o_flat_model_as(n2o_scene *out, int model, const n2o_frame *f, float scale, float timer);           /* where the frame says; the eye is at 0 */
+void n2o_flat_model_at(n2o_scene *out, int model, n2o_vec3 at, float turn, float pitch, float clock);
 art_part n2o_letter(char letter, float *width);      /* the letter's picture, and its width with the gap */
 void n2o_flat_draw(const n2o_scene *out);
+void n2o_flat_ring(n2o_scene *out, float x, float y, float in, float outer, uint32_t color_in, uint32_t color_out);
 void n2o_flat_line(n2o_scene *out, float x0, float y0, float x1, float y1, const float color[4]);
 void n2o_flat_begin(void);
 /* Hands this frame's made-up vertices to the renderer: after building, before rd_draw_2d. */

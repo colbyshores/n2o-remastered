@@ -37,6 +37,11 @@ static const char k_usage[] =
     "  --look DIGITS     instead of the saved look: 0 new, 1 original, for textures, models, walls, motion\n"
     "  --tour N          let the computer fly every stage from --level on, showing N steps of each, then quit\n"
     "  --bench N         compare chains of detailed insects over N pictures of each scene, then quit\n"
+    "  --net-host        wait for a player at once, as on the network page\n"
+    "  --net-join ADDR   join the game at this IPv4 address at once\n"
+    "  --net-port N      UDP port instead of 27100\n"
+    "  --net-local       use the network only inside this machine: 127.0.0.1, no announcements to others\n"
+    "  --net-pilot N     in a network game: 1 the computer plays, 2 and the host leaves a while after the first level\n"
     "N2O_VALIDATION=1 in the environment turns on the Vulkan validation layer.\n";
 
 static bool parse_int(const char* text, int lowest, int* out)
@@ -78,6 +83,14 @@ static bool parse_options(int argc, char** argv, options* o)
             o->headless = true;
             continue;
         }
+        if (!strcmp(name, "--net-host")) {
+            o->game.net = 1;
+            continue;
+        }
+        if (!strcmp(name, "--net-local")) {
+            o->game.net_local = 1;
+            continue;
+        }
         const char* value = i + 1 < argc ? argv[++i] : NULL;
         bool ok = value != NULL;
         if (!strcmp(name, "--data"))
@@ -86,6 +99,13 @@ static bool parse_options(int argc, char** argv, options* o)
             o->game.lod = value;
         else if (!strcmp(name, "--look"))
             o->game.look = value;
+        else if (!strcmp(name, "--net-join")) {
+            o->game.net = 2;
+            o->game.net_address = value;
+        } else if (!strcmp(name, "--net-port"))
+            ok = ok && parse_int(value, 1, &o->game.net_port) && o->game.net_port < 65536;
+        else if (!strcmp(name, "--net-pilot"))
+            ok = ok && parse_int(value, 1, &o->game.net_pilot) && o->game.net_pilot < 3;
         else if (!strcmp(name, "--tour"))
             ok = ok && parse_int(value, 1, &o->game.tour);
         else if (!strcmp(name, "--bench"))
@@ -300,7 +320,8 @@ int main(int argc, char** argv)
                 read_pads(pads);
                 if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)
                     SDL_Delay(10);      /* nothing is presented, so nothing paces the loop */
-            }
+            } else if (o.game.net)
+                SDL_Delay(16);          /* the other machine's clock runs as fast as any other */
             if (!frame(&o.game, pads) || rdvk_failed())
                 break;
         }

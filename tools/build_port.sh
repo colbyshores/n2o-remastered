@@ -9,7 +9,7 @@
 #   tools/build_port.sh cia        build-3ds/n2o.cia
 #   tools/build_port.sh hw         build-3ds-hw/n2o.3dsx: runs by itself on a console, then leaves its log
 #                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1)
-#   tools/build_port.sh test       core, audio and Linux renderer tests
+#   tools/build_port.sh test       core, audio, network and Linux renderer tests; the network's stay on 127.0.0.1
 #   tools/build_port.sh test-game  game rules against the original code (slow the first time)
 #   tools/build_port.sh emulator   run the 3DS build in Mandarine, off screen (more options: n2o_3ds/tools/emurun.sh)
 #   tools/build_port.sh all        checks, disc, assets, test, linux, 3ds
@@ -100,17 +100,30 @@ build_models() {
 	printf '%s\n' "${insects[@]}" | low xargs -P "$N2O_JOBS" -I{} "$PY" tools/hd_models/check.py {} --quiet
 }
 
-build_test() {
+test_core() {
 	mkdir -p build-test
 	low "${CC:-cc}" -std=gnu11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
 		-Wall -Wextra -Werror -Wdouble-promotion -In2o_core/include \
 		n2o_core/tests/test_core.c n2o_core/src/math.c n2o_core/src/pack.c n2o_core/src/tube.c \
 		-o build-test/test_core -lm
 	build-test/test_core
-	low "$PY" tools/assets/test_convert.py
-	low n2o_core/tests/audio/run.sh
-	low make -C n2o_linux -j"$N2O_JOBS" test
 }
+# The suites do not depend on each other. The two heavy ones run one after the other, the short ones beside the first.
+build_test() (
+	said=$(mktemp -d)
+	trap 'rm -rf "$said"' EXIT
+	bad=0
+	(test_core) >"$said/core" 2>&1 & core=$!
+	low "$PY" tools/assets/test_convert.py >"$said/converter" 2>&1 & converter=$!
+	low n2o_core/tests/audio/run.sh >"$said/audio" 2>&1 & audio=$!
+	low make -C n2o_linux -j"$N2O_JOBS" test || { echo "FAIL  linux"; bad=1; }
+	for t in core converter audio; do
+		wait "${!t}" || { echo "FAIL  $t"; bad=1; }
+		cat "$said/$t"
+	done
+	low n2o_core/tests/net/run.sh || { echo "FAIL  net"; bad=1; }
+	exit $bad
+)
 build_test_game() { low n2o_core/tests/game/run.sh; }
 build_linux() { low make -C n2o_linux -j"$N2O_JOBS"; }
 build_3ds() { low make -C n2o_3ds -j"$N2O_JOBS"; }

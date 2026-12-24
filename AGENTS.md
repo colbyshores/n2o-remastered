@@ -453,7 +453,9 @@ clock, stereo setting and scene with every number.
 
 Host-authoritative state over ENet, never lockstep: float results are not proven
 identical across ARM11 and x86-64. Fields are encoded one by one in
-little-endian; structs never go on the wire.
+little-endian; structs never go on the wire. Any change of what is sent raises
+`N2O_NET_PROTOCOL`; `n2o_core/tests/net/test_wire.c` holds the bytes. Tests bind
+127.0.0.1 only. `third_party/enet` is never edited.
 
 There is one console. Prove netplay between the Linux build and the 3DS, each
 side hosting in turn. **Never claim 3DS-to-3DS was tested on hardware**; console

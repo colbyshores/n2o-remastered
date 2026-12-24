@@ -424,7 +424,7 @@ static void set_view(const n2o_view* v)
 {
     const int w = v->viewport[2] > 0 ? v->viewport[2] : SCREEN_W;
     const int h = v->viewport[2] > 0 ? v->viewport[3] : SCREEN_H;
-    const float sy = 1.0f / v->tan_half_fov_y, sx = sy * (float)h / (float)w;
+    const float sy = 1.0f / v->tan_half_fov_y, sx = sy * (v->squeeze > 0.0f ? v->squeeze : 1.0f) * (float)h / (float)w;
     const float n = v->z_near, f = v->z_far, d = 1.0f / (f - n);
     set_viewport(v->viewport);
     set_uniform(rd.u.proj + 0, 0.0f, sy, 0.0f, 0.0f);

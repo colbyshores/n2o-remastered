@@ -116,6 +116,14 @@ static bool open_shell(float timer, anim_move *out)
     return open > 0.0f;
 }
 
+/* 8005AB20: the light an egg hangs on ends on the wall: at its lane, and 32 lanes to both sides. */
+static const spot k_beam[2][3] = { { { 81, 790, -1 }, { -57, 782, 0 }, { 5, 805, 0 } }, { { 70, 800, 0 }, { -90, 790, 0 }, { 0, 820, 0 } } };
+void n2o_anim_beam(int model, const float length[3], anim_move out[3])
+{
+    for (int i = 0; i < 3; i++)
+        out[i] = (anim_move){ 0.0f, (float)k_beam[model != 3][i].y - length[i], 0.0f };
+}
+
 /* ---------------------------------------------------------------- which vertex moves with what */
 
 static bool is_butterfly(int model) { return model >= 0x32 && model <= 0x34; }
@@ -130,6 +138,7 @@ static int spots_of(int model, const spot **spots, float *reach)
     case 0x55: *spots = k_termite; return 12;
     case 0x4A: *spots = k_widow; return 16;
     case 0x4B: *spots = k_tarantula; return 16;
+    case 0x03: case 0x14: *spots = k_beam[model != 3]; *reach = 4.0f; return 3;
     case 0x54: *spots = k_shell; *reach = 8.0f; return 10;
     case 0x22: { static const spot k_tail = { -1, 0, -342 }; *spots = &k_tail; *reach = 8.0f; return 1; }
     default: break;

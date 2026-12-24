@@ -118,6 +118,8 @@ static void play(int stage, const char *kind, n2o_players players, const char *f
         n2o_view_events(&now);
         if (step < 200 || (step - 200) % APART)
             continue;
+        n2o_popups_reset();                 /* messages and stars take the points that the CPU's walls need */
+        now.starfield = before.starfield = false;
         draw_by(0, shot[0]);
         for (int i = 0; i < count; i++) {
             draw_by(results[i].by_cpu, shot[1]);

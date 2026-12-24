@@ -43,6 +43,8 @@ MASTERS, DETAIL = n2o_hd.MASTERS, WORK / "hd"          # upscaled art; detailed 
 
 FONT, FONT_PALETTES = 116, 88       # the big font, and the 22 palettes the game recolours it with
 PALETTE_ONLY = {121}                # 256 x 16 colours: palettes, never drawn as a picture
+BACKDROP, BACKDROP_PALETTES = 133, 121      # what is behind the pages, and its palettes, the last row first (0x80061EC0)
+BACKDROPS = 16                      # pages take turns; the first has the picture's own palette
 
 
 def game_tables():
@@ -82,6 +84,12 @@ def picture_list(tims, objects):
             splits[number] = (len(pictures), len(pictures) + 1)
             pictures += [(rgb, np.where(kind == part, 255, 0).astype(np.uint8)) for part in (n2o_tim.SOLID, n2o_tim.SEMI)]
     return pictures, splits
+
+
+def backdrops(tims):
+    """The backdrop in the palettes of pages 1 to 15: 0x80061EC0 draws page n with the palette n rows above its own."""
+    rows = tims[BACKDROP_PALETTES].words
+    return [visible(tims[BACKDROP], rows[len(rows) - n]) for n in range(1, BACKDROPS)]
 
 
 def place(pictures, textures):
@@ -125,8 +133,8 @@ def read_art(disc):
     return tims, objects, *picture_list(tims, objects), levels, [wall_tiles(level) for level in levels]
 
 
-def upscaler(pictures, splits, walls, size):
-    """The upscaler, with every image upscaled and told which ones need more care."""
+def upscaler(pictures, splits, walls, size, more=()):
+    """The upscaler, with every image upscaled, `more` too, and told which ones need more care."""
     keep = [(*pictures[i], False) for i in n2o_hd.KEEP_PLAIN]
     keep += [(*walls[level][tile], True) for level, tile in n2o_hd.KEEP_PLAIN_WALLS]
     part = [((*pictures[i], False), box) for i, box in n2o_hd.KEEP_PART.items()]
@@ -135,17 +143,18 @@ def upscaler(pictures, splits, walls, size):
               if n >= FIRST_ANIMATED and n & ~3 in tiles]
     soft = [((*walls[level][tile], True), share) for (level, tile), share in n2o_hd.SOFT_WALLS.items()]
     scale = n2o_hd.Upscaler(TOOLS, MASTERS, size, keep, part, cut, frames, soft)
-    scale.prepare([(*p, False) for p in pictures if p] + [(*p, True) for tiles in walls for p in tiles.values()])
+    scale.prepare([(*p, False) for p in (*pictures, *more) if p] + [(*p, True) for tiles in walls for p in tiles.values()])
     return scale
 
 
 def convert(disc, target, size, quality="high", plain=False, detail=DETAIL, top=False):
     """{entry name: bytes} for one target."""
     tims, objects, pictures, splits, levels, walls = read_art(disc)
-    scale = n2o_texture.enlarge if plain else upscaler(pictures, splits, walls, size)
+    scale = n2o_texture.enlarge if plain else upscaler(pictures, splits, walls, size, backdrops(tims))
     textures = n2o_texture.Textures(size, scale)
-    images = place(pictures, textures)
-    entries = {}
+    images = place(pictures + backdrops(tims), textures)
+    numbers = [BACKDROP, *range(len(pictures), len(images))]
+    entries = {"backdrops": struct.pack(f"<{BACKDROPS}H", *numbers)}
     for i, obj in enumerate(objects):
         entries[f"model/{i:03d}"] = n2o_model.build(obj, tims, images, splits)
     for i, level in enumerate(levels):

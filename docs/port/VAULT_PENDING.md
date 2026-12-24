@@ -53,3 +53,45 @@ the vertex units.
 **Measured** (same runs): insects of 1,200 triangles instead of about 150 cost 0.4 to 1.0 ms of GPU time for both eyes and
 save up to 1 ms of CPU time, because each detailed model is one to three draws and the original several. Spend on
 triangles, save on draws.
+
+## 6. New: `30-architecture/patterns/record-one-eye-copy-its-commands-for-the-other.md`
+
+From N2O (`n2o_3ds/src/render_c3d.c`, `record_eyes`), Old 3DS, 2026-12-24. Turok reuses commands for the right eye too.
+
+When only the render target and a shader value differ between the eyes, record the left eye with citro3d, record only the
+first draw of the right eye, and copy the left eye's remaining command words. Give the eyes one uniform that holds the
+difference and let the shader apply it, so that no matrix in the copied words depends on the eye. **Measured:** 1.0 to 1.6
+ms of CPU saved a frame; missed frames in a tour of 30 stages went from 28 to 18. Pictures of three stages were the same to
+the pixel as with both eyes recorded (Mandarine).
+
+## 7. New: `30-architecture/patterns/moving-light-in-a-second-vertex-buffer.md`
+
+From N2O (`rd_mesh_light`), Old 3DS, 2026-12-24. For a still mesh whose light changes every frame, keep shape and texture
+coordinates in one buffer and stream only the colours in a second one, bound as another PICA attribute buffer. It replaced
+an overlay of lit panels: right in see-through texels, no second layer of pixels. **Measured** over stages 12 to 30 at 15 s
+each: missed frames went from 29 to 4 of about 16,000. The streamed buffer needs two copies (note 2).
+
+## N1. New: `30-architecture/patterns/enet-host-authoritative-lessons.md`
+
+From N2O's network game (`n2o_core/src/net`), 2026-12-24, ENet 1.3.18. **Tested on one PC over 127.0.0.1 only**; the 3DS
+part has run in Mandarine, not on a console.
+
+- **Do not call `enet_peer_throttle_configure` before the connection stands.** Both sides compare those numbers in the
+  handshake, and a client that has changed its own refuses the host's answer at once. Do it at the CONNECT event. It is
+  worth doing: deceleration 0 stops ENet from dropping unreliable packets by itself when the round trip varies.
+- **ENet's timeout counts lost copies, not silence.** At 15% loss and 200 ms, six losses of one reliable message in a row
+  happen every minute or two, and the peer is dropped while everything else arrives. Give `enet_peer_timeout` a huge limit
+  and long times, and count silence yourself.
+- **ENet doubles the wait after every lost copy**, and later reliable messages queue behind it: at 15% loss about one level
+  change in thirty took over 20 seconds. Before each flush, cap `roundTripTimeout` of the commands in
+  `sentReliableCommands` at twice the round trip (and set `nextTimeout` to match). 60 of 60 runs passed after that.
+- **`enet_peer_disconnect_now` overtakes your last reliable message** and empties the receiver's queue. Put the reason
+  into the disconnect's data, or use `enet_peer_disconnect_later` and keep serving the host for a second or two.
+- **`enet_time_set` before each service call gives virtual time.** Whole games with loss and delay then run in seconds,
+  through real sockets, with a relay on 127.0.0.1.
+- **Show moving things where they will be when the own ship's step is due** (their speed times round trip plus buffers).
+  With a predicted own ship and interpolated others at 100 ms, 73% of the objects were over 1,024 units from the truth;
+  shifted, 0.4%. Leave out what jumps, and filter the speed over about four steps.
+- **On a 3DS the main stack is small**: returning statistics by copying the session (250 KB) killed the first run in the
+  emulator, with a jump to address 0. The PC never noticed.
+- UBSan complains about `1 << 31` inside ENet; build it with the address sanitizer only.

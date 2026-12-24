@@ -526,9 +526,9 @@ void rd_draw_3d(const n2o_view* view, const n2o_draw* draws, uint32_t count)
         x = view->viewport[0]; y = view->viewport[1];
         w = view->viewport[2]; h = view->viewport[3];
     }
-    const float scale = 1.0f / view->tan_half_fov_y, n = view->z_near, range = view->z_far - view->z_near;
+    const float scale = 1.0f / view->tan_half_fov_y, across = scale * (view->squeeze > 0.0f ? view->squeeze : 1.0f), n = view->z_near, range = view->z_far - view->z_near;
     view_uniforms u = {
-        .proj = { scale * (float)h / (float)w, -scale, -n / range, n * view->z_far / range },
+        .proj = { across * (float)h / (float)w, -scale, -n / range, n * view->z_far / range },
         .fade = { view->fade_a, view->fade_b, n, view->tube_first },
         .tube_fade = { view->tube_fade[0], view->tube_fade[1], view->tube_fade[2], view->tube_fade[3] },
         .wave = { view->wave[0], view->wave[1], view->wave[2], view->wave[3] },

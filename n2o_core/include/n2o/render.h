@@ -74,6 +74,7 @@ typedef struct {
 typedef struct {
     n2o_mat34 view;             /* world -> eye; eye looks along +z */
     float tan_half_fov_y;       /* top/bottom at eye z = 1; horizontal follows the aspect ratio */
+    float squeeze;              /* x is drawn this much narrower, 0 to 1; 0: not */
     float z_near, z_far;
     float light_dir[3][3], light_color[3][3], ambient[3];   /* dir points towards the light */
     float far_color[3], fade_a, fade_b, tube_fade[4], tube_first;
@@ -124,7 +125,7 @@ void rd_frame_end(void);
 /* Write the last finished frame (left eye) as a binary PPM. Tests only; may be slow. */
 bool rd_capture(const char* path);
 
-#define N2O_MAX_DYNAMIC_VERTICES 8192u
-#define N2O_MAX_DYNAMIC_INDICES 24576u
+#define N2O_MAX_DYNAMIC_VERTICES 12288u
+#define N2O_MAX_DYNAMIC_INDICES 36864u
 
 #endif

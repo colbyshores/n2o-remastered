@@ -105,7 +105,12 @@ static void object_step(n2o_game *g, n2o_object *o, wave *w, const n2o_input in[
 {
     switch (o->type) {
     case N2O_T_SHIP1: n2o_ship_step(g, 0, &in[0]); return;
-    case N2O_T_SHIP2: n2o_ship_step(g, 1, &in[1]); return;
+    case N2O_T_SHIP2: {
+        const int first = g->event_count;
+        n2o_ship_step(g, 1, &in[1]);
+        *n2o_ship2_events(g) = first << 16 | g->event_count;
+        return;
+    }
     case N2O_T_COIN:
         w->more = true;
         n2o_coin_step(g, o);
@@ -215,21 +220,25 @@ static void level_end(n2o_game *g, int32_t speed)
     }
 }
 
+void n2o_speeds_step(n2o_game *g)
+{
+    if (g->split && !g->bonus)
+        split_speeds(g, g->speed);
+    else
+        g->speed = toward(g->speed, g->speed_target, 1);
+}
+
 void n2o_level_step(n2o_game *g, const n2o_input in[2])
 {
     n2o_objects_step(g, in);
     g->play_steps++;
     const int32_t speed = g->speed;
+    n2o_speeds_step(g);
     if (g->bonus) {
-        g->speed = toward(speed, g->speed_target, 1);
         g->alive = 1;                       /* only contact ends a bonus stage */
         n2o_bonus_step(g);
         return;
     }
-    if (g->split)
-        split_speeds(g, speed);
-    else
-        g->speed = toward(speed, g->speed_target, 1);
     level_end(g, speed);
 }
 
@@ -326,6 +335,7 @@ static bool faded(n2o_game *g)
 void n2o_step(n2o_game *g, const n2o_input in[2])
 {
     n2o_events_clear(g);
+    *n2o_ship2_events(g) = 0;
     const bool flying_in = g->state == N2O_STATE_MENU && g->entry;
     if (flying_in && (g->pause_flags & N2O_PAUSE_FROZEN & ~N2O_PAUSE_HELP) == 0) {
         fly_in(g, in);

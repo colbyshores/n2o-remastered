@@ -162,7 +162,7 @@ static void features_build(const n2o_menu *m, const menu_ink *ink)
 
 /* ---------------------------------------------------------------- the port's own page: words made for it */
 
-typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_DEPTH, PORT_RUMBLE, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;     /* room for a network page */
+typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_DEPTH, PORT_RUMBLE, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;
 
 static void port_step(n2o_menu *m, const menu_keys *k)
 {
@@ -451,9 +451,17 @@ static void resume(n2o_menu *m, n2o_game *g)
     n2o_sound_menu(SOUND_YES);
 }
 
+void n2o_pause_end(n2o_menu *m, n2o_game *g) { resume(m, g); }
+
 static void quit(n2o_menu *m, n2o_game *g)
 {
     resume(m, g);
+    if (m->net.role && m->pause_owner) {
+        m->net.leave = N2O_NET_LEAVE_HIS;   /* only he goes: src/net/host.c */
+        return;
+    }
+    if (m->net.role)
+        m->net.leave = N2O_NET_LEAVE_OURS;
     n2o_menu_show(m, N2O_PAGE_TITLE);
 }
 
@@ -481,6 +489,8 @@ static void quit_step(n2o_menu *m, n2o_game *g, uint16_t pressed)
 static void panel_value(n2o_menu *m, n2o_game *g, int by)
 {
     static const uint8_t k_row[PANEL_ROWS] = { 0, ROW_EFFECTS, ROW_AMBIENT, ROW_MUSIC, ROW_STEREO, ROW_TRACK, 0 };
+    if (m->row == PANEL_HELP && by && m->net.role)
+        return;                             /* help would stop the other player too */
     if (m->row == PANEL_HELP && by) {
         m->help ^= 1;
         n2o_help_done(g);

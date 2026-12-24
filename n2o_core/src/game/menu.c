@@ -48,8 +48,25 @@ bool n2o_menu_running(const n2o_menu *m) { return !m->ended; }
 
 /* ---------------------------------------------------------------- from page to page */
 
+/* In a network game the pages of one player's menus are not for two. After a game comes the next one, from the ships on;
+ * the main menu ends the connection, and so does the title when someone asked to quit. */
+static n2o_page net_way(n2o_menu *m, n2o_page to)
+{
+    if (m->net.role != N2O_NET_IS_HOST || (to != N2O_PAGE_TITLE && to != N2O_PAGE_MAIN))
+        return to;
+    if (to == N2O_PAGE_TITLE && m->net.state == N2O_NET_PLAYING && !m->net.leave) {
+        m->players = N2O_TWO_SPLIT;
+        m->reading = 3;
+        return N2O_PAGE_SHIP;
+    }
+    if (!m->net.leave)
+        m->net.leave = N2O_NET_LEAVE_PAGE;
+    return to;
+}
+
 void n2o_menu_go(n2o_menu *m, n2o_page to, int sound)
 {
+    to = net_way(m, to);
     m->previous = m->page;
     m->next = (uint8_t)to;
     m->page = N2O_PAGE_FADE_OUT;
@@ -60,6 +77,7 @@ void n2o_menu_go(n2o_menu *m, n2o_page to, int sound)
 /* page_timer ENTER: the page's own values are still to be set, which needs the game. */
 void n2o_menu_show(n2o_menu *m, n2o_page page)
 {
+    page = net_way(m, page);
     m->previous = m->page;
     m->next = (uint8_t)page;
     m->page = N2O_PAGE_FADE_IN;
@@ -98,7 +116,7 @@ static void apply_choices(const n2o_menu *m, n2o_game *g)
     g->difficulty = m->difficulty;
     g->hi_score = m->scores[0].score;
     g->ship_count = m->ship_count;
-    g->help_code = m->help ? 0 : -1;
+    g->help_code = m->help && !m->net.role ? 0 : -1;    /* help stops the game, which is not for one of two to do */
     for (int who = 0; who < 2; who++)
         g->player[who].ship = m->ship[who];
 }
@@ -197,9 +215,11 @@ static void enter(n2o_menu *m, n2o_game *g)
     m->slide[0] = m->slide[1] = 25;
     if (m->next == N2O_PAGE_TITLE)
         n2o_menu_title(m, g);
-    else if (m->next != N2O_PAGE_NONE)
+    else if (m->next != N2O_PAGE_NONE) {
+        if (m->next == N2O_PAGE_SHIP && m->net.role)
+            n2o_attract_set(g, false);      /* perhaps from a network game that has just ended */
         n2o_page_enter(m, g, m->next);
-    else if (m->previous == N2O_PAGE_MAIN)
+    } else if (m->previous == N2O_PAGE_MAIN)
         tutorial_start(m, g);
     else
         n2o_menu_play(m, g, m->next_stage, m->bonus_for, m->previous == N2O_PAGE_START_LEVEL || m->previous == N2O_PAGE_START_LEVEL_2);
@@ -277,9 +297,10 @@ static void play_step(n2o_menu *m, n2o_game *g)
         n2o_menu_after_game(m, g);
     else if (result != N2O_GOING)
         n2o_menu_level_ended(m, g);
-    else if (quit_held(m))
+    else if (quit_held(m)) {
+        m->net.leave = m->net.role ? N2O_NET_LEAVE_OURS : N2O_NET_STAY;
         n2o_menu_show(m, N2O_PAGE_TITLE);
-    else if (g->options.tutorial && (pressed & N2O_PAD_TRIANGLE)) {
+    } else if (g->options.tutorial && (pressed & N2O_PAD_TRIANGLE)) {
         n2o_help_done(g);
         to_main(m, g);
     } else if (g->pause_flags & N2O_PAUSE_HELP)
@@ -292,7 +313,7 @@ static void play_step(n2o_menu *m, n2o_game *g)
             } else if (m->pad_pressed[who] & N2O_PAD_START)
                 pause_open(m, g, who, N2O_PAUSE_PLAIN);
             else if ((m->pad_pressed[who] & N2O_PAD_SELECT) && !g->options.tutorial)
-                pause_open(m, g, who, N2O_PAUSE_PANEL);
+                pause_open(m, g, who, who && m->net.role ? N2O_PAUSE_PLAIN : N2O_PAUSE_PANEL);     /* the panel is this machine's */
             if (m->page == N2O_PAGE_PAUSED)
                 return;
         }
@@ -358,6 +379,7 @@ void n2o_menu_step(n2o_menu *m, n2o_game *g, const n2o_input in[2])
         return;
     }
     if (may_quit(m->page) && quit_held(m)) {
+        m->net.leave = m->net.role ? N2O_NET_LEAVE_OURS : N2O_NET_STAY;
         n2o_menu_go(m, N2O_PAGE_TITLE, SOUND_YES);
         return;
     }
@@ -371,7 +393,9 @@ void n2o_menu_step(n2o_menu *m, n2o_game *g, const n2o_input in[2])
         }
         return;
     }
-    if (!n2o_option_step(m, m->page, &k))
+    if (m->page == N2O_PAGE_NET)
+        n2o_net_page_step(m, &k);
+    else if (!n2o_option_step(m, m->page, &k))
         n2o_page_step(m, g, m->page, &k);
 }
 
@@ -446,7 +470,9 @@ void n2o_menu_build(const n2o_menu *m, n2o_scene *out)
         n2o_pause_build(m, out);
     else if (page != N2O_PAGE_NONE) {
         n2o_ink_backdrop(m, page, out);
-        if (!n2o_option_build(m, page, out))
+        if (page == N2O_PAGE_NET)
+            n2o_net_page_build(m, out);
+        else if (!n2o_option_build(m, page, out))
             n2o_page_build(m, page, out);
     }
     const bool tutorial = page == N2O_PAGE_NONE && m->previous == N2O_PAGE_MAIN;        /* only that way leads there */
@@ -462,4 +488,6 @@ void n2o_menu_build(const n2o_menu *m, n2o_scene *out)
     }
     if (m->page == N2O_PAGE_FADE_OUT || m->page == N2O_PAGE_FADE_IN)
         n2o_ink_white(out, (float)m->fade / 255.0f);
+    if (m->net.note)
+        n2o_net_note_build(m, out);
 }

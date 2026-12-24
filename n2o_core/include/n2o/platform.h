@@ -29,6 +29,13 @@ uint32_t plat_file_size(const char* path);
 bool plat_save_write(const char* name, const void* data, size_t size);
 bool plat_save_read(const char* name, void* data, size_t size);
 
+/* Sockets, for as long as something is open on the network page or a network game goes on (n2o/net.h). ENet uses them.
+ * False: there is no network. The 3DS lends its socket service a megabyte between the two calls. */
+bool plat_net_start(void);
+void plat_net_stop(void);
+/* This machine's IPv4 address on its network, for the page of a host; false if there is none. After plat_net_start. */
+bool plat_net_address(uint8_t ip[4]);
+
 /* The core's whole life, called by each target's main(). */
 typedef struct {
     int start_level;            /* -1: normal boot */
@@ -40,6 +47,11 @@ typedef struct {
     const char* look;           /* NULL: what the player chose; else four digits, 0 new and 1 original: textures, models, walls, motion */
     int tour;                   /* 0, or steps to show of each stage from start_level on, flown by the computer, then quit (tests) */
     int bench;                  /* 0, or bench.h instead of the game: 1, or that many pictures of each scene */
+    int net;                    /* 0, or into a network game at once: 1 as host, 2 joining net_address (tests) */
+    const char* net_address;    /* "127.0.0.1" */
+    int net_port;               /* 0: the usual one */
+    int net_local;              /* 1: the network is only this machine: nothing is sent to any other (tests) */
+    int net_pilot;              /* 1: in a network game the computer flies and agrees to every page; 2: and quits after a level (tests) */
     int cpu_walls;              /* 1 or 2: walls that move are made by the CPU, the picture to compare with (tests) */
 } n2o_config;
 

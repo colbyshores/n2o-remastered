@@ -110,6 +110,15 @@ class TimTest(unittest.TestCase):
 
 
 class ModelTest(unittest.TestCase):
+    def test_sprite_colour(self):
+        """The mine's glow is blue only by the colour in its packet; bit 0 of the code means the picture as it is."""
+        def colour(word):
+            body = struct.pack("<5I", 0x54E355E0, 0x3874FF, 0xA40097, word, 6)
+            return model.packet(0xA6, 0, body, False).colours
+
+        self.assertEqual(colour(0x2E782800), ((0, 0x28, 0x78),))
+        self.assertEqual(colour(0x2F782800), (model.MODULATE_NEUTRAL,))
+
     def test_every_mode_has_the_documented_length(self):
         sizes = {0x20: 3, 0x21: 3, 0x24: 5, 0x25: 6, 0x28: 4, 0x29: 3, 0x2C: 7, 0x2D: 7, 0x30: 4, 0x31: 5, 0x34: 6,
                  0x35: 8, 0x38: 5, 0x39: 6, 0x3C: 8, 0x3D: 10, 0x40: 2, 0x48: 3, 0x4C: 3, 0x50: 3, 0x58: 5, 0x5C: 6,
@@ -407,7 +416,7 @@ class PackTest(unittest.TestCase):
         entries |= {f"walls/{i:02d}": wall.ref() * 256 for i in range(pack.LEVELS)}
         entries |= {f"model/{i:03d}": pack.MODEL_HEADER.pack(0, 0, 0, 0.0) for i in range(pack.MODELS)}
         entries |= {f"sfx/{i:02d}": silence for i in range(pack.SOUNDS)}
-        return entries | {"images": b"".join(i.ref() for i in images), "text/english": text.build(TextTest.LINES)}
+        return entries | {"images": b"".join(i.ref() for i in images), "backdrops": bytes(32), "text/english": text.build(TextTest.LINES)}
 
     @classmethod
     def setUpClass(cls):
@@ -434,6 +443,7 @@ class PackTest(unittest.TestCase):
                     "originals swapped": {"old/001": sprite}, "cut off": {"old/000": small[:-2]},
                     "clear texels with a colour": {"old/002": sprite[:-1200] + b"\x08" * 1200},
                     "no detailed model": {"hd/003": None}, "no picture": {"hdtex/003": None},
+                    "a backdrop that is not there": {"backdrops": struct.pack("<16H", *range(90, 106))},
                     "a picture that is not there": {"hdtex/003": struct.pack("<H", 99)},
                     "a broken detailed model": {"hd/003": entries["hd/003"][:-4]},
                     "an unknown entry": {"hd/3": b""}}.items():

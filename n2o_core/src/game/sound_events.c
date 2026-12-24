@@ -22,6 +22,7 @@ typedef struct { n2o_voice voice; int level; uint8_t used, slot, serial, sfx; } 
 static struct {
     int effect_volume, ambient_volume, music_volume;
     bool mono, rumble_on;
+    int listener;                           /* whose engine is heard; 1 only for the second player of a network game */
     n2o_voice last[SOUNDS];                 /* 8004BFD4: a sound that starts again ends itself */
     follower follow[FOLLOWERS];             /* 8008F9A4 */
     int next_follower;
@@ -239,10 +240,11 @@ static void ambient_stop(void)
 static void engine_step(const n2o_game *g)
 {
     const int s = heard.ambient_volume, middle = (g->split ? WIDE_SPLIT : WIDE) / 2;
-    int pitch = g->player[0].step * 512 / 70 + 256;
-    int level = g->player[0].brake_lag * 2 + 0x2000;
+    const n2o_player *p = &g->player[heard.listener];
+    int pitch = p->step * 512 / 70 + 256;
+    int level = p->brake_lag * 2 + 0x2000;
     level = level > FULL ? FULL : level < 0 ? 0 : level;
-    const int off = middle - g->player[0].screen_x, far = off < 0 ? -off : off;
+    const int off = middle - p->screen_x, far = off < 0 ? -off : off;
     const int other = (0xFF - (far > SIDE_MOST ? SIDE_MOST : far)) * level >> 8;
     const int near_side = level * s >> 4, far_side = other * s >> 5;
     float volume, pan;
@@ -399,6 +401,8 @@ static void from_middle(int sound, int level)
 
 void n2o_sound_menu(int sound) { from_middle(sound, heard.effect_volume * FULL >> 6); }
 void n2o_sound_full(int sound) { from_middle(sound, heard.effect_volume * FULL >> 5); }
+
+void n2o_sound_listen(int who) { heard.listener = who & 1; }
 
 void n2o_sound_options(const n2o_menu *m)
 {

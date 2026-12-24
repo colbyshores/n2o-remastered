@@ -47,7 +47,8 @@ def packet(mode, flag, body, has_normals):
     gouraud, textured, semi = mode & 0x10, mode & 4, bool(mode & 2)
     if kind == SPRITE:
         uvs = tuple((w & 255, w >> 8 & 255) for w in words[:2])
-        return Primitive(SPRITE, (words[4] & 0xFFFF,), (), (MODULATE_NEUTRAL,), uvs, words[0] >> 16, words[1] >> 16,
+        colour = MODULATE_NEUTRAL if words[3] >> 24 & 1 else _rgb(words[3])         # bit 0 of the code: the picture as it is
+        return Primitive(SPRITE, (words[4] & 0xFFFF,), (), (colour,), uvs, words[0] >> 16, words[1] >> 16,
                          True, words[1] >> 21 & 3, True, False, (words[2] & 0xFFFF, words[2] >> 16))
     if kind == LINE:
         n, uv_words, normals = LINE_VERTICES[mode & 12], 0, 0

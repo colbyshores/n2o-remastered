@@ -2,7 +2,7 @@
 
 Status: agreed 2026-12-23, being built. P1, P2, P3, P5 and P6 are written and tested on
 Linux and in Mandarine, with the known gaps below; P4 waits for the owner to approve the
-upscaled art; P7, P8 and everything that needs a console are not started.
+upscaled art; P7 is written and has run on one PC only (§8.5); P8 is not started.
 `AGENTS.md` is the rule book; this file says what gets built and in what order.
 Tags: **[measured]** checked this session, **[sibling]** seen in a sibling
 port's code, **[inferred]** reasoned, needs confirming, **[open]** unknown.
@@ -294,6 +294,11 @@ frames missed their vblank, none by more than one. Mean CPU 5.5 ms, GPU at most 
 in any second, linear memory steady at 29 to 30 MB free, nothing dropped, a clean exit.
 Not covered: bosses for sure, bonus stages, special weapons, a person playing.
 
+**The original look holds too** (2026-12-24, Old 3DS, stereo, textures, models, walls and
+motion all set to the original's, 6 s in each of the 30 stages): 20 of 8,980 frames
+missed. CPU about 4.7 to 6.8 ms; GPU about 8.6 to 9.5 ms, so the old look is not the
+cheaper one. 41 MB of linear memory free, a clean exit.
+
 ### 5.6 Smooth tunnels (settled 2026-12-23)
 
 The original tunnel is 192 or 256 straight sections of 512 units, each turned a
@@ -362,6 +367,10 @@ choice is made on a console, never from the emulator.
 - *Light* is not a layer over the walls: every tunnel's mesh has a second vertex buffer
   with what light adds or takes, and only lit panels are written each frame. The sum is
   the original's, to the rounding. A layer, as before, left clear texels unlit.
+- *Holes:* half the texels of the tiles in tube 13 and in bonus tube 4 are clear. There, and
+  only there, the walls are cut out, and the stars or the bonus stage's sky show through.
+- *Depth:* walls are drawn first and stand about 1,000 units further back than they are, as
+  the original sorted them (`0x800407E8`), so the floor never cuts what lies on it.
 - *Fading* is by point, as in the original.
 - A whole panel (1x1) is cut from near i + 1 to far i, as the PS1 cuts the quad that
   the original sends (`0x80041664` to `0x800416D4`).
@@ -612,6 +621,24 @@ the gap but do not close it.
 - State goes unreliably at 20 to 30 updates per second. Events (spawn, death,
   hit, pickup, level) go reliably and in order.
 
+As built (`n2o_core/src/net`, the calls are in `n2o_core/include/n2o/net.h`):
+
+- The host plays the original's split-screen game with the client's controller as
+  the second one, pages and all. Nothing in the rules knows of the network. The
+  client shows the host's pages, so both choose ships, spend coins and pause on
+  the same page.
+- The client flies its ship with the game's own code. Each state says which of its
+  inputs is in it; the ship is set to that and the later inputs are flown again.
+  What differs is taken in over some steps; a crash is shown at once.
+- The client's ship is ahead of what it sees by the round trip and the waiting
+  time. Everything that moves evenly is therefore shown moved on by its own speed
+  for that time. Without it, at 100 ms, three quarters of the objects were more
+  than two segments from where the host had them; with it, almost none.
+- Two exceptions to "interpolated only": that shift, and the client's own laser
+  shots, which it draws itself. Its special weapons appear when the host has fired them.
+- A dead player watches the other one. A player who leaves or is lost does not end
+  the host's game. Without a word for 1.5 s the game waits; after 8 s he is gone.
+
 ### 8.2 Transport
 
 - ENet over UDP on both targets, as Forsaken does. The same protocol serves
@@ -620,14 +647,33 @@ the gap but do not close it.
   wire**: Forsaken lost bytes to compiler-dependent enum sizes.
 - Packets stay under 1,200 bytes.
 - A handshake compares protocol version, game data and rule options before play.
-  Texture tier and region of the console do not matter.
+  Texture tier and region of the console do not matter. Version and data (one
+  number over all levels and tables) must be equal; of the rules the host's count.
+- ENet 1.3.18 is in `third_party/enet`, unmodified and pinned. The 3DS has its own
+  socket layer for it, `n2o_3ds/src/net_3ds.c`, because the console has no `sendmsg`.
 - The 3DS socket buffer is taken at session start and released after.
+
+| Message | Way | How | Bytes |
+|---|---|---|---|
+| HELLO: version, data, rules, ship, buttons | to the host | reliable | 36 |
+| WELCOME: version, data, rules, interval | to the client | reliable | 10 |
+| REFUSE: reason, version | to the client | reliable | 4 |
+| LEVEL: number, stage, bonus, difficulty, rules, ships | to the client | reliable | 14 |
+| READY: the level is loaded | to the host | reliable | 2 |
+| EVENTS: what happened, with its step | to the client | reliable | 7 + 14 each, at most 80 |
+| BYE: reason | both | reliable | 2 |
+| INPUT: the last 12 inputs, the newest state seen | to the host | 30 a second | 10 + 4 each, 58 |
+| STATE: what differs from a state the client has | to the client | 30 a second | 17 + changes, at most 1,100 a part, 8 parts |
+| announcement, not ENet | broadcast | once a second | 14 |
+
+UDP ports: 27100 for the game, 27101 for announcements.
 
 ### 8.3 Finding a game
 
 The host announces itself by UDP broadcast on the LAN; typing the address always
 works too. **Broadcast from a 3DS has no precedent in the siblings**, whose code
-accepts the option without doing anything, so P0 tests it.
+accepts the option without doing anything, so P0 tests it. The code is written
+and tested on 127.0.0.1; **no announcement has yet crossed a network.**
 
 ### 8.4 What can be tested
 
@@ -643,6 +689,23 @@ Both ends speak one protocol and neither knows what the other is, so there is no
 3DS-to-3DS code path that the first two rows skip. What is left untested is two
 consoles' radios and timing together. Forsaken's cross play is recorded only
 with an emulator as the 3DS, so even the first row is new ground.
+
+### 8.5 What has been proven, 2026-12-24
+
+Only on one PC, over 127.0.0.1. No datagram has gone to a network or a console.
+
+- `n2o_core/tests/net/run.sh`, part of `tools/build_port.sh test`: the bytes of every
+  message, rubbish from either side, and whole games by the computer's pilots through
+  a level change and a bonus stage. Both ends agree on every object, score, life and
+  kill whenever the game stands still. Also a lost life, game over and a rematch,
+  either side leaving, a cut line, a third player, and different levels.
+- [measured] there, with IP and UDP: 4 to 7 kB/s to the client, 3.2 kB/s to the host.
+  At 5% loss, 100 ms round trip and 20 ms jitter a level finishes normally.
+- Two headless Linux programs, and the 3DS build in Mandarine against the Linux
+  build, as client and as host.
+
+**Not proven:** Wi-Fi, broadcast, the 3DS's socket service and its cost per frame,
+two consoles, and how it feels to a person.
 
 ---
 
@@ -671,13 +734,28 @@ P4 and P5 depend only on P1 and can run alongside P3, the largest phase by far.
 - On a console, five seconds of every stage have run, and fifteen of stages 12 to 30
   (§5.5). A screen with every object slot taken, an artificial worst case, took about
   52 ms in stereo before the later savings.
-- Moving tunnels, starfield, split screen and bonus stages were not compared side
-  by side with the original.
-- Flying messages use the small font, not the original's dot letters. Player 2's
-  ship has the same paint as player 1's. A few bursts and wall-light shapes are
-  only close.
-- Start-level pages lack the tunnel preview. Menu backdrops are one tinted picture.
+- The drawing was compared with the running original on 2026-12-24: the same objects at
+  the same places in both, every kind of object, 93 moments of the bursts and their
+  light on the wall, the moving tunnels, bonus stages, split screen, stars and pages
+  (`build-assets/compare/gap-*.png`). What still differs:
+  - In a network game each player sees his own paint; the other ship has the disc's.
+  - Pages of the options have no pictures of loudspeakers and no big letters; the
+    title does not show the last game's scores; there is no turning memory card, as
+    the port saves by itself.
+  - The backdrop does not turn when a row of a page is chosen. The stars of a bonus award
+    stand under the text of the page before the bonus stage, not beside the score.
+  - The wings of light of a dead fly lean with the wall instead of with the angle of
+    its place, by 10 degrees at most. The detailed dead beetle is darker below.
+  - Tiles of bonus tube 21 have a few clear texels that are drawn as they were filled.
+  - The colour rings that run out of the dial when a chain grows are drawn as rings, not
+    from the picture with its 16 palettes.
+- The Old 3DS has not run any of this yet, only the emulator. New each frame of play: two
+  more passes for the walls; a message is one draw of up to 3,600 vertices for some two
+  seconds, less in a split screen; the starfield is up to 792 vertices, the sky of a
+  bonus stage 644; walls of tubes 13 and 19 use an alpha test. The dynamic buffers
+  grew from 8,192 to 12,288 vertices. A page of the menus is up to 5,000 vertices.
 - The New 3DS pack (512) has only run in the emulator.
+- Network play has only run on one PC (§8.5).
 - Kept from the original on purpose: the ants' 10,000 points are shown but not
   added, and a web award won with a special weapon loses its points.
 

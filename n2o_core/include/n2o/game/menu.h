@@ -36,11 +36,36 @@ typedef enum {                              /* 80090624, numbers of 8006761C */
     N2O_PAGE_LOAD_SETUP = 0x12, N2O_PAGE_SOUND = 0x13, N2O_PAGE_FEATURES = 0x14, N2O_PAGE_KILL_BONUS = 0x15,
     N2O_PAGE_ENTER_BONUS = 0x16, N2O_PAGE_NAME = 0x17, N2O_PAGE_HIGH_SCORES = 0x18, N2O_PAGE_TO_MAIN = 0x19,
     N2O_PAGE_COMPLETE = 0x1A, N2O_PAGE_SAVE_SCORES = 0x1B, N2O_PAGE_FADE_OUT = 0x1D, N2O_PAGE_FADE_IN = 0x1E,
-    N2O_PAGE_TITLE = 0x40, N2O_PAGE_PAUSED = 0x41, N2O_PAGE_PORT = 0x42, N2O_PAGE_LOOK = 0x43, N2O_PAGE_NONE = 0xFF      /* new: outside the original's page switch */
+    N2O_PAGE_TITLE = 0x40, N2O_PAGE_PAUSED = 0x41, N2O_PAGE_PORT = 0x42, N2O_PAGE_LOOK = 0x43, N2O_PAGE_NET = 0x44, N2O_PAGE_NONE = 0xFF      /* new: outside the original's page switch */
 } n2o_page;
 
 typedef struct n2o_score_line { char name[12]; int32_t score; uint8_t stage, ship, unused[2]; } n2o_score_line;
 #define N2O_SCORE_LINES 10
+
+/* The network page (net_page.c) and src/net know each other only through this: the page writes `want` and `address`, the
+ * network the rest. Without a network game `role` is 0 and nothing else in the menus looks at it. */
+typedef enum { N2O_NET_WANT_NOTHING, N2O_NET_WANT_HOST, N2O_NET_WANT_SEARCH, N2O_NET_WANT_JOIN } n2o_net_want;
+typedef enum { N2O_NET_OFF, N2O_NET_HOSTING, N2O_NET_SEARCHING, N2O_NET_CONNECTING, N2O_NET_PLAYING } n2o_net_state;
+typedef enum { N2O_NET_ALONE, N2O_NET_IS_HOST, N2O_NET_IS_CLIENT } n2o_net_role;
+/* Why it ended, or did not begin. Part of the protocol. */
+typedef enum {
+    N2O_NET_FINE, N2O_NET_NO_SOCKET, N2O_NET_NO_ANSWER, N2O_NET_OTHER_VERSION, N2O_NET_OTHER_DATA, N2O_NET_FULL, N2O_NET_LEFT, N2O_NET_YOU_LEFT,
+    N2O_NET_CUT, N2O_NET_NO_LEVEL, N2O_NET_WHYS
+} n2o_net_why;
+typedef enum { N2O_NOTE_NONE, N2O_NOTE_WAIT, N2O_NOTE_WEAK, N2O_NOTE_LEFT, N2O_NOTE_CUT } n2o_net_note;       /* over the game */
+typedef enum { N2O_NET_STAY, N2O_NET_LEAVE_OURS, N2O_NET_LEAVE_HIS, N2O_NET_LEAVE_PAGE } n2o_net_leave;           /* who ended it; by a page's triangle */
+typedef struct n2o_net_found { uint8_t ip[4]; uint16_t port, age; uint8_t open, same; } n2o_net_found;
+#define N2O_NET_FOUND 4
+typedef struct n2o_net_menu {
+    uint8_t want, state, role, why, note;
+    uint8_t leave;                          /* n2o_net_leave: the host's pages have ended the network game */
+    uint8_t screen, digit;                  /* net_page.c's own */
+    uint8_t address[4];                     /* to join; saved */
+    uint16_t port;                          /* 0: the usual one */
+    uint8_t own[4], own_known;              /* this machine's on its network */
+    uint8_t found_count;
+    n2o_net_found found[N2O_NET_FOUND];
+} n2o_net_menu;
 
 /* Everything the front end remembers, saves included. Module 7 may add fields at the end; the others only use what is
  * here, and only through the calls below. */
@@ -90,6 +115,10 @@ typedef struct n2o_menu {
     uint16_t pad_held[2], pad_pressed[2];   /* the raw controller, for START and SELECT */
     uint32_t clock;                         /* steps since the program began */
     uint8_t old_textures, old_models, old_walls, old_motion;    /* 1: the original's look, SPEC.md 5.8; app.c follows them */
+    n2o_net_menu net;
+    uint8_t turn_right;                     /* 800901F0 the backdrop's way round */
+    uint8_t paint[2][4];                    /* 800909EC three colours 0-63 and a pattern 0-15, bit 7 of that: chosen, else the disc's */
+    uint8_t paint_take[2], paint_row[2], paint_held[2];         /* 80091394 80090D84 80091230 what is being chosen on the page of ships */
 } n2o_menu;
 
 typedef enum { N2O_PAUSE_PLAIN, N2O_PAUSE_QUIT_ASK, N2O_PAUSE_QUIT_SURE, N2O_PAUSE_PANEL } n2o_pause_mode;
@@ -102,10 +131,11 @@ static inline int n2o_menu_shown(const n2o_menu *m)
 }
 /* True: the buttons are for a page. False: they fly the ship. */
 static inline bool n2o_menu_active(const n2o_menu *m) { return n2o_menu_shown(m) != N2O_PAGE_NONE; }
-/* The tube is visible: title, play, the fly-in and the fade after a level. */
+/* The tube is visible: title, play, the fly-in and the fade after a level. Not while the fly-in waits for the page of the level
+ * (pages.c, launch). */
 static inline bool n2o_menu_world(const n2o_game *g)
 {
-    return g->state == N2O_STATE_TITLE || g->state == N2O_STATE_PLAY || g->state == N2O_STATE_FADE || (g->state == N2O_STATE_MENU && g->entry);
+    return g->state == N2O_STATE_TITLE || g->state == N2O_STATE_PLAY || g->state == N2O_STATE_FADE || (g->state == N2O_STATE_MENU && g->entry && !(g->pause_flags & N2O_PAUSE_CENTRE));
 }
 
 void n2o_menu_init(n2o_menu *m, const n2o_pack *pack);      /* defaults, then the saved set-up if there is one */

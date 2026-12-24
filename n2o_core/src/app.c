@@ -7,6 +7,7 @@
 #include "n2o/game/menu.h"
 #include "n2o/game/rules.h"
 #include "n2o/game/sound.h"
+#include "n2o/net.h"
 #include "n2o/platform.h"
 #include "n2o/prof.h"
 
@@ -21,6 +22,7 @@
 #define SCRIPT_LINES 256
 #define LOOK_WAIT 20                        /* steps without a change on the page of looks before the new one is loaded */
 #define TOUR_SKIP 900                       /* steps of each stage of a tour that nobody sees: its opening is empty */
+#define NET_LOG 600                         /* steps between two lines about the network */
 #define FLY_SPEED 92                        /* units per step of the fly-through */
 
 /* What a frame number of a script holds down until the next line. */
@@ -53,6 +55,10 @@ static struct {
     int bonus;                              /* a script starts in the bonus version of its level, flown by player 1 or 2 */
     script_line script[SCRIPT_LINES];
     int script_count;
+    n2o_net *net;
+    n2o_game seen_before, seen;             /* a network game as one player sees it: n2o_net_show */
+    int net_steps, net_level;
+    bool net_begun;
 } app;
 
 /* ---------------------------------------------------------------- scripts */
@@ -187,6 +193,17 @@ static void fly_draw(float t)
 
 /* ---------------------------------------------------------------- play */
 
+static bool in_network(void) { return n2o_net_host(app.net) || n2o_net_client(app.net); }
+
+/* The game as this screen shows it; `before` is what the last step left. */
+static const n2o_game *seen(void)
+{
+    if (!in_network())
+        return &app.now;
+    n2o_net_show(app.net, &app.now, &app.seen);
+    return &app.seen;
+}
+
 /* The tube in memory; when it is another one its walls are built, between two frames. */
 static bool follow_level(void)
 {
@@ -200,7 +217,10 @@ static bool follow_level(void)
     app.before = app.now;
     n2o_view_reset();
     n2o_sound_reset();
-    return same || n2o_art_level(&app.now);
+    const n2o_game *shown = seen();
+    if (in_network())
+        app.seen_before = app.seen;
+    return same || n2o_art_level(shown);
 }
 
 /* What the controller means while module 7 has not said so: FLOW.md section 5, the original's first set-up. */
@@ -235,11 +255,123 @@ static void go_on(uint32_t pressed)
     }
 }
 
-static bool play_step(const n2o_pad pads[2])
+/* What a step has left, seen, heard and felt. */
+static bool perceive(void)
 {
+    const n2o_game *g = seen();
+    n2o_view_events(g);
+    n2o_sound_step(g, g->events, g->event_count);
+    const int me = n2o_net_client(app.net) ? 1 : 0;
+    plat_rumble(0, n2o_sound_rumble(me));
+    plat_rumble(1, in_network() ? 0 : n2o_sound_rumble(1));
+    return follow_level();
+}
+
+/* ---- a network game (n2o/net.h) */
+
+/* Only in tests: a line of the log is a write to the 3DS's card. */
+static void net_report(void)
+{
+    if (app.net_steps++ % NET_LOG || !app.config.net_pilot)
+        return;
+    const n2o_net_stats s = n2o_net_statistics(app.net);
+    plat_log("net: round trip %d ms, sent %u, received %u bytes, states %u, lost %u, refused %u, starved %u, skipped %u, waited %u, corrected %u, cut %u, lead %d",
+             s.round_trip, (unsigned)s.bytes_sent, (unsigned)s.bytes_received, (unsigned)s.states, (unsigned)s.states_lost, (unsigned)s.rejected, (unsigned)s.starved,
+             (unsigned)s.skipped, (unsigned)s.stalled, (unsigned)s.corrections, (unsigned)s.cuts, (int)s.lead);
+}
+
+/* The settings press what a player would on the network page, once, and in a test they fly. False: the test is over. */
+static bool net_test(n2o_pad *pad)
+{
+    n2o_net_menu *p = &app.menu.net;
+    if (!app.config.net)
+        return true;
+    if (app.config.net_pilot && !in_network() && (app.net_steps || p->why != N2O_NET_FINE))
+        return false;
+    if (!app.net_begun && app.menu.page == N2O_PAGE_NET && app.menu.page_timer > 1) {
+        app.net_begun = true;
+        unsigned ip[4] = { 127, 0, 0, 1 };
+        if (app.config.net_address && sscanf(app.config.net_address, "%3u.%3u.%3u.%3u", &ip[0], &ip[1], &ip[2], &ip[3]) == 4)
+            for (int i = 0; i < 4; i++)
+                p->address[i] = (uint8_t)ip[i];
+        p->want = app.config.net == 1 ? N2O_NET_WANT_HOST : N2O_NET_WANT_JOIN;
+        p->screen = app.config.net == 1 ? 1 : 4;
+    }
+    if (!in_network() || !app.config.net_pilot)
+        return true;
+    *pad = n2o_net_pilot(n2o_net_pages(app.net, &app.menu), &app.menu, &app.now, n2o_net_client(app.net) ? 1 : 0);
+    if (n2o_net_host(app.net) && app.config.net_pilot == 2 && app.now.state == N2O_STATE_PLAY) {
+        app.net_level = app.net_level ? app.net_level : app.now.stage + 1;
+        if (app.net_level != app.now.stage + 1 && app.now.clock % 1000 == 999) {
+            app.menu.net.leave = N2O_NET_LEAVE_OURS;
+            n2o_menu_open(&app.menu, N2O_PAGE_TITLE);
+        }
+    }
+    return true;
+}
+
+static void report_tally(const char *when)
+{
+    const n2o_game *g = &app.now;
+    plat_log("net: %s: stage %d, kills %u, score %d %d, lives %d %d, coins %d %d", when, (int)g->stage + 1, (unsigned)g->kills, (int)g->tally[0].score, (int)g->tally[1].score,
+             g->tally[0].lives, g->tally[1].lives, (int)g->tally[0].coins, (int)g->tally[1].coins);
+}
+
+/* The client's step: everything comes from the host but its own ship. */
+static bool client_step(const n2o_pad *pad)
+{
+    const int stage = app.now.stage;
+    n2o_net_client_step(app.net, &app.menu, &app.now, pad);
+    if (app.now.stage != stage)
+        report_tally("next");
+    net_report();
+    n2o_sound_listen(1);
+    if (follow_level())
+        perceive();
+    else
+        seen();
+    return true;
+}
+
+/* False: the host has to wait, or this machine is a client; the step is done. */
+static bool net_step(n2o_pad pads[2], bool *more)
+{
+    const bool was = in_network();
+    *more = true;
+    if (was)
+        app.seen_before = app.seen;
+    n2o_net_update(app.net, &app.menu, &app.now);
+    if (was && !in_network()) {
+        report_tally("over");
+        n2o_sound_listen(0);
+    }
+    if (!net_test(&pads[0])) {
+        *more = false;
+        return false;
+    }
+    if (n2o_net_client(app.net)) {
+        *more = client_step(&pads[0]);
+        return false;
+    }
+    if (!n2o_net_host(app.net))
+        return true;
+    net_report();
+    if (n2o_net_host_begin(app.net, &app.menu, &app.now, &pads[1]))
+        return true;
+    n2o_net_host_end(app.net, &app.menu, &app.now, false);
+    seen();
+    return false;
+}
+
+static bool play_step(const n2o_pad held_pads[2])
+{
+    n2o_pad pads[2] = { held_pads[0], held_pads[1] };
     n2o_input in[2] = { { 0 } };
-    const uint32_t pressed = pads[0].held & ~app.held;
+    bool more;
     memcpy(&app.before, &app.now, offsetof(n2o_game, events));
+    if (app.net && !net_step(pads, &more))
+        return more;
+    const uint32_t pressed = pads[0].held & ~app.held;
     if (app.has_menu) {
         n2o_menu_input(&app.menu, pads, n2o_menu_active(&app.menu), in);
         n2o_menu_step(&app.menu, &app.now, in);
@@ -251,14 +383,12 @@ static bool play_step(const n2o_pad pads[2])
         go_on(pressed);
     }
     n2o_level_run_request(&app.now);
-    if (!follow_level())
-        return app.has_menu;                /* a menu may stand without a tube */
-    n2o_step(&app.now, in);
-    n2o_view_events(&app.now);
-    n2o_sound_step(&app.now, app.now.events, app.now.event_count);
-    for (int who = 0; who < 2; who++)
-        plat_rumble(who, n2o_sound_rumble(who));
-    return follow_level();
+    const bool tube = follow_level();
+    if (tube)
+        n2o_step(&app.now, in);
+    if (n2o_net_host(app.net))
+        n2o_net_host_end(app.net, &app.menu, &app.now, true);
+    return tube ? perceive() : app.has_menu;    /* a menu may stand without a tube */
 }
 
 /* ---- a tour of the stages, for measuring and to see that each can be drawn */
@@ -322,7 +452,7 @@ static void follow_look(void)
     const uint64_t begin = plat_time_ns();
     app.look = now;
     if (n2o_art_look(&now) && app.level_key >= 0)
-        n2o_art_level(&app.now);
+        n2o_art_level(seen());
     plat_log("look: textures %d, models %d, walls %d, motion %d (1: the original's), %ld ms", now.textures, now.models, now.walls, now.motion,
              (long)((plat_time_ns() - begin) / 1000000u));
     app.last_step = plat_time_ns();             /* the game waited meanwhile */
@@ -339,13 +469,14 @@ static void play_draw(float t)
     }
     n2o_scene_clear(s);
     rd_frame_begin(s->clear);
-    if (app.level_key >= 0 && (!app.has_menu || n2o_menu_world(&app.now))) {
-        for (int view = 0; view < (app.now.split ? 2 : 1); view++)
-            n2o_view_build(&app.before, &app.now, t, view, s);
-        n2o_hud_build(&app.now, s);
+    const n2o_game *now = in_network() ? &app.seen : &app.now, *before = in_network() ? &app.seen_before : &app.before;
+    if (app.level_key >= 0 && (!app.has_menu || n2o_menu_world(now))) {
+        for (int view = 0; view < (now->split ? 2 : 1); view++)
+            n2o_view_build(before, now, t, view, s);
+        n2o_hud_build(now, s);
     }
     if (app.has_menu)
-        n2o_menu_build(&app.menu, s);
+        n2o_menu_build(n2o_net_pages(app.net, &app.menu), s);
     n2o_prof(N2O_PROF_HUD);
     n2o_scene_flush(s);
     n2o_scene_draw(s);
@@ -377,8 +508,10 @@ static bool start_play(int stage)
     if (app.config.bench)
         return n2o_bench_start(&app.now, app.config.bench > 1 ? app.config.bench : 0);
     n2o_sound_options(&app.menu);
-    if (app.has_menu && stage < 0) {
-        n2o_menu_open(&app.menu, N2O_PAGE_TITLE);
+    app.net = app.has_menu ? n2o_net_new(&app.pack, app.config.net_local != 0, (uint16_t)app.config.net_port) : NULL;
+    if (app.has_menu && (stage < 0 || app.config.net)) {
+        app.menu.start_stage = (int16_t)(app.config.net && stage > 0 ? stage : app.menu.start_stage);
+        n2o_menu_open(&app.menu, app.config.net ? N2O_PAGE_NET : N2O_PAGE_TITLE);
         return true;
     }
     app.menu.page = N2O_PAGE_NONE;
@@ -484,6 +617,7 @@ bool n2o_app_frame(const n2o_pad pads[2])
 
 void n2o_app_shutdown(void)
 {
+    n2o_net_free(app.net);
     au_shutdown();
     n2o_tube_free(&app.fly_tube);
     n2o_art_free();

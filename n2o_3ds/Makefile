@@ -42,6 +42,9 @@ HW_BENCH   ?= 0
 HW_LOD     ?=
 # HW_TOUR=360 flies through all stages from HW_LEVEL on and shows that many steps of each, about six minutes for all.
 HW_TOUR    ?= 0
+# HW_NET=1 hosts a network game, 2 joins the one at HW_NET_ADDRESS (four numbers with dots). The computer flies.
+HW_NET     ?= 0
+HW_NET_ADDRESS ?=
 # PROFILE=1 also logs where the CPU's time goes (n2o/prof.h).
 PROFILE    ?= 0
 ifeq ($(PROFILE),1)
@@ -49,7 +52,8 @@ CFLAGS += -DN2O_PROFILE
 endif
 HW_BUILD   ?= $(shell date +%Y%m%d-%H%M%S)
 CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) \
-          -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_TOUR=$(HW_TOUR) -DN2O_HW_LOD='"$(HW_LOD)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'
+          -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_TOUR=$(HW_TOUR) -DN2O_HW_LOD='"$(HW_LOD)"' \
+          -DN2O_HW_NET=$(HW_NET) -DN2O_HW_NET_ADDRESS='"$(HW_NET_ADDRESS)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'
 else
 CFLAGS += -DN2O_HW_STEREO=0
 endif
@@ -60,21 +64,30 @@ PORT_SRC := $(HERE)/src/main_3ds.c $(HERE)/src/render_c3d.c $(HERE)/src/hw_loop.
 ifeq ($(PROBE),1)                       # the test scene stands in for the game
 PORT_SRC += $(HERE)/tools/probe.c
 CORE_SRC := $(CORE_DIR)src/math.c
+ENET_SRC :=
 else ifneq ($(wildcard $(HERE)/src/audio_3ds.c),)
 PORT_SRC += $(HERE)/src/audio_3ds.c
 else                                    # silent: the core's mixer has nothing to drive
 PORT_SRC += $(HERE)/src/audio_null.c
 CORE_SRC := $(filter-out $(CORE_DIR)src/audio/%,$(CORE_SRC))
 endif
+ifneq ($(PROBE),1)
+PORT_SRC += $(HERE)/src/net_3ds.c
+endif
+ENET_OBJ := $(patsubst $(ENET_DIR)%.c,$(OUT)/enet/%.o,$(ENET_SRC))
 CORE_OBJ := $(patsubst $(CORE_DIR)src/%.c,$(OUT)/core/%.o,$(CORE_SRC))
 PORT_OBJ := $(patsubst %.c,$(OUT)/port/%.o,$(notdir $(PORT_SRC)))
-OBJ      := $(CORE_OBJ) $(PORT_OBJ) $(OUT)/shaders/n2o_shbin.o
+OBJ      := $(CORE_OBJ) $(ENET_OBJ) $(PORT_OBJ) $(OUT)/shaders/n2o_shbin.o
 
 vpath %.c $(HERE)/src $(HERE)/tools
 
 $(OUT)/core/%.o: $(CORE_DIR)src/%.c $(OUT)/flags
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OUT)/enet/%.o: $(ENET_DIR)%.c $(OUT)/flags
+	@mkdir -p $(@D)
+	$(CC) $(ARCH) -O2 -g -ffunction-sections -fdata-sections -mword-relocations -D__3DS__ $(ENET_CFLAGS) -isystem $(DEVKITPRO)/libctru/include -MMD -MP -c $< -o $@
 
 $(OUT)/port/%.o: %.c $(OUT)/flags $(OUT)/shaders/n2o_shbin.o
 	@mkdir -p $(@D)
