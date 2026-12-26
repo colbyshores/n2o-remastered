@@ -1,123 +1,28 @@
-# N2O Remixed
+# N2O: Nitrous Oxide, remastered
 
-A native PC port of **N2O: Nitrous Oxide** (PlayStation, 1998) with mods,
-custom tubes, a tube editor and online play. Free, unofficial and
-non-commercial: you need your own copy of the original game, and this project
-is not affiliated with the game's publishers or developers.
+**N2O: Nitrous Oxide** (PlayStation, 1998) rebuilt as a native C port for the **Nintendo 3DS** and **Linux**. Free,
+unofficial and non-commercial: you need your own copy of the original game, and this project is not affiliated with the
+game's publishers or developers. No game code or data is in this repository; you build it yourself from your own disc.
 
-It is a static recompilation built on
-[psxrecomp](https://github.com/RetroPortingToolKit/psxrecomp): the game's own
-code is translated to C on your machine, from your disc, and compiled into a
-native program. No game code or data is in this repository and none is ever
-distributed. Release builds are not offered for the same reason: you build it
-yourself from your own disc.
+**What it is for:** the whole game, playing as the original did, but as smooth and as good-looking as each machine allows,
+with the original look one switch away.
 
-## Features
+- **3DS first.** 60 frames a second with stereo 3D, transform and lighting on the GPU, music on the second core and sound
+  effects on the DSP. The Old 3DS is the performance target.
+- **The PlayStation's wobble gone.** Everything on screen is floating point, the game runs fixed steps and draws between
+  them, and the GPU textures in perspective.
+- **New art from the old.** Textures upscaled with a GAN, with full mipmap chains; every insect rebuilt in detail, about
+  ten times the triangles on the 3DS, with levels of detail. Each change can be switched back to the original.
+- **Two players over the network**, 3DS and PC in any mix.
+- **Built from one script.** `tools/build_port.sh` turns your disc into a CIA for the 3DS or a Linux program, and checks
+  that a 3DS build never writes to the SD card while you play.
 
-All mods are off by default; with nothing enabled the game plays exactly like
-the original.
+**Where it stands:** version 1.04. The whole game is there: menus, all 30 tunnels, bonus stages, enemies, scoring, sound,
+saves, cheats and netplay. The owner plays it on a New 3DS, installed as a CIA; on an Old 3DS it has flown every stage by
+itself at close to 60 frames a second in stereo, but nobody has played it there. The original's movies are left out.
+[SPEC.md](SPEC.md) describes the port in full.
 
-- **Launcher** (PySide6): one window for every option below, then Play.
-- **Widescreen**: 16:9, 21:9 or adaptive, HUD kept in place.
-- **Cheats**: the game's own password cheats as switches (infinite lives,
-  weapons and firewalls, all levels, bonus levels, Speedcore and more).
-- **Gameplay**: starting lives 1-9, invincibility, more special-weapon ammo,
-  firewall tuning, denser enemy waves, more bonus pickups.
-- **Audio-reactive tubes**: tube walls pulse or glow with the music's bass.
-- **Your own music**: point it at a folder of audio files to replace or mix
-  with the CD soundtrack; loudness is matched to the original.
-- **Custom tubes**: reshape every tube from your disc (straight, twisty,
-  narrow, wide), or generate all 30 levels and their enemy mixes from a seed
-  number with a colour theme and an intensity. Two players with the same seed
-  get the same tubes.
-- **Tube editor**: the 15 tubes and 15 bonus tracks with a flying 3D preview,
-  draggable cross-sections, path tools, colour themes, wall textures from any
-  image, panel painting and per-tube enemy mixes (enemies listed by name).
-- **Online play**: N2O's 2-player split-screen mode over the internet or a
-  LAN (Direct IP, rollback netcode). Both players need the same build and the
-  same disc; mods are compared before the match starts.
-- **Sharper 3D**: optional sub-pixel geometry and perspective-correct textures.
-
-## What you need
-
-- Your own N2O disc image (USA, SLUS-00637) as a `.cue` + `.bin` dump. Other
-  versions are not supported (see Supported disc below).
-- **macOS** (tested on an Intel Mac): the Xcode command line tools, CMake,
-  Ninja and Python 3.11 or newer.
-- **Linux** (tested on Ubuntu, x86-64): gcc or clang, CMake, Ninja, Python
-  3.11 or newer, and the usual SDL desktop development packages (X11 or
-  Wayland, ALSA or PulseAudio/PipeWire headers).
-- **Windows**: planned. psxrecomp supports it, but this project has not been
-  built and tested there yet.
-- For the launcher and tube editor: PySide6. For your own music: ffmpeg.
-
-## Build
-
-```bash
-git clone https://github.com/colbyshores/n2o-remastered.git
-cd n2o-remastered
-N2O_DISC=/path/to/your/n2o.cue tools/build.sh
-```
-
-This builds the recompiler, translates the game from your disc and compiles
-it into `build-release/`. It takes a while the first time. `N2O_JOBS=2` uses
-fewer CPU cores (the default is 6).
-
-Then set up the launcher:
-
-```bash
-python3.11 -m venv tools/launcher/venv
-tools/launcher/venv/bin/pip install PySide6-Essentials
-tools/launcher/venv/bin/python tools/launcher/n2o_launcher.py
-```
-
-The launcher asks for your disc image if it cannot find it, and the Play
-button starts the game. The tube editor runs the same way:
-`tools/launcher/venv/bin/python tools/tube_editor/n2o_tube_editor.py`.
-
-To check a build, run the smoke test: it boots a copy of the build with
-every mod off, plays into the first tube and fails on a crash or freeze. It
-needs only Python 3.11+, and `--disc` is only needed if you have not picked
-your disc in the launcher yet.
-
-```bash
-python3 tools/smoke/n2o_smoke.py --disc /path/to/your/n2o.cue
-```
-
-### Checks
-
-`tools/build.sh` first runs the project's quick checks and stops if one fails.
-To run them all yourself, including the checks' own tests:
-
-```bash
-tools/perf/check.sh
-```
-
-They need a C compiler, `objdump`, `nm` and Python 3.11 or newer.
-[AGENTS.md](AGENTS.md) explains each rule. After a cleanup of the mod code,
-`tools/verify_identical.sh` shows whether it still compiles to the same program.
-
-### Disc files in the project folder
-
-If you keep your disc in the project folder, this checks it and lays it out the
-way the build expects, as `disc/n2o.cue`. Your original files are not changed,
-and git ignores both copies.
-
-```bash
-python3 psxrecomp/tools/prepare_disc.py --config game.toml --project-root . /path/to/your/n2o.cue
-```
-
-## Native port (in progress)
-
-A native version for Linux (Vulkan) and Nintendo 3DS (Citro3D), described in
-[SPEC.md](SPEC.md). It does not use the recompiler. **It is early:** the whole
-game is there, with menus, all 30 tunnels, bonus stages, enemies, scoring, sound
-and saves, but it has mostly been played by automated tests, and drawing faults
-are still being fixed. On an Old 3DS it has flown by itself for up to a minute through
-every stage, at close to 60 frames a second in stereo; nobody has played it there.
-The owner plays it on a New 3DS, installed as a CIA. The original's movies are left out.
-
-### Screenshots
+## Screenshots
 
 Drawn by the Linux build at 1920x1080. Each comparison is the same moment twice: on the left
 every look option set to the original (the disc's own models and textures, still drawn by this
@@ -140,6 +45,10 @@ In play:
 ![Tube 2](docs/screenshots/compare-tube2.jpg)
 
 The screenshots show the game's art and are not under this project's licence (see Legal).
+
+## Building the 3DS and Linux port
+
+The port does not use the recompiler described further down.
 
 Everything is built by one script. Start with `doctor`, which lists what is
 installed and which step needs it:
@@ -256,13 +165,119 @@ build-linux/n2o --net-local --net-join 127.0.0.1
 The converted files, the `.3dsx` and the `.cia` contain the game's art, sound and
 music. Keep them to yourself.
 
-## Online play
+
+## The PC recompilation (N2O Remixed)
+
+The project began as a native PC version for Linux and macOS with mods, custom tubes, a tube editor and online play. It
+is a static recompilation built on [psxrecomp](https://github.com/RetroPortingToolKit/psxrecomp): the game's own code is
+translated to C on your machine, from your disc, and compiled into a native program. It is separate from the port above
+and still builds with `tools/build.sh`.
+
+
+### Features
+
+All mods are off by default; with nothing enabled the game plays exactly like
+the original.
+
+- **Launcher** (PySide6): one window for every option below, then Play.
+- **Widescreen**: 16:9, 21:9 or adaptive, HUD kept in place.
+- **Cheats**: the game's own password cheats as switches (infinite lives,
+  weapons and firewalls, all levels, bonus levels, Speedcore and more).
+- **Gameplay**: starting lives 1-9, invincibility, more special-weapon ammo,
+  firewall tuning, denser enemy waves, more bonus pickups.
+- **Audio-reactive tubes**: tube walls pulse or glow with the music's bass.
+- **Your own music**: point it at a folder of audio files to replace or mix
+  with the CD soundtrack; loudness is matched to the original.
+- **Custom tubes**: reshape every tube from your disc (straight, twisty,
+  narrow, wide), or generate all 30 levels and their enemy mixes from a seed
+  number with a colour theme and an intensity. Two players with the same seed
+  get the same tubes.
+- **Tube editor**: the 15 tubes and 15 bonus tracks with a flying 3D preview,
+  draggable cross-sections, path tools, colour themes, wall textures from any
+  image, panel painting and per-tube enemy mixes (enemies listed by name).
+- **Online play**: N2O's 2-player split-screen mode over the internet or a
+  LAN (Direct IP, rollback netcode). Both players need the same build and the
+  same disc; mods are compared before the match starts.
+- **Sharper 3D**: optional sub-pixel geometry and perspective-correct textures.
+
+### What you need
+
+- Your own N2O disc image (USA, SLUS-00637) as a `.cue` + `.bin` dump. Other
+  versions are not supported (see Supported disc below).
+- **macOS** (tested on an Intel Mac): the Xcode command line tools, CMake,
+  Ninja and Python 3.11 or newer.
+- **Linux** (tested on Ubuntu, x86-64): gcc or clang, CMake, Ninja, Python
+  3.11 or newer, and the usual SDL desktop development packages (X11 or
+  Wayland, ALSA or PulseAudio/PipeWire headers).
+- **Windows**: planned. psxrecomp supports it, but this project has not been
+  built and tested there yet.
+- For the launcher and tube editor: PySide6. For your own music: ffmpeg.
+
+### Build
+
+```bash
+git clone https://github.com/colbyshores/n2o-remastered.git
+cd n2o-remastered
+N2O_DISC=/path/to/your/n2o.cue tools/build.sh
+```
+
+This builds the recompiler, translates the game from your disc and compiles
+it into `build-release/`. It takes a while the first time. `N2O_JOBS=2` uses
+fewer CPU cores (the default is 6).
+
+Then set up the launcher:
+
+```bash
+python3.11 -m venv tools/launcher/venv
+tools/launcher/venv/bin/pip install PySide6-Essentials
+tools/launcher/venv/bin/python tools/launcher/n2o_launcher.py
+```
+
+The launcher asks for your disc image if it cannot find it, and the Play
+button starts the game. The tube editor runs the same way:
+`tools/launcher/venv/bin/python tools/tube_editor/n2o_tube_editor.py`.
+
+To check a build, run the smoke test: it boots a copy of the build with
+every mod off, plays into the first tube and fails on a crash or freeze. It
+needs only Python 3.11+, and `--disc` is only needed if you have not picked
+your disc in the launcher yet.
+
+```bash
+python3 tools/smoke/n2o_smoke.py --disc /path/to/your/n2o.cue
+```
+
+#### Checks
+
+`tools/build.sh` first runs the project's quick checks and stops if one fails.
+To run them all yourself, including the checks' own tests:
+
+```bash
+tools/perf/check.sh
+```
+
+They need a C compiler, `objdump`, `nm` and Python 3.11 or newer.
+[AGENTS.md](AGENTS.md) explains each rule. After a cleanup of the mod code,
+`tools/verify_identical.sh` shows whether it still compiles to the same program.
+
+#### Disc files in the project folder
+
+If you keep your disc in the project folder, this checks it and lays it out the
+way the build expects, as `disc/n2o.cue`. Your original files are not changed,
+and git ignores both copies.
+
+```bash
+python3 psxrecomp/tools/prepare_disc.py --config game.toml --project-root . /path/to/your/n2o.cue
+```
+
+
+### Online play
 
 In the launcher's Netplay box, one player hosts (player 1, listens on a UDP
 port; forward it on your router for internet play) and the other joins with
 the host's address. "Use my mods in the match" shows a match code both
 players can compare; your own music and the reactive glow stay off online
 because they follow each machine's audio.
+
 
 ## Supported disc
 
@@ -296,8 +311,8 @@ address-based names (`func_8001309C`); better names and cleaner versions replace
 
 The game is also being decompiled into matching C; the matched functions are in
 `decomp/` (see above). 40.33% of code bytes matched (1,033 of 1,367 functions) as of
-December 3, 2026. See [PROGRESS.md](PROGRESS.md). This port does not depend on it: the
-recompiler translates the whole game from your disc.
+December 3, 2026. See [PROGRESS.md](PROGRESS.md). Neither build depends on it: the
+recompiler translates the whole game from your disc, and the port is written anew.
 
 ## Legal
 
