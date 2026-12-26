@@ -8,7 +8,8 @@
 #   tools/build_port.sh 3ds        build-3ds/n2o.3dsx
 #   tools/build_port.sh play       build-3ds-play/n2o.3dsx, half the size: for a person with an Old 3DS
 #   tools/build_port.sh banner     banner/: remakes the HOME Menu's moving banner, which is committed
-#   tools/build_port.sh cia        build-3ds/n2o.cia, with it
+#   tools/build_port.sh cia        build-3ds/n2o.cia, with it; then sdcheck
+#   tools/build_port.sh sdcheck    fails if the 3DS build writes to the SD card in play (in Mandarine); `sdcheck bait` tests the check
 #   tools/build_port.sh hw         build-3ds-hw/n2o.3dsx: runs by itself on a console, then leaves its log
 #                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1)
 #   tools/build_port.sh test       core, audio, network and Linux renderer tests; the network's stay on 127.0.0.1
@@ -53,7 +54,7 @@ build_doctor() {
 	need "linux, test" "glslangValidator" glslangValidator --version
 	need "test" "Vulkan validation layer" sh -c 'ls /usr/share/vulkan/explicit_layer.d/*validation*.json /etc/vulkan/explicit_layer.d/*validation*.json 2>/dev/null | grep -q .'
 	need "cia (downloaded by it)" "curl, unzip" sh -c 'command -v curl && command -v unzip'
-	need "emulator" "Mandarine" test -x "${MANDARINE:-../mandarine.AppImage}"
+	need "emulator, sdcheck (cia)" "Mandarine" test -x "${MANDARINE:-../mandarine.AppImage}"
 	need "emulator" "Xvfb, xdpyinfo" sh -c 'command -v Xvfb && command -v xdpyinfo'
 	need "assets, test-game" "disc/n2o.cue" test -f disc/n2o.cue
 	[ "$missing" = 0 ] && echo "PASS: nothing missing" || echo "Some steps will not work. See README.md."
@@ -154,7 +155,33 @@ cia_tools() {
 	[ -n "${BANNERTOOL:-}" ] || { fetch bannertool https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.2/bannertool-1.2.2-linux.zip \
 		206418c9e779b7e3b9055c2082ff07b2f31145b8bac8d707b3db2bfab92d93a1 279dffcc03be9644c19c0a5882dc057cf9340acdabd13882c7425801cd83f65d && export BANNERTOOL=$PWD/$CIA_TOOLS/bannertool; }
 }
-build_cia() { cia_tools && low make -C n2o_3ds -j"$N2O_JOBS" cia; }
+build_cia() {
+	cia_tools && build_3ds && low make -C n2o_3ds -j"$N2O_JOBS" cia
+	if [ -x "${MANDARINE:-../mandarine.AppImage}" ]; then build_sdcheck
+	else echo "NOTE: no emulator (MANDARINE), so sdcheck did not run: this CIA is not checked for SD writes in play"; fi
+}
+# The program, run as a person's build (no test logging) flying by itself for 150 s, longer than the log buffer of 1.00-1.03
+# took to fill (about 110 s), must not write to the SD card once while playing: one write there was a stall of 100 ms or more on a console.
+# `sdcheck bait` builds the old bug back in (SD_BAIT=1) and passes only if the check catches it.
+build_sdcheck() (
+	app=build-3ds/n2o.3dsx out=build-3ds-check
+	if [ "${1:-}" = bait ]; then
+		low make -C n2o_3ds -j"$N2O_JOBS" SD_BAIT=1 OUT="$PWD/build-3ds-bait" >/dev/null
+		app=build-3ds-bait/n2o.3dsx out=build-3ds-bait/check
+	fi
+	rm -rf "$out"
+	if ! low n2o_3ds/tools/emurun.sh --set player=1 --set capture= --level 0 --set tour=900 --frames 9000 --exit --timeout 2700 --out "$out" "$app" >"$out.txt" 2>&1; then
+		echo "sdcheck: FAILED, the emulator run did not finish ($out.txt)"; return 1
+	fi
+	line=$(grep "^sd: " "$out/n2o.log") || { echo "sdcheck: FAILED, the program said nothing about SD writes ($out/n2o.log)"; return 1; }
+	writes=${line#sd: } writes=${writes%% *}
+	if [ "${1:-}" = bait ]; then
+		[ "$writes" -gt 0 ] && { echo "sdcheck bait: the old bug made $writes SD writes in play, and the check caught them"; return 0; }
+		echo "sdcheck bait: FAILED, the old bug went unnoticed"; return 1
+	fi
+	[ "$writes" = 0 ] && { echo "sdcheck: no SD writes in 150 s of play"; return 0; }
+	echo "sdcheck: FAILED, $writes SD writes in play ($out/n2o.log): a stall each on a console"; return 1
+)
 # The HOME Menu's banner. Python packages of fixed versions, in a folder of their own: others may give other bytes.
 build_banner() (
 	venv=build-assets/tools/banner-venv
@@ -189,7 +216,7 @@ build_all() { for s in checks disc assets test linux 3ds cia; do step "$s"; "bui
 
 command=${1:-help}; shift || true
 case $command in
-doctor | disc | assets | models | linux | 3ds | play | banner | cia | hw | test | emulator | all) "build_$command" "$@" ;;
+doctor | disc | assets | models | linux | 3ds | play | banner | cia | sdcheck | hw | test | emulator | all) "build_$command" "$@" ;;
 test-game) build_test_game ;;
 *) sed -n '2,20p' "$self" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

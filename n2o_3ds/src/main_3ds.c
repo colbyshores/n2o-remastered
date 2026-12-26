@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/iosupport.h>
 #include <sys/stat.h>
 
 #define SD_DIR "sdmc:/3ds/n2o/"
@@ -62,7 +63,11 @@ void __system_allocateHeaps(void)
  * lines, which goes out on HOME, sleep and exit (log_flush); the once-a-second statistics are only for tests and
  * the appliance. Those statistics filled the old 16 KB buffer every minute or so, and its write was the stall
  * players saw. */
+#ifdef N2O_SD_BAIT
+enum { LOG_BUFFER = 16 * 1024, HITCH_US = 33000, HITCHES = 48 };      /* 1.00-1.03, for the check's self-test */
+#else
 enum { LOG_BUFFER = 64 * 1024, HITCH_US = 33000, HITCHES = 48 };
+#endif
 static FILE* log_file;
 static bool log_live, log_playing;
 static char last_message[256];
@@ -119,6 +124,34 @@ static void log_flush(void)
         fprintf(log_file, "hitch: %lu more\n", (unsigned long)s_hitches.lost);
     s_hitches.count = s_hitches.lost = 0;
     fflush(log_file);
+}
+
+/* ---- what reaches the SD card in play ----
+ * Every write of the card, whoever makes it (log, saves, updater), passes the device's write function, which is
+ * wrapped here and counted while the frame loop runs. HOME, sleep and exit are not play: their hook stops the count
+ * while it writes. A person's build should count none; `tools/build_port.sh cia` runs the program as a person's build
+ * (test setting player=1) for longer than the old log buffer took to fill, and fails on any. */
+static devoptab_t s_sd_device;
+static ssize_t (*s_sd_write)(struct _reent* r, void* fd, const char* ptr, size_t len);
+static volatile bool s_sd_counting;
+static volatile uint32_t s_sd_play_writes;
+
+static ssize_t counting_write(struct _reent* r, void* fd, const char* ptr, size_t len)
+{
+    if (s_sd_counting)
+        s_sd_play_writes++;
+    return s_sd_write(r, fd, ptr, len);
+}
+
+static void count_sd_writes(void)
+{
+    const int i = FindDevice("sdmc:");
+    if (i < 0 || !devoptab_list[i] || !devoptab_list[i]->write_r)
+        return;
+    s_sd_device = *devoptab_list[i];
+    s_sd_write = s_sd_device.write_r;
+    s_sd_device.write_r = counting_write;
+    devoptab_list[i] = &s_sd_device;
 }
 
 /* ---- clock ---- */
@@ -311,10 +344,12 @@ static n2o_pad read_pad(bool extra_buttons)
 }
 
 /* ---- test settings ----
- * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, tour, bench, cpu_walls
- * and net, net_address, net_port, net_local, net_pilot as in n2o_config; hold=1 keeps the last frame on screen instead of leaving. */
+ * sdmc:/3ds/n2o/n2o_test.cfg, "key=value" lines: level, frames, dt, script, capture, lod, look, tour, bench, cpu_walls,
+ * and net, net_address, net_port, net_local, net_pilot as in n2o_config; hold=1 keeps the last frame on screen instead of leaving;
+ * update=1 lets the updater run; player=1 logs as a person's build does (the check of SD writes in play). */
 static bool test_hold;
 static bool test_update;
+static bool test_any;                   /* a settings file: the updater waits unless update=1 */
 
 static void read_test_config(n2o_config* config)
 {
@@ -323,7 +358,8 @@ static void read_test_config(n2o_config* config)
     FILE* file = fopen(SD_DIR "n2o_test.cfg", "r");
     if (!file)
         return;
-    log_live = true;
+    log_live = test_any = true;
+    bool player = false;
     while (fgets(line, sizeof line, file)) {
         line[strcspn(line, "\r\n")] = 0;
         char* value = strchr(line, '=');
@@ -335,7 +371,10 @@ static void read_test_config(n2o_config* config)
         else if (!strcmp(line, "dt")) config->fixed_dt = strtof(value, NULL);
         else if (!strcmp(line, "hold")) test_hold = atoi(value) != 0;
         else if (!strcmp(line, "script") && *value) { snprintf(script, sizeof script, "%s", value); config->script_path = script; }
-        else if (!strcmp(line, "capture") && *value) { snprintf(capture, sizeof capture, "%s", value); config->capture_path = capture; }
+        else if (!strcmp(line, "capture")) {        /* empty: no picture at the end (sdcheck) */
+            snprintf(capture, sizeof capture, "%s", value);
+            config->capture_path = *value ? capture : NULL;
+        }
         else if (!strcmp(line, "lod") && *value) { snprintf(lod, sizeof lod, "%s", value); config->lod = lod; }
         else if (!strcmp(line, "look") && *value) { snprintf(look, sizeof look, "%s", value); config->look = look; }
         else if (!strcmp(line, "net")) config->net = atoi(value);
@@ -347,9 +386,11 @@ static void read_test_config(n2o_config* config)
         else if (!strcmp(line, "update")) test_update = atoi(value) != 0;
         else if (!strcmp(line, "bench")) config->bench = atoi(value);
         else if (!strcmp(line, "cpu_walls")) config->cpu_walls = atoi(value);
+        else if (!strcmp(line, "player")) player = atoi(value) != 0;   /* log as a person's build does */
         else if (*value) plat_log("test: unknown setting %s", line);
     }
     fclose(file);
+    log_live = !player;
     plat_log("test: level %d, frames %d, dt %ld us, script %s, capture %s", config->start_level, config->max_frames,
              (long)(config->fixed_dt * 1e6f), config->script_path ? config->script_path : "-",
              config->capture_path ? config->capture_path : "-");
@@ -475,7 +516,7 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
         sum->dynamic_vertices_peak = t.dynamic_vertices_peak;
     if (start - s->since < SYSCLOCK_ARM11)
         return;
-#ifndef N2O_HW_SECONDS
+#if !defined(N2O_HW_SECONDS) && !defined(N2O_SD_BAIT)      /* the bait: the bug of 1.00-1.03, for the check's self-test */
     if (!log_live) {                    /* a person's build: nothing to the card in play */
         *s = (frame_stats){ .since = start, .last = start };
         memset(sum, 0, sizeof *sum);
@@ -519,7 +560,10 @@ static void on_screen_apt(APT_HookType type, void *param)
         s_dark_again = true;
     else if (type == APTHOOK_ONSUSPEND || type == APTHOOK_ONSLEEP || type == APTHOOK_ONEXIT) {
         bottom_light(true);
+        const bool counting = s_sd_counting;
+        s_sd_counting = false;
         log_flush();                    /* the game is not in front: a slow card costs nothing */
+        s_sd_counting = counting;
     }
 }
 
@@ -538,6 +582,7 @@ static void run(bool extra_buttons, bool bench)
     s_hitches.since = stats.since;
     log_flush();
     log_playing = true;
+    s_sd_counting = true;
     while (aptMainLoop()) {
         bottom_dark_again();
         C3D_FrameSync();        /* start every frame at a vblank: the core's clock then steps evenly */
@@ -552,6 +597,8 @@ static void run(bool extra_buttons, bool bench)
         if (!more || hw_time_is_up())
             break;
     }
+    s_sd_counting = false;
+    plat_log("sd: %lu writes while playing", (unsigned long)s_sd_play_writes);
     if (test_hold) {
         plat_log("test: holding the last frame");
         while (aptMainLoop()) {
@@ -588,6 +635,7 @@ int main(void)
     n2o_config config = { .start_level = -1 };
     bool new_model = false;
     set_float_mode();
+    count_sd_writes();
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/n2o", 0777);
     log_file = fopen(SD_DIR "n2o.log", "w");
@@ -633,7 +681,7 @@ int main(void)
     if (started) {
         plat_log("ready: linear %lu KB free", (unsigned long)linearSpaceFree() / 1024);
 #ifndef N2O_HW_SECONDS
-        if (!log_live || test_update)           /* in a test only when it asks for that */
+        if (!test_any || test_update)           /* in a test only when it asks for that */
             update_begin();
 #endif
         run(extra_buttons, config.bench != 0);

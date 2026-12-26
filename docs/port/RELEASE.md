@@ -9,7 +9,8 @@ Nobody uploads one without being told to.** The item was made on 2026-12-24 with
 
 1. Raise `n2o_3ds/VERSION`, for example to `1.01`, and commit. The counter goes up to 15; after `1.15` comes `2.00`
    (`n2o_3ds/tools/version.py` says why). The console refuses to install a version that is not newer.
-2. `tools/build_port.sh test` and `tools/build_port.sh cia`. The build reads the version back out of the file.
+2. `tools/build_port.sh test` and `tools/build_port.sh cia`. The build reads the version back out of the file, and `cia`
+   ends with `sdcheck`: a CIA that writes to the SD card in play, or was built without the emulator, is not released.
 3. **Install it on a console and start it once, before it is public.** That needs FBI and goes over whatever is installed.
 4. Upload the file, always under the same name, and only then set the version:
 

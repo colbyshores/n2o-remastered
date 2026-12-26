@@ -7,7 +7,7 @@
 #     --dt S        fixed seconds per frame (default 0.0166667; 0 = the real clock)
 #     --script F    scripted input, a path on the emulated SD card
 #     --exit        let the program quit instead of holding its last frame (tests the shutdown)
-#     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench, tour, cpu_walls, update; may be repeated
+#     --set KEY=VALUE   another line of the test settings (src/main_3ds.c): lod, look, bench, tour, cpu_walls, update, player; may be repeated
 #     --put FILE    a file for the card's 3ds/n2o beforehand, such as an updater.cfg
 #     --out DIR     results (default: a new temporary directory)     --timeout S  (default 300)
 #
@@ -80,8 +80,8 @@ done
 sd=$lane/data/mandarine-emu/sdmc/3ds
 mkdir -p "$sd/n2o" "$lane/config/mandarine-emu" "$lane/run" && chmod 700 "$lane/run"
 cp "$HOME/.local/share/mandarine-emu/sysdata/dspfirm.cdc" "$sd/" 2>/dev/null
-printf '%s\n' "level=$level" "frames=$frames" "dt=$dt" "script=$script" "hold=$hold" "${settings[@]}" \
-  "capture=sdmc:/3ds/n2o/frame.ppm" >"$sd/n2o/n2o_test.cfg"
+printf '%s\n' "level=$level" "frames=$frames" "dt=$dt" "script=$script" "hold=$hold" \
+  "capture=sdmc:/3ds/n2o/frame.ppm" "${settings[@]}" >"$sd/n2o/n2o_test.cfg"      # --set may change any of them
 [ -z "$put" ] || cp "$put" "$sd/n2o/" || die "cannot copy $put"
 config=$lane/config/mandarine-emu/qt-config.ini; cp "$own_settings" "$config"
 set_key() {                                   # a value only counts while its "\default" twin is false

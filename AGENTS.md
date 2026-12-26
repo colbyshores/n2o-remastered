@@ -457,6 +457,10 @@ clock, stereo setting and scene with every number.
 - Release: `docs/port/RELEASE.md`. **Never upload a `.cia` or `.3dsx` anywhere public unless the owner says so for that
   release**: they hold the disc's art and music. The version is `n2o_3ds/VERSION` and nothing else.
 - No blocking SD access in the frame loop. Check HOME, lid and exit paths.
+- **Nothing writes to the SD card in play** in a person's build: 1.00-1.03 shipped a per-second log line whose
+  buffer wrote itself out inside a frame, a 100 ms stall about every 110 s. `tools/build_port.sh sdcheck` counts every
+  SD write in 150 s of play (the program wraps the card's write function) and fails on one; `cia` runs it, and
+  `sdcheck bait` proves it still catches that bug. A CIA for a person is built with `cia`, never `make cia` alone.
 - The bottom backlight is off while the game is in front. Open `gsp::Lcd` for one command and close it; a session
   held across HOME or sleep deadlocks the console (`../mdk-sdl`). Light it on suspend, sleep and every exit.
 

@@ -66,6 +66,10 @@ CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STE
 else
 CFLAGS += -DN2O_HW_STEREO=0
 endif
+# SD_BAIT=1: the old per-second log line back in a person's build, so `tools/build_port.sh sdcheck` can show it fails.
+ifeq ($(SD_BAIT),1)
+CFLAGS += -DN2O_SD_BAIT
+endif
 LDFLAGS := -specs=3dsx.specs $(ARCH) -g -Wl,--gc-sections -Wl,-Map,$(OUT)/n2o.map
 LIBS    := -L$(DEVKITPRO)/libctru/lib -lcitro3d -lctru -lm
 
