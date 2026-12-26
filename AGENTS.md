@@ -354,7 +354,8 @@ Never commit disc images, BIOS dumps, `generated/`, or anything derived from a
 disc, including tube projects. `decomp/` has its own licence and `psxrecomp/`
 is noncommercial; keep every LICENSE file. The one exception, by the owner's
 decision of 2026-12-24: the README's screenshots in `docs/screenshots`, a few
-frames at most 1920x1080 and JPEG, never textures, models or sounds on their own.
+frames at most 1920x1080 and JPEG, never textures, models or sounds on their own; and,
+of 2026-12-25, the HOME Menu banner in `banner/` with its 2.45-second sound.
 
 ### P6 — Evidence for changes (review)
 
@@ -452,7 +453,7 @@ clock, stereo setting and scene with every number.
 - Flat art with small letters is not for ETC1A4: two colours for 4x4 pixels. The logo and the button signs are RGBA8 at
   the size they are drawn, without mips. A wide picture in a square texture gets blurred along one side.
 - The HOME Menu's banner: rigid parts only, never a skin; rules at the top of `tools/banner/build.py`. The banner holds the
-  disc's beetle, so commit the recipe and `made.sha256`, never the `.cgfx`.
+  disc's beetle; it and its sound are committed in `banner/` by the owner's exception (P5). Remake them with `tools/build_port.sh banner`.
 - Release: `docs/port/RELEASE.md`. **Never upload a `.cia` or `.3dsx` anywhere public unless the owner says so for that
   release**: they hold the disc's art and music. The version is `n2o_3ds/VERSION` and nothing else.
 - No blocking SD access in the frame loop. Check HOME, lid and exit paths.

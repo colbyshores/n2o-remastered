@@ -170,21 +170,17 @@ probe:
 
 cia: $(OUT)/n2o.cia
 
-# The banner is a model with a moving beetle from the disc: `tools/build_port.sh banner` makes it (tools/banner/build.py).
-$(ASSETS)/banner/banner.cgfx:
-	@echo "$@ is missing: run tools/build_port.sh banner"; exit 1
-
-$(OUT)/n2o.bnr: $(ASSETS)/banner/banner.cgfx $(HERE)/assets/banner.wav
-	@mkdir -p $(@D)
-	$(BANNERTOOL) makebanner -ci $(ASSETS)/banner/banner.cgfx -a $(HERE)/assets/banner.wav -o $@
+# The banner, committed in banner/ (owner, 2026-12-25): the beetle model and the sound "I want you to trip like I do"
+# in one file. `tools/build_port.sh banner` remakes it.
+BANNER ?= $(HERE)/../banner/banner.bnr
 
 # The HOME Menu shows such a banner only if the flag "extended banner" is set, which smdhtool does not know.
 $(OUT)/n2o_cia.smdh: $(OUT)/n2o.smdh
 	$(PYTHON) -c "import sys; d = bytearray(open(sys.argv[1], 'rb').read()); d[0x2028] |= 0x20; open(sys.argv[2], 'wb').write(d)" $< $@
 
-$(OUT)/n2o.cia: $(HERE)/VERSION $(OUT)/n2o.elf $(OUT)/n2o_cia.smdh $(OUT)/n2o.bnr $(HERE)/assets/n2o.rsf romfs
+$(OUT)/n2o.cia: $(HERE)/VERSION $(OUT)/n2o.elf $(OUT)/n2o_cia.smdh $(BANNER) $(HERE)/assets/n2o.rsf romfs
 	$(MAKEROM) -f cia -o $@ -rsf $(HERE)/assets/n2o.rsf -target t -exefslogo -elf $(OUT)/n2o.elf \
-	  -icon $(OUT)/n2o_cia.smdh -banner $(OUT)/n2o.bnr -DAPP_ROMFS=$(OUT)/romfs -ver $(shell $(PYTHON) $(VERSION) --packed)
+	  -icon $(OUT)/n2o_cia.smdh -banner $(BANNER) -DAPP_ROMFS=$(OUT)/romfs -ver $(shell $(PYTHON) $(VERSION) --packed)
 	$(PYTHON) $(VERSION) --check $@
 
 clean:

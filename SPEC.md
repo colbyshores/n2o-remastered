@@ -502,7 +502,11 @@ its top lists what a banner may be; the sibling ports found that out on consoles
   its foot goes as high and as fast as in the game: 32 units, once in 12 steps, in three groups.
 - The beetle's painted light is baked into its texture and the menu's light is off.
 - 245 KB of the 512 allowed. The checksum is in `tools/banner/made.sha256`.
-- Not seen on a console yet: that the menu shows it, how far it turns the beetle, and what its rounded edge cuts off.
+- Its sound is "I want you to trip like I do", her voice alone from CD track 2 (owner, 2026-12-25): the one bar where the
+  beat drops out, separated from the music with Demucs and faded out, 2.45 s. `tools/banner/sound.py` records how; the
+  build does not run it.
+- The finished files are committed in `banner/` (owner, 2026-12-25): the CIA takes `banner/banner.bnr` as it is, so
+  building one needs no model, pycgfx or Demucs. Seen on the owner's New 3DS; the logo was lowered after that photo.
 
 ### 5.10 Updates (owner, 2026-12-24)
 

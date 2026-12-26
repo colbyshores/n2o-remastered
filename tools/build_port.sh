@@ -7,7 +7,7 @@
 #   tools/build_port.sh linux      build-linux/n2o
 #   tools/build_port.sh 3ds        build-3ds/n2o.3dsx
 #   tools/build_port.sh play       build-3ds-play/n2o.3dsx, half the size: for a person with an Old 3DS
-#   tools/build_port.sh banner     build-assets/banner: the moving picture of the 3DS's HOME Menu
+#   tools/build_port.sh banner     banner/: remakes the HOME Menu's moving banner, which is committed
 #   tools/build_port.sh cia        build-3ds/n2o.cia, with it
 #   tools/build_port.sh hw         build-3ds-hw/n2o.3dsx: runs by itself on a console, then leaves its log
 #                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1)
@@ -154,7 +154,7 @@ cia_tools() {
 	[ -n "${BANNERTOOL:-}" ] || { fetch bannertool https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.2/bannertool-1.2.2-linux.zip \
 		206418c9e779b7e3b9055c2082ff07b2f31145b8bac8d707b3db2bfab92d93a1 279dffcc03be9644c19c0a5882dc057cf9340acdabd13882c7425801cd83f65d && export BANNERTOOL=$PWD/$CIA_TOOLS/bannertool; }
 }
-build_cia() { cia_tools && build_banner && low make -C n2o_3ds -j"$N2O_JOBS" cia; }
+build_cia() { cia_tools && low make -C n2o_3ds -j"$N2O_JOBS" cia; }
 # The HOME Menu's banner. Python packages of fixed versions, in a folder of their own: others may give other bytes.
 build_banner() (
 	venv=build-assets/tools/banner-venv
@@ -176,11 +176,16 @@ build_banner() (
 	read -r want _ <tools/banner/made.sha256
 	read -r got _ < <(sha256sum build-assets/banner/banner.cgfx)
 	if [ "$want" = "$got" ]; then echo "banner.cgfx is the recorded one"; else echo "NOTE: banner.cgfx differs from the one in tools/banner/made.sha256"; fi
+	# The finished banner lives in banner/, committed (owner, 2026-12-25): the CIA takes banner/banner.bnr as it is.
+	cia_tools
+	cp build-assets/banner/banner.cgfx banner/banner.cgfx
+	"$BANNERTOOL" makebanner -ci banner/banner.cgfx -a banner/banner.wav -o banner/banner.bnr
+	echo "banner/banner.bnr: the model and banner/banner.wav; commit both"
 )
 build_hw() { low make -C n2o_3ds -j"$N2O_JOBS" HW=1 OUT="$PWD/build-3ds-hw"; }
 build_emulator() { low n2o_3ds/tools/emurun.sh "$@"; }
 build_checks() { tools/perf/check.sh --quick; }
-build_all() { for s in checks disc assets test linux 3ds banner cia; do step "$s"; "build_$s"; done; step done; }
+build_all() { for s in checks disc assets test linux 3ds cia; do step "$s"; "build_$s"; done; step done; }
 
 command=${1:-help}; shift || true
 case $command in

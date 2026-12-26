@@ -161,8 +161,8 @@ tools/build_port.sh cia                                   # build-3ds/n2o.cia wi
 | `linux` | `build-linux/n2o` | Vulkan 1.3, SDL3, `glslangValidator` |
 | `3ds` | `build-3ds/n2o.3dsx` | devkitPro with devkitARM, libctru, citro3d, 3ds-curl and 3ds-mbedtls; Python with numpy and Pillow |
 | `play` | `build-3ds-play/n2o.3dsx`, for an Old 3DS: only its textures, so half the size to send | the same as `3ds` |
-| `banner` | `build-assets/banner/banner.cgfx`, the moving picture in the HOME Menu, and `preview.gif` of it | the red beetle of `models`, which it makes if missing; downloads Python packages of fixed versions once |
-| `cia` | `build-3ds/n2o.cia`, to install, with icon and banner | the same as `3ds` and `banner`, and curl and unzip: it downloads `makerom` 0.18.4 and `bannertool` 1.2.2 once, checked by their hashes (or set `MAKEROM` and `BANNERTOOL`) |
+| `banner` | remakes [banner/](banner/README.md), the moving picture and sound of the HOME Menu, which is committed; only needed after changing it | the red beetle of `models`, which it makes if missing; downloads Python packages of fixed versions and `bannertool` once |
+| `cia` | `build-3ds/n2o.cia`, to install, with icon and the committed banner | the same as `3ds`, and curl and unzip: it downloads `makerom` 0.18.4 and `bannertool` 1.2.2 once, checked by their hashes (or set `MAKEROM` and `BANNERTOOL`) |
 | `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself; `HW_NET=2 HW_NET_ADDRESS=...` joins a network game there, `HW_NET=1` hosts one | the same as `3ds` |
 | `test` | nothing: runs the tests; those of the network stay on 127.0.0.1 | SDL3, Vulkan and its validation layer |
 | `test-game` | nothing: compares the game rules with the original code | your disc; slow the first time |
@@ -195,9 +195,9 @@ news, it says nothing; `checked=0` in `sdmc:/3ds/n2o/updater.cfg` switches it of
 update themselves. No release is public yet ([docs/port/RELEASE.md](docs/port/RELEASE.md)).
 
 **Logo, icon and banner.** The title's logo and the icon come from [art/](art/README.md). The banner that the 3DS shows in
-its HOME Menu has the logo and the red beetle, whose legs move as in the game. It is made from your disc, so the repo holds
-only how to make it; the same input gives the same bytes, which `banner` checks. No emulator here runs the HOME Menu, and
-**nobody has seen the banner on a console yet**.
+its HOME Menu has the logo and the red beetle, whose legs move as in the game, and says "I want you to trip like I do",
+her voice alone from the soundtrack's Trip Like I Do. It is finished and committed in [banner/](banner/README.md), so a CIA
+needs nothing more; `banner` remakes it after a change, with the same bytes. It has been seen on the owner's New 3DS.
 
 **Paint.** On the page where you choose your ship, square goes on to its colours and its pattern, as in
 the original. The paint is saved with the options.
@@ -311,7 +311,7 @@ recompiler translates the whole game from your disc.
   has its own terms (interoperability and preservation only). The native port's network
   library, ENet, is MIT (`third_party/enet/LICENSE`), and so is pycgfx, which writes the 3DS banner
   (`third_party/pycgfx/LICENSE`), and 3ds-updater
-  (`third_party/3ds-updater/LICENSE`). The pictures in `art/` show N2O's own logo and cover, and those in `docs/screenshots` the game's art; neither is under our licence.
+  (`third_party/3ds-updater/LICENSE`). The pictures in `art/` show N2O's own logo and cover, those in `docs/screenshots` the game's art, and `banner/` holds the game's beetle and a moment of its soundtrack; none of these is under our licence.
 
 ## Credits
 

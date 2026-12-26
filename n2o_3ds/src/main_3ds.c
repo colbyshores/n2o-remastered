@@ -57,10 +57,14 @@ void __system_allocateHeaps(void)
 }
 
 /* ---- log ----
- * Statistics lines stay in the file buffer unless a test is watching: no SD writes in the frame
- * loop. Everything else is rare and goes out at once, so a crash leaves it on the card. */
+ * No SD writes in the frame loop: one is easily 100 ms on a console. Before play, and whenever a test is watching,
+ * every line goes out at once. In play (a person's build) lines wait in a buffer far larger than a session's few
+ * lines, which goes out on HOME, sleep and exit (log_flush); the once-a-second statistics are only for tests and
+ * the appliance. Those statistics filled the old 16 KB buffer every minute or so, and its write was the stall
+ * players saw. */
+enum { LOG_BUFFER = 64 * 1024, HITCH_US = 33000, HITCHES = 48 };
 static FILE* log_file;
-static bool log_live;
+static bool log_live, log_playing;
 static char last_message[256];
 
 static void log_line(bool flush, const char* format, va_list args)
@@ -70,7 +74,7 @@ static void log_line(bool flush, const char* format, va_list args)
     svcOutputDebugString(last_message, (s32)strlen(last_message));
     if (log_file) {
         fputs(last_message, log_file);
-        if (flush || log_live)
+        if (log_live || (flush && !log_playing))
             fflush(log_file);
     }
 }
@@ -89,6 +93,32 @@ static void __attribute__((format(printf, 1, 2))) log_quiet(const char* format, 
     va_start(args, format);
     log_line(false, format, args);
     va_end(args);
+}
+
+/* Frames slower than two vblanks, when and how long, written with the log (level loads among them). */
+static struct { uint64_t since; uint32_t count, lost; struct { uint32_t at_ms, us; } item[HITCHES]; } s_hitches;
+
+static void note_hitch(uint64_t now, uint32_t us)
+{
+    if (s_hitches.count == HITCHES) {
+        s_hitches.lost++;
+        return;
+    }
+    s_hitches.item[s_hitches.count].at_ms = (uint32_t)((now - s_hitches.since) / (SYSCLOCK_ARM11 / 1000));
+    s_hitches.item[s_hitches.count++].us = us;
+}
+
+static void log_flush(void)
+{
+    if (!log_file)
+        return;
+    for (uint32_t i = 0; i < s_hitches.count; i++)
+        fprintf(log_file, "hitch: at %lu.%lu s, %lu ms\n", (unsigned long)(s_hitches.item[i].at_ms / 1000),
+                (unsigned long)(s_hitches.item[i].at_ms % 1000 / 100), (unsigned long)(s_hitches.item[i].us / 1000));
+    if (s_hitches.lost)
+        fprintf(log_file, "hitch: %lu more\n", (unsigned long)s_hitches.lost);
+    s_hitches.count = s_hitches.lost = 0;
+    fflush(log_file);
 }
 
 /* ---- clock ---- */
@@ -430,6 +460,8 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
     }
     if (s->last && start - s->last > s->worst)
         s->worst = start - s->last;
+    if (s->last && ticks_to_us(start - s->last) > HITCH_US)
+        note_hitch(start, (uint32_t)ticks_to_us(start - s->last));
     s->last = start;
     s->cpu += end - start - t.wait_ticks;
     s->frames++;
@@ -443,6 +475,13 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
         sum->dynamic_vertices_peak = t.dynamic_vertices_peak;
     if (start - s->since < SYSCLOCK_ARM11)
         return;
+#ifndef N2O_HW_SECONDS
+    if (!log_live) {                    /* a person's build: nothing to the card in play */
+        *s = (frame_stats){ .since = start, .last = start };
+        memset(sum, 0, sizeof *sum);
+        return;
+    }
+#endif
     const unsigned long n = s->frames, frame = ticks_to_us(start - s->since) / n, cpu = ticks_to_us(s->cpu) / n;
     const unsigned long worst = ticks_to_us(s->worst), gpu = sum->gpu_us / n;
     log_quiet("stat: frame %lu.%02lu ms (worst %lu.%02lu) cpu %lu.%02lu gpu %lu.%02lu eyes %lu draws %lu verts %lu "
@@ -478,8 +517,10 @@ static void on_screen_apt(APT_HookType type, void *param)
     (void)param;
     if (type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP)
         s_dark_again = true;
-    else if (type == APTHOOK_ONSUSPEND || type == APTHOOK_ONSLEEP || type == APTHOOK_ONEXIT)
+    else if (type == APTHOOK_ONSUSPEND || type == APTHOOK_ONSLEEP || type == APTHOOK_ONEXIT) {
         bottom_light(true);
+        log_flush();                    /* the game is not in front: a slow card costs nothing */
+    }
 }
 
 static void bottom_dark_again(void)
@@ -494,6 +535,9 @@ static void run(bool extra_buttons, bool bench)
 {
     frame_stats stats = { .since = svcGetSystemTick() };
     rd_c3d_totals sum = { 0 };
+    s_hitches.since = stats.since;
+    log_flush();
+    log_playing = true;
     while (aptMainLoop()) {
         bottom_dark_again();
         C3D_FrameSync();        /* start every frame at a vblank: the core's clock then steps evenly */
@@ -548,7 +592,7 @@ int main(void)
     mkdir("sdmc:/3ds/n2o", 0777);
     log_file = fopen(SD_DIR "n2o.log", "w");
     if (log_file)
-        setvbuf(log_file, NULL, _IOFBF, 16 * 1024);
+        setvbuf(log_file, NULL, _IOFBF, LOG_BUFFER);
 
     gfxInitDefault();
     for (int side = 0; side < 2; side++) {      /* nothing is drawn below yet: black, not noise */
@@ -609,6 +653,8 @@ int main(void)
     bottom_light(true);                 /* the launcher does not light it again */
     aptUnhook(&s_screen_hook);
     gfxExit();
+    log_playing = false;
+    log_flush();
     plat_log("exit: %s", started ? "clean" : "failed to start");
 #ifdef N2O_HW_SECONDS
     plat_log("RESULT %s %s", complete && (started || !N2O_HW_BENCH) ? "COMPLETE" : "INCOMPLETE", N2O_HW_BUILD);
