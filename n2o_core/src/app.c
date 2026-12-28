@@ -51,6 +51,7 @@ static struct {
     n2o_look look, look_asked;              /* shown; chosen, since step look_since */
     int look_since;
     int stereo_depth;                       /* the menu's setting, as last given to the renderer */
+    int wide_800;                           /* the menu's 800px switch as given to the renderer, -1 before the first */
     int tour_stages, tour_left;             /* begun; steps still to show of this one */
     int bonus;                              /* a script starts in the bonus version of its level, flown by player 1 or 2 */
     script_line script[SCRIPT_LINES];
@@ -469,6 +470,13 @@ static void play_draw(float t)
         app.stereo_depth = app.menu.depth;
         rd_stereo_depth((float)app.stereo_depth / 5.0f);
     }
+    if (app.has_menu) {
+        const int wide = app.menu.wide_800 && plat_has_wide_mode();
+        if (wide != app.wide_800) {
+            app.wide_800 = wide;
+            rd_wide_mode(wide != 0);
+        }
+    }
     n2o_scene_clear(s);
     rd_frame_begin(s->clear);
     const n2o_game *now = in_network() ? &app.seen : &app.now, *before = in_network() ? &app.seen_before : &app.before;
@@ -531,7 +539,7 @@ bool n2o_app_init(const n2o_config *config)
     memset(&app, 0, sizeof app);
     app.config = *config;
     n2o_walls_by_cpu = config->cpu_walls;
-    app.level_key = app.stereo_depth = -1;
+    app.level_key = app.stereo_depth = app.wide_800 = -1;
     app.pack_data = n2o_pack_load(&app.pack, PACK);
     if (!app.pack_data) {
         plat_log("n2o.pak is missing or invalid: run tools/assets/n2o_convert.py");

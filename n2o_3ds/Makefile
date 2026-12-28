@@ -44,7 +44,12 @@ CFLAGS  := $(ARCH) -O2 -g -ffunction-sections -fdata-sections -mword-relocations
 ifeq ($(HW),1)
 HW_SECONDS ?= 60
 HW_LEVEL   ?= -1
+# Nobody can move the appliance's slider from here: HW_STEREO=1 forces it up (stereo), 2 forces it down (mono, or
+# wide with HW_WIDE=1), 0 reads the console's slider as a person's build does.
 HW_STEREO  ?= 0
+# HW_WIDE=1 forces the 800x240 top screen whenever the slider is down, whatever the saved option says: the appliance
+# can carry no settings file, so pair it with HW_STEREO=2. It changes nothing in a normal build.
+HW_WIDE    ?= 0
 # HW_BENCH=1 runs the experiment of n2o/bench.h instead of the game, under four minutes; HW_LOD is a chain of detailed
 # insects as n2o/look.h reads it, for example HW_LOD=600/300/0:48/20x8,1200/600/300.
 HW_BENCH   ?= 0
@@ -61,10 +66,11 @@ CFLAGS += -DN2O_PROFILE
 endif
 HW_BUILD   ?= $(shell date +%Y%m%d-%H%M%S)
 CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) \
+          -DN2O_HW_WIDE=$(HW_WIDE) \
           -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_TOUR=$(HW_TOUR) -DN2O_HW_LOD='"$(HW_LOD)"' \
           -DN2O_HW_NET=$(HW_NET) -DN2O_HW_NET_ADDRESS='"$(HW_NET_ADDRESS)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'
 else
-CFLAGS += -DN2O_HW_STEREO=0
+CFLAGS += -DN2O_HW_STEREO=0 -DN2O_HW_WIDE=0
 endif
 # SD_BAIT=1: the old per-second log line back in a person's build, so `tools/build_port.sh sdcheck` can show it fails.
 ifeq ($(SD_BAIT),1)

@@ -498,7 +498,8 @@ against emulator is the closest we get (`SPEC.md` §8.4).
   interrupt another project's run or its queue.
 - Build for it with `tools/build_port.sh hw`. It cannot receive a settings file,
   so settings are baked in. It returns only `.log` and `.txt` files from under
-  `/3ds/`, never images. It cannot move the 3D slider: use `HW_STEREO=1`.
+  `/3ds/`, never images. It cannot move the 3D slider: `HW_STEREO=1` forces it up, `2` forces it down, `0` reads
+  the console's.
 - `n2o_3ds/tools/hwrun.sh FILE.3dsx --id BUILD` pushes a build, waits, and fetches
   the result. It refuses builds that cannot end by themselves, and any console
   but the appliance.

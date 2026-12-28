@@ -53,8 +53,18 @@ typedef struct { void* vertices; uint16_t* indices; uint32_t vertex_count, index
 _Static_assert(N2O_WALL_PLACES <= MAX_HANDLES && N2O_MAX_HANDLES <= MAX_HANDLES, "handles of the shader");
 typedef struct { bool flat; n2o_view view; const n2o_draw* draws; uint32_t count; } draw_pass;
 
+/* The top screen's three looks: one 400x240 picture, the two eyes' pair, or one 800x240 picture across the
+ * whole panel (800px mode). Only the wide boundary rebuilds the targets — mono and stereo share the 400x240
+ * pair and only move the mode — and a change waits MODE_STEADY frames at the new wish; targets a failed change
+ * left missing come back with the next confirmed one. */
+enum { DISPLAY_MONO, DISPLAY_STEREO, DISPLAY_WIDE };
+enum { MODE_STEADY = 3 };
+
 static struct {
     bool ready, in_frame, gpu_busy, stereo;
+    int mode;                               /* which of the three the targets are made for */
+    int out_w;                              /* their physical width: 800 in wide mode, else the logical 400 */
+    bool mode_known;                        /* the first frame sets its mode at once; after that it is debounced */
     DVLB_s* dvlb;
     shaderProgram_s program;
     C3D_RenderTarget* target[2];
@@ -90,7 +100,45 @@ static struct {
     float tint[4], path;
 } bound;
 
+/* ---- the top screen's mode: what the frame, the harness and the core have to say about it ---- */
+
+static float depth_factor = 1.0f;
+static int forced_stereo = -1;
+void rd_c3d_force_stereo(int on) { forced_stereo = on; }
+void rd_stereo_depth(float factor) { depth_factor = n2o_clamp(factor, 0.0f, 2.0f); }
+
+static bool wide_asked;                     /* what the core asked for with rd_wide_mode */
+static int forced_wide = -1;                /* the hardware harness's override */
+static bool wide_failed;                    /* the wide target or gfxIsWide did not come up: no retry storm */
+static int mode_wanted, mode_steady;        /* the debouncer: frames the wanted mode has held */
+
+void rd_c3d_force_wide(int on) { forced_wide = on; }
+
 /* ---- life cycle ---- */
+
+/* The two eyes' 400x240 targets. Not inside a Citro3D frame. */
+static void drop_targets(void);
+static bool make_normal_targets(void)
+{
+    for (int eye = 0; eye < 2; eye++) {
+        rd.target[eye] = C3D_RenderTargetCreate(SCREEN_H, SCREEN_W, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+        if (!rd.target[eye]) {
+            drop_targets();                       /* transactional: nothing half-made is left behind */
+            return false;
+        }
+        C3D_RenderTargetSetOutput(rd.target[eye], GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, TRANSFER_FLAGS);
+    }
+    return true;
+}
+
+static void drop_targets(void)
+{
+    for (int eye = 0; eye < 2; eye++)
+        if (rd.target[eye]) {
+            C3D_RenderTargetDelete(rd.target[eye]);
+            rd.target[eye] = NULL;
+        }
+}
 
 bool rd_init(void)
 {
@@ -100,14 +148,15 @@ bool rd_init(void)
         return false;
     }
     rd.ready = true;
-    for (int eye = 0; eye < 2; eye++) {
-        rd.target[eye] = C3D_RenderTargetCreate(SCREEN_H, SCREEN_W, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-        if (!rd.target[eye]) {
-            plat_log("render: no video memory for eye %d", eye);
-            return false;
-        }
-        C3D_RenderTargetSetOutput(rd.target[eye], GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, TRANSFER_FLAGS);
-    }
+    rd.out_w = SCREEN_W;
+    rd.mode = -1;                                 /* unknown: the first frame sets and confirms its mode at once */
+    rd.mode_known = false;
+    wide_asked = wide_failed = false;
+    mode_wanted = mode_steady = 0;
+    forced_stereo = forced_wide = -1;
+    depth_factor = 1.0f;
+    if (!make_normal_targets())
+        return false;
     rd.dvlb = DVLB_ParseFile((u32*)(uintptr_t)n2o_shbin, n2o_shbin_size);
     if (!rd.dvlb || R_FAILED(shaderProgramInit(&rd.program)) ||
         R_FAILED(shaderProgramSetVsh(&rd.program, &rd.dvlb->DVLE[0]))) {
@@ -188,17 +237,80 @@ void rd_shutdown(void)
         shaderProgramFree(&rd.program);
         DVLB_Free(rd.dvlb);
     }
-    for (int eye = 0; eye < 2; eye++)
-        if (rd.target[eye])
-            C3D_RenderTargetDelete(rd.target[eye]);
+    drop_targets();
+    /* Back to the standard 2D look before the services go, with the GPU queue empty: a wide or stereo
+     * mode left set would be handed to whatever starts after us. */
+    if (rd.mode == DISPLAY_WIDE)
+        gfxSetWide(false);
+    else if (rd.mode == DISPLAY_STEREO)
+        gfxSet3D(false);
+    rd.mode = -1;
+    rd.mode_known = false;
     C3D_Fini();
     rd.ready = false;
 }
 
-static float depth_factor = 1.0f;
-static int forced_stereo = -1;
-void rd_c3d_force_stereo(int on) { forced_stereo = on; }
-void rd_stereo_depth(float factor) { depth_factor = n2o_clamp(factor, 0.0f, 2.0f); }
+
+void rd_wide_mode(bool enable)
+{
+    if (wide_asked == enable)
+        return;
+    wide_asked = enable;
+    wide_failed = false;                    /* a fresh asking may try the wide target again */
+    mode_steady = 0;
+}
+
+/* The top screen's mode: one 800x240 target when wide, the two eyes' 400x240 otherwise. gfxSetWide and gfxSet3D
+ * write the same libctru mode, and libctru presents asynchronously: the mode is read when the next picture is
+ * swapped in, so every change — the mode byte alone as much as a target rebuild — waits for the GPU queue to be
+ * empty and runs outside a Citro3D frame. Only the wide boundary rebuilds targets — and a change that finds
+ * targets missing, as a failed one may leave them —; mono and stereo share the 400x240 pair and just move the mode. Leaving wide with gfxSetWide(false) already lands in plain 2D, so mono
+ * needs no gfxSet3D(false) after it. gfxIsWide confirms libctru's mode, not what a panel can do: a console has
+ * not judged the wide picture yet. The mode is committed even when its targets failed — a black frame that says
+ * so once, not a retry every frame; the next confirmed change makes targets again. */
+static void set_display_mode(int mode)
+{
+    if (aptShouldClose())
+        return;                                   /* after HOME the GPU belongs to the menu: wait_for_gpu would never return */
+    wait_for_gpu();                               /* before any mode change, not only before a reallocation */
+    const int old = rd.mode;
+    const bool old_wide = old == DISPLAY_WIDE;
+    if (mode == DISPLAY_WIDE) {
+        /* The target first, the mode after it: a wide screen with no target to show is a black panel. */
+        drop_targets();
+        rd.target[0] = C3D_RenderTargetCreate(SCREEN_H, SCREEN_W * 2, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+        if (rd.target[0]) {
+            C3D_RenderTargetSetOutput(rd.target[0], GFX_TOP, GFX_LEFT, TRANSFER_FLAGS);
+            gfxSetWide(true);
+        }
+        if (!rd.target[0] || !gfxIsWide()) {
+            plat_log("render: 800x240 did not come up (%s): staying at 400x240",
+                     rd.target[0] ? "libctru did not take the wide mode" : "no video memory");
+            drop_targets();
+            wide_failed = true;
+            mode = DISPLAY_MONO;
+        }
+    }
+    if (mode != DISPLAY_WIDE) {
+        if (old_wide || !rd.target[0] || (mode == DISPLAY_STEREO && !rd.target[1])) {
+            drop_targets();
+            if (!make_normal_targets())
+                plat_log("render: no video memory for the 400x240 targets");
+        }
+        if (old_wide)
+            gfxSetWide(false);                    /* the plain 2D mode comes back with it */
+        if (mode == DISPLAY_STEREO)
+            gfxSet3D(true);
+        else if (!old_wide)
+            gfxSet3D(false);                      /* stereo -> mono, and the first frame: never while wide */
+    }
+    rd.mode = mode;
+    rd.out_w = mode == DISPLAY_WIDE ? SCREEN_W * 2 : SCREEN_W;
+    rd.stereo = mode == DISPLAY_STEREO && rd.target[0] && rd.target[1];
+    plat_log("render: display mode %s%s", mode == DISPLAY_WIDE ? "800x240 (wide)"
+               : mode == DISPLAY_STEREO ? "400x240 stereo" : "400x240 mono",
+             rd.target[0] ? "" : ", no targets: black until the next change");
+}
 
 void rd_size(int* width, int* height)
 {
@@ -407,11 +519,15 @@ static void set_uniform(int at, float x, float y, float z, float w)
 
 static void set_viewport(const int v[4])
 {
-    /* The panel is mounted sideways: framebuffer x runs up the screen, y from right to left. */
+    /* The panel is mounted sideways: framebuffer x runs up the screen, y from right to left. The viewport always
+     * comes in logical 400x240 numbers; in 800px mode the framebuffer's y axis has twice the columns, so the
+     * mapping stretches along y alone. The projections keep the logical shape, so nothing is distorted: the
+     * physical pixels are simply half as wide. */
+    const int scale = rd.out_w / SCREEN_W;
     if (v[2] <= 0)
-        C3D_SetViewport(0, 0, SCREEN_H, SCREEN_W);
+        C3D_SetViewport(0, 0, SCREEN_H, (u32)rd.out_w);
     else
-        C3D_SetViewport((u32)(SCREEN_H - v[1] - v[3]), (u32)(SCREEN_W - v[0] - v[2]), (u32)v[3], (u32)v[2]);
+        C3D_SetViewport((u32)(SCREEN_H - v[1] - v[3]), (u32)((SCREEN_W - v[0] - v[2]) * scale), (u32)v[3], (u32)(v[2] * scale));
 }
 
 /* Clip space for the sideways panel: clip.x = screen up, clip.y = -(screen right). Depth runs from
@@ -697,6 +813,8 @@ static void begin_eye(int eye, float shift)
 static void record_eyes(bool stereo, float shift)
 {
     const uint32_t draws = rd.totals.draws, vertices = rd.totals.vertices;
+    if (!rd.target[0])
+        return;                             /* the mode change ran out of video memory: a black frame, not a crash */
     begin_eye(0, stereo ? -shift : 0.0f);
     const u32* from = record_draws(false);
     const u32* to = recorded_to();
@@ -779,22 +897,47 @@ void rd_frame_end(void)
 {
     if (!rd.in_frame)
         return;
-#if N2O_HW_STEREO                               /* nobody can move the appliance's slider */
-    float slider = depth_factor;
+    /* The slider as the hand left it, apart from the depth setting: it alone chooses the display mode, so a
+     * depth of nothing cannot pin the panel in wide mode. Nobody can move the appliance's slider from here, so
+     * the hardware harness forces it: HW_STEREO=1 up, 2 down, 0 reads the console's. */
+#if N2O_HW_STEREO == 1
+    float raw_slider = 1.0f;
+#elif N2O_HW_STEREO == 2
+    float raw_slider = 0.0f;
 #else
-    float slider = osGet3DSliderState() * depth_factor;
+    float raw_slider = osGet3DSliderState();
 #endif
     if (forced_stereo >= 0)
-        slider = (float)forced_stereo;
-    if (!(slider > 0.02f))                      /* also catches the emulator's NaN */
+        raw_slider = (float)forced_stereo;      /* 1: stereo whatever the slider is, 0: as if it lay down */
+    if (!(raw_slider > 0.02f))                  /* the bottom's jitter, and the emulator's NaN */
+        raw_slider = 0.0f;
+    else if (raw_slider > 1.0f)
+        raw_slider = 1.0f;
+    /* What the eyes get: the slider times the depth setting, which may go past the slider's top. */
+    float slider = raw_slider * depth_factor;
+    if (!(slider > 0.02f))
         slider = 0.0f;
-    else if (slider > 2.0f)                     /* the depth setting may go past the slider's top */
+    else if (slider > 2.0f)
         slider = 2.0f;
-    const bool stereo = slider > 0.0f;
-    if (stereo != rd.stereo) {
-        rd.stereo = stereo;
-        gfxSet3D(stereo);
+    /* The wanted mode: wide when it is asked for, the model can do it and the slider is down; else the slider's
+     * own. A change waits MODE_STEADY frames at the new wish, so a slider brushing the cutoff does not rebuild
+     * the targets every other frame; the first mode after the start goes through at once. set_display_mode
+     * commits what it achieved, so a confirmed change is never retried frame by frame. */
+    const bool wide_wanted = (wide_asked || forced_wide > 0) && plat_has_wide_mode() && !wide_failed;
+    const int wanted = wide_wanted && raw_slider == 0.0f ? DISPLAY_WIDE
+                       : raw_slider > 0.0f ? DISPLAY_STEREO : DISPLAY_MONO;
+    if (wanted == rd.mode) {
+        mode_steady = 0;
+    } else {
+        mode_steady = wanted == mode_wanted ? mode_steady + 1 : 1;
+        mode_wanted = wanted;
+        if (mode_steady >= MODE_STEADY || !rd.mode_known) {
+            rd.mode_known = true;
+            set_display_mode(wanted);
+            mode_steady = 0;
+        }
     }
+    const bool stereo = rd.stereo;
     begin_recording();
     if (rd.dynamic_count) {
         GSPGPU_FlushDataCache(rd.dynamic_vertices[rd.filling], rd.dynamic_vertex_count * sizeof(n2o_vertex));
@@ -834,23 +977,26 @@ void rd_c3d_stats(rd_c3d_totals* out)
 
 static bool capture_eye(int eye, const char* path)
 {
-    const u32 bytes = SCREEN_W * SCREEN_H * 3;
+    if (!rd.target[eye])                          /* wide mode has no right eye; a failed mode change has none at all */
+        return false;
+    const u32 out_w = (u32)rd.out_w;         /* 800 in wide mode: the header and every row follow the target */
+    const u32 bytes = out_w * SCREEN_H * 3;
     u8* raw = linearAlloc(bytes);
-    u8* row = malloc(SCREEN_W * 3);
+    u8* row = malloc(out_w * 3);
     FILE* file = raw && row ? fopen(path, "wb") : NULL;
     bool ok = file != NULL;
     if (ok) {
-        const u32 dim = GX_BUFFER_DIM(SCREEN_H, SCREEN_W);
+        const u32 dim = GX_BUFFER_DIM(SCREEN_H, out_w);
         GSPGPU_FlushDataCache(raw, bytes);
         C3D_SyncDisplayTransfer(rd.target[eye]->frameBuf.colorBuf, dim, (u32*)(void*)raw, dim, TRANSFER_FLAGS);
         GSPGPU_InvalidateDataCache(raw, bytes);
-        ok = fprintf(file, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H) > 0;
+        ok = fprintf(file, "P6\n%d %d\n255\n", (int)out_w, SCREEN_H) > 0;
         for (int y = 0; ok && y < SCREEN_H; y++) {
-            for (int x = 0; x < SCREEN_W; x++) {        /* columns, bottom pixel first, stored B G R */
+            for (u32 x = 0; x < out_w; x++) {          /* columns, bottom pixel first, stored B G R */
                 const u8* p = raw + 3 * (x * SCREEN_H + (SCREEN_H - 1 - y));
                 row[3 * x] = p[2]; row[3 * x + 1] = p[1]; row[3 * x + 2] = p[0];
             }
-            ok = fwrite(row, 3, SCREEN_W, file) == SCREEN_W;
+            ok = fwrite(row, 3, out_w, file) == out_w;
         }
     }
     if (file && fclose(file) != 0)

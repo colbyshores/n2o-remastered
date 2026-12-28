@@ -23,5 +23,9 @@ typedef struct {
 void rd_c3d_stats(rd_c3d_totals* out);
 /* -1: the 3D slider decides (as at the start). 0: one eye, 1: both, as far apart as with the slider at its top. */
 void rd_c3d_force_stereo(int on);
+/* The same for the 800px mode, for a hardware run that cannot carry a settings file: 1 asks for the wide target
+ * whenever the slider is down, whatever the menu says; anything else leaves the menu in charge. A model that
+ * cannot do wide (plat_has_wide_mode) ignores it just the same. */
+void rd_c3d_force_wide(int on);
 
 #endif

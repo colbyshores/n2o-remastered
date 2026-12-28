@@ -209,6 +209,25 @@ void plat_rumble(int who, int strength) { (void)who; (void)strength; }     /* no
 bool plat_has_rumble(void) { return false; }
 bool plat_local_players(void) { return false; }   /* one set of buttons: two play over the network */
 
+/* The 800px mode: every model but the Old 2DS, whose top screen cannot show one wide picture (libctru's gfx.h:
+ * wide fails there, while the New 2DS XL takes it). Asked once at boot; a console whose configuration service
+ * does not answer keeps the row hidden, as the safe mode. */
+static bool s_wide_screen;
+bool plat_has_wide_mode(void) { return s_wide_screen; }
+
+static void ask_wide_screen(void)
+{
+    u8 model = 0xFF;
+    Result r = cfguInit();
+    if (R_SUCCEEDED(r)) {
+        r = CFGU_GetSystemModel(&model);
+        cfguExit();
+    }
+    s_wide_screen = R_SUCCEEDED(r) && model != CFG_MODEL_2DS;
+    plat_log("screen: model %u, 800px mode %s", (unsigned)model,
+             R_FAILED(r) ? "hidden (the configuration service did not answer)" : s_wide_screen ? "offered" : "hidden");
+}
+
 n2o_signs plat_signs(void) { return N2O_SIGNS_3DS; }
 
 uint32_t plat_file_size(const char* path)
@@ -583,6 +602,7 @@ static void run(bool extra_buttons, bool bench)
     log_flush();
     log_playing = true;
     s_sd_counting = true;
+    rd_c3d_force_wide(N2O_HW_WIDE);
     while (aptMainLoop()) {
         bottom_dark_again();
         C3D_FrameSync();        /* start every frame at a vblank: the core's clock then steps evenly */
@@ -654,6 +674,7 @@ int main(void)
     aptHook(&s_screen_hook, on_screen_apt, NULL);
     plat_log("screen: the bottom screen's backlight %s", bottom_light(false) ? "is off" : "stays on (gsp::Lcd did not answer)");
     APT_CheckNew3DS(&new_model);
+    ask_wide_screen();
     osSetSpeedupEnable(new_model);              /* 804 MHz and the L2 cache are off until asked for */
     const bool extra_buttons = new_model && R_SUCCEEDED(irrstInit());
     plat_log("boot: N2O 3DS, main heap %lu KB, linear heap %lu KB, stack %lu KB", (unsigned long)__ctru_heap_size / 1024,
@@ -672,8 +693,9 @@ int main(void)
     config.net_pilot = N2O_HW_NET != 0;
     config.lod = N2O_HW_LOD[0] ? N2O_HW_LOD : NULL;
     plat_log("hw: chain of detailed insects %s", config.lod ? config.lod : "of the target");
-    plat_log("hw: build %s, %d seconds, level %d, stereo %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,
-             N2O_HW_STEREO ? "forced" : "by the slider");
+    plat_log("hw: build %s, %d seconds, level %d, stereo %s, 800px %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,
+             N2O_HW_STEREO == 1 ? "forced up" : N2O_HW_STEREO == 2 ? "forced down" : "by the slider",
+             N2O_HW_WIDE ? "forced" : "by the option");
 #endif
 
     bool complete = true;

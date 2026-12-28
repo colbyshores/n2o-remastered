@@ -518,6 +518,53 @@ play and before a network game. Releasing: `docs/port/RELEASE.md`.
 
 ---
 
+### 5.11 800px mode: one wide picture on the top screen (2026-12-28)
+
+The 3DS can show one 800x240 picture across the top panel instead of the two eyes' 400x240. The port offers it as
+a Port options switch, off at first, saved as `display.wide_800`; `plat_has_wide_mode()` hides the row where the
+screen cannot do it — Linux, and the Old 2DS (`CFGU_GetSystemModel` says no; libctru's `gfx.h`: wide mode does not
+work there, while the New 2DS XL takes it; a configuration service that does not answer says no).
+
+- Wide only with the 3D slider all the way down; raising the slider is stereo again. The mode is chosen by the
+  slider as the hand left it, never by the depth setting, so a depth of nothing cannot pin the panel in wide mode;
+  the depth only scales the eye separation. The bottom two hundredths of the slider count as down, whatever the
+  depth is; the separation still drops to nothing at or below two hundredths after the depth multiplies, as it
+  always did. The renderer keeps one display
+  mode — mono, stereo or wide — and changes it only after the wish has held three frames (the first mode after
+  the start goes through at once), so a slider brushing the cutoff costs nothing.
+- `gfxSetWide` and `gfxSet3D` write the same libctru mode variable, and libctru presents asynchronously: the mode
+  is read when the next picture is swapped in, so every change waits for the GPU queue to empty and runs outside a
+  Citro3D frame — the mode byte alone as much as a target rebuild. Only the wide boundary rebuilds the targets;
+  mono and stereo share the 400x240 pair and just move the mode. Leaving wide with `gfxSetWide(false)` already
+  lands in plain 2D — stereo then calls `gfxSet3D(true)`, mono needs nothing more; `gfxSet3D(false)` is never
+  called while wide. Leaving the game puts the standard 2D mode back before Citro3D and the graphics end.
+- Wide is one `C3D_RenderTargetCreate(240, 800, ...)` shown at `GFX_TOP, GFX_LEFT`; `gfxInit` already allocates 800
+  rows per top framebuffer, so it costs no more memory than the two eye targets. The wide target is made before the
+  mode is set and checked with `gfxIsWide()` — which confirms libctru's mode, not what a panel can do. If either
+  fails the port logs it, puts the 400x240 pair back and does not try wide again until the option is touched.
+- The picture keeps its 5:3 shape: projections and the 2D screen stay in logical 400x240 numbers (`rd_size()` says
+  400x240 whatever the mode); only the viewport maps to physical pixels, stretched along the panel's long axis.
+  A captured wide frame is 800x240.
+- `rd_wide_mode(bool)` is the core's seam, like `rd_stereo_depth`: a no-op on Linux. `make HW=1 HW_WIDE=1` forces
+  it for a console run, which can carry no settings file; a model that cannot do wide ignores it. Wide needs the
+  slider down and nobody can move the appliance's from here, so an unattended wide run adds `HW_STEREO=2`, which
+  forces the slider down; `HW_STEREO=1` forces it up, `0` reads the console's as a person's build does.
+- **Measured once on the Old 3DS appliance (2026-12-28).** Old 3DS at 268 MHz, 256 texture tier, 256-only romfs,
+  stages 12 to 30 (`HW_LEVEL=11 HW_TOUR=60`), default settings; the appliance's physical slider was up, so slider-down
+  was harness-forced with `HW_STEREO=2`. Wide (`HW_WIDE=1 HW_STEREO=2`) logged `screen: model 0, 800px mode offered`
+  and `render: display mode 800x240 (wide)`, held eyes 1 through the tour, `RESULT COMPLETE`, clean exit, linear
+  minimum 28,065 KB. The mono control (`HW_WIDE=0 HW_STEREO=2`) logged `display mode 400x240 mono` on the same scenes,
+  clean: frame mean 30.35 ms against 28.91 ms (+5%), GPU mean 5.16 ms against 3.21 ms (+61%, twice mono's pixels),
+  CPU 15.83 ms against 16.38 ms, linear minimum 28,065 KB both, no dropped draws. The runs include level-load hitches:
+  a first tour spot-check, not steady state, not a 60 fps claim, and there is no hardware wide-vs-stereo comparison.
+  A physical slider-up run (`HW_WIDE=1 HW_STEREO=0`) logged `display mode 400x240 stereo` and exited clean, confirming
+  wide waits for the slider down.
+- **The picture itself is still emulator-judged only.** The emulator's window is not a judge of the wide picture — with
+  the slider down our harness draws the window 400 columns wide — so judge from the captured 800x240 framebuffer,
+  which matched the 400x240 5:3 control downsampled horizontally. The console returns logs only: the panel's crispness,
+  5:3 and colour on the real panel, physical slider movement and runtime transitions, the fallback paths, Old 2DS
+  hiding and New 3DS/New 2DS XL behaviour remain for a person to check.
+
 ## 6. Textures
 
 ### 6.1 Tiers

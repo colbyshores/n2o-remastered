@@ -89,6 +89,10 @@ void rd_shutdown(void);
 void rd_size(int* width, int* height);   /* 3DS top screen: 400x240 */
 /* The player's depth setting, a factor on the 3D slider: 1 = as designed, 0 = flat. No effect on Linux. */
 void rd_stereo_depth(float factor);
+/* 800px mode: with the 3DS's 3D slider all the way down the top screen shows one 800x240 picture instead of the
+ * two eyes' 400x240, and raising the slider gives stereo back. Only a target that plat_has_wide_mode() answers
+ * true for has it; elsewhere this changes nothing. The picture keeps its 5:3 shape either way. */
+void rd_wide_mode(bool enable);
 
 n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
                         const uint16_t* indices, uint32_t index_count);

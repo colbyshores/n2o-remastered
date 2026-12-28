@@ -37,6 +37,7 @@ uint32_t n2o_diff_after(uint32_t address, int bytes);
 extern int n2o_failures;
 extern bool n2o_test_local;                  /* seams.c: whether two can play on one machine */
 extern bool n2o_test_rumble;                 /* seams.c: whether the controller has a motor */
+extern bool n2o_test_wide;                   /* seams.c: whether the top screen can do 800x240 */
 extern n2o_update n2o_test_update;           /* what plat_update says, and the last wish of plat_update_do */
 extern int n2o_test_wish;
 #define CHECK(x) do { if (!(x)) { printf("FAILED %s:%d %s\n", __FILE__, __LINE__, #x); n2o_failures++; } } while (0)

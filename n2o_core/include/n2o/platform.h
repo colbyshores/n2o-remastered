@@ -26,6 +26,7 @@ uint64_t plat_time_ns(void);    /* monotonic */
 void plat_rumble(int who, int strength);
 bool plat_has_rumble(void);     /* false: the option for it is not shown */
 bool plat_local_players(void);  /* false: one set of buttons (3DS), so no games for two on one screen */
+bool plat_has_wide_mode(void);  /* false: no 800x240 top screen here (Linux, the Old 2DS), so the option is not shown */
 /* Any thread. Whole file into malloc'd memory, relative to the data directory; NULL if missing or short. */
 void* plat_read_file(const char* path, size_t* size);
 /* Any thread. `size` bytes at `offset` of such a file; false if they are not all there. */

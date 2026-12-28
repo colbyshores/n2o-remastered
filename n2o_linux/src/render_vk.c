@@ -289,6 +289,7 @@ void rd_shutdown(void)
 bool rdvk_failed(void) { return vk.lost; }
 
 void rd_stereo_depth(float factor) { (void)factor; }
+void rd_wide_mode(bool enable) { (void)enable; }        /* the window is whatever size it is */
 
 void rd_size(int* width, int* height)
 {
