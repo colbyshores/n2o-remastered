@@ -598,6 +598,67 @@ static void wide_row(void)
     ON(N2O_PAGE_TITLE);
 }
 
+/* The 2x AA row: no row where the target has no display-transfer supersampling, a switch where it has,
+ * its own row after the 800px one when both are there, and kept in the save. */
+static void aa_row(void)
+{
+    static n2o_menu back;
+    n2o_test_aa = false;
+    to_main();
+    wheel_to(0, 8, 5);
+    press(N2O_PAD_CROSS);
+    ON(N2O_PAGE_OPTIONS);
+    option_page(5, N2O_PAGE_PORT, "port options");
+    CHECK(!menu.aa_2x);
+    for (int i = 0; i < 4; i++)
+        press(N2O_PAD_DOWN);                  /* past the depth: the next row is the rumble's, there is no 2x AA row */
+    press(N2O_PAD_RIGHT);
+    CHECK(!menu.rumble && !menu.aa_2x);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+
+    n2o_test_aa = true;
+    option_page(5, N2O_PAGE_PORT, "port options, 2x AA");
+    for (int i = 0; i < 4; i++)
+        press(N2O_PAD_DOWN);                  /* the row after the depth is the 2x AA one now */
+    CHECK(!menu.aa_2x);
+    const int plays = audio.plays;
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.aa_2x && audio.plays > plays);
+    press(N2O_PAD_LEFT);
+    CHECK(!menu.aa_2x);
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.aa_2x);
+    const int written = saves;
+    press(N2O_PAD_TRIANGLE);                  /* leaving keeps it */
+    ON(N2O_PAGE_OPTIONS);
+    CHECK(saves > written && has("settings.json", "\"aa_2x\": true"));
+    n2o_menu_init(&back, &pack);
+    CHECK(back.aa_2x == 1 && back.wide_800 == 0);
+
+    /* Both rows at once: the 2x AA row follows the 800px one, and the two switches keep each other alone. */
+    n2o_test_wide = true;
+    option_page(5, N2O_PAGE_PORT, "port options, 800px and 2x AA");
+    for (int i = 0; i < 4; i++)
+        press(N2O_PAD_DOWN);                  /* the 800px row, with the AA row below it */
+    CHECK(menu.aa_2x && !menu.wide_800);     /* the AA switch kept its value */
+    press(N2O_PAD_RIGHT);
+    CHECK(menu.aa_2x && menu.wide_800);
+    press(N2O_PAD_DOWN);
+    press(N2O_PAD_LEFT);
+    CHECK(menu.aa_2x == 0 && menu.wide_800); /* the row below the 800px one is the AA one */
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_OPTIONS);
+    n2o_menu_init(&back, &pack);
+    CHECK(back.aa_2x == 0 && back.wide_800 == 1);         /* both kept, each on its own line */
+    n2o_test_wide = false;
+    n2o_test_aa = false;
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_MAIN);
+    press(N2O_PAD_TRIANGLE);
+    ON(N2O_PAGE_TITLE);
+}
+
 /* The page of the network with nothing behind it: this test plays the part of src/net. */
 static void network_page(void)
 {
@@ -1326,7 +1387,7 @@ static bool same_saved(const n2o_menu *a, const n2o_menu *b)
 {
     bool same = !memcmp(&a->options.lens, &b->options.lens, 4) && a->difficulty == b->difficulty && a->ship_count == b->ship_count &&
                 !memcmp(a->ship, b->ship, 2) && a->music_volume == b->music_volume && a->effect_volume == b->effect_volume &&
-                a->ambient_volume == b->ambient_volume && a->mono == b->mono && a->rumble == b->rumble && a->wide_800 == b->wide_800 &&
+                a->ambient_volume == b->ambient_volume && a->mono == b->mono && a->rumble == b->rumble && a->wide_800 == b->wide_800 && a->aa_2x == b->aa_2x &&
                 a->music_choice == b->music_choice &&
                 a->help == b->help && a->depth == b->depth && a->best_stage == b->best_stage && !memcmp(a->setup, b->setup, 2) &&
                 !memcmp(a->own_setup, b->own_setup, sizeof a->own_setup) && a->old_textures == b->old_textures &&
@@ -1408,7 +1469,7 @@ static void saving(void)
     changed.depth = 9;
     changed.flat_3d = 1;
     changed.signs = N2O_SIGNS_XBOX;
-    changed.wide_800 = 1;
+    changed.wide_800 = changed.aa_2x = 1;
     changed.help = changed.rumble = 0;
     changed.best_stage = 17;
     changed.setup[1] = 5;
@@ -1424,7 +1485,7 @@ static void saving(void)
     CHECK(n2o_save_write(&changed, NULL));
     /* What a player finds in the files. */
     CHECK(has("settings.json", "\"stereo_3d\": {\n    \"style\": \"classic\",\n    \"depth\": 9\n  },") && has("settings.json", "\"button_signs\": \"xbox\""));
-    CHECK(has("settings.json", "\"display\": {\n    \"wide_800\": true\n  }"));
+    CHECK(has("settings.json", "\"display\": {\n    \"wide_800\": true,\n    \"aa_2x\": true\n  }"));
     CHECK(has("settings.json", "\"address\": \"10.1.2.203\"") && has("settings.json", "\"left\": \"jump\"") && has("saves.json", "\"name\": \"XYZ\",\n      \"score\": 1234567,\n      \"level\": 30"));
     n2o_menu_init(&back, &pack);
     CHECK(back.save_problem == N2O_SAVE_GOOD && same_saved(&back, &changed) && back.buttons[1][9] == 0);
@@ -1642,6 +1703,7 @@ int main(void)
     saving();
     option_pages();
     wide_row();
+    aa_row();
     cheat_game();
     update_note();
     quit_line();

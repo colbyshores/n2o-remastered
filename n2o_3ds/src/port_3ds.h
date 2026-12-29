@@ -27,5 +27,9 @@ void rd_c3d_force_stereo(int on);
  * whenever the slider is down, whatever the menu says; anything else leaves the menu in charge. A model that
  * cannot do wide (plat_has_wide_mode) ignores it just the same. */
 void rd_c3d_force_wide(int on);
+/* The same for 2x AA: 1 asks for the oversized targets and the display transfer's 2x1 downscale whatever the
+ * menu says; anything else leaves the menu in charge. A target that does not fit in video memory still falls
+ * back to the plain size, as it does for the option. */
+void rd_c3d_force_aa(int on);
 
 #endif

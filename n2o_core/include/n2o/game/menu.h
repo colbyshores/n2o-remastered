@@ -132,6 +132,7 @@ typedef struct n2o_menu {
     uint16_t update_told;                   /* steps to go on saying that it failed; 1: said */
     uint8_t fifth_found, cheat_ship;        /* the first level's secret, kept; and the switch that does without it. The other cheats are in `options` */
     uint8_t wide_800;                       /* 1: the 3DS's 800px mode when the 3D slider is down; the row is hidden where plat_has_wide_mode() says no */
+    uint8_t aa_2x;                          /* 1: the 3DS's 2x1 supersampling through the display transfer; the row is hidden where plat_has_aa_2x() says no */
     uint8_t paint_take[2], paint_row[2], paint_held[2];         /* 80091394 80090D84 80091230 what is being chosen on the page of ships */
 } n2o_menu;
 

@@ -197,6 +197,7 @@ void plat_rumble(int who, int strength)
 bool plat_has_rumble(void) { return true; }     /* a gamepad may be plugged in later */
 bool plat_local_players(void) { return true; }  /* two gamepads */
 bool plat_has_wide_mode(void) { return false; } /* no 800x240 here: that is the 3DS's other top-screen mode */
+bool plat_has_aa_2x(void) { return false; }   /* no display-transfer supersampling here: that is the 3DS's */
 
 /* Only the 3DS updates itself. --update shows what it says there, as one of n2o_update_state. */
 n2o_update plat_update(void) { return (n2o_update){ (n2o_update_state)shown_update, 40 }; }

@@ -50,6 +50,9 @@ HW_STEREO  ?= 0
 # HW_WIDE=1 forces the 800x240 top screen whenever the slider is down, whatever the saved option says: the appliance
 # can carry no settings file, so pair it with HW_STEREO=2. It changes nothing in a normal build.
 HW_WIDE    ?= 0
+# HW_AA=1 forces 2x AA — the oversized targets and the display transfer's 2x1 downscale — whatever the saved option
+# says. It goes with any stereo or wide setting; a target that does not fit in video memory falls back to the plain size.
+HW_AA      ?= 0
 # HW_BENCH=1 runs the experiment of n2o/bench.h instead of the game, under four minutes; HW_LOD is a chain of detailed
 # insects as n2o/look.h reads it, for example HW_LOD=600/300/0:48/20x8,1200/600/300.
 HW_BENCH   ?= 0
@@ -66,11 +69,11 @@ CFLAGS += -DN2O_PROFILE
 endif
 HW_BUILD   ?= $(shell date +%Y%m%d-%H%M%S)
 CFLAGS += -DN2O_HW_SECONDS=$(HW_SECONDS) -DN2O_HW_LEVEL=$(HW_LEVEL) -DN2O_HW_STEREO=$(HW_STEREO) \
-          -DN2O_HW_WIDE=$(HW_WIDE) \
+          -DN2O_HW_WIDE=$(HW_WIDE) -DN2O_HW_AA=$(HW_AA) \
           -DN2O_HW_BENCH=$(HW_BENCH) -DN2O_HW_TOUR=$(HW_TOUR) -DN2O_HW_LOD='"$(HW_LOD)"' \
           -DN2O_HW_NET=$(HW_NET) -DN2O_HW_NET_ADDRESS='"$(HW_NET_ADDRESS)"' -DN2O_HW_BUILD='"$(HW_BUILD)"'
 else
-CFLAGS += -DN2O_HW_STEREO=0 -DN2O_HW_WIDE=0
+CFLAGS += -DN2O_HW_STEREO=0 -DN2O_HW_WIDE=0 -DN2O_HW_AA=0
 endif
 # SD_BAIT=1: the old per-second log line back in a person's build, so `tools/build_port.sh sdcheck` can show it fails.
 ifeq ($(SD_BAIT),1)

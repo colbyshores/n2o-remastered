@@ -73,7 +73,7 @@ tools/build_port.sh cia                                   # build-3ds/n2o.cia wi
 | `banner` | remakes [banner/](banner/README.md), the moving picture and sound of the HOME Menu, which is committed; only needed after changing it | the red beetle of `models`, which it makes if missing; downloads Python packages of fixed versions and `bannertool` once |
 | `cia` | `build-3ds/n2o.cia`, to install, with icon and the committed banner; then `sdcheck` | the same as `3ds`, and curl and unzip: it downloads `makerom` 0.18.4 and `bannertool` 1.2.2 once, checked by their hashes (or set `MAKEROM` and `BANNERTOOL`) |
 | `sdcheck` | nothing: runs the 3DS build in Mandarine as a person's build, flying by itself for 150 s, and fails if it writes to the SD card once while playing (each write was a stall on a console, in 1.00-1.03). `sdcheck bait` builds that old bug back in and passes only if the check catches it | Mandarine (`MANDARINE`); without it `cia` says the check did not run |
-| `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself; `HW_NET=2 HW_NET_ADDRESS=...` joins a network game there, `HW_NET=1` hosts one; `HW_WIDE=1` forces the 800px mode there, whatever the saved option says; `HW_STEREO=2` forces the 3D slider down (wide needs it), `1` forces it up (stereo), `0` reads the console's | the same as `3ds` |
+| `hw` | `build-3ds-hw/n2o.3dsx`, which plays by itself for `HW_SECONDS`, writes `sdmc:/3ds/n2o/n2o.log` and quits: for measuring on a console. `HW_BENCH=1` compares how detailed the enemies may be and writes `sdmc:/3ds/n2o/bench.txt`, in under four minutes. `HW_LEVEL=0 HW_TOUR=360` flies through all 30 stages by itself; `HW_NET=2 HW_NET_ADDRESS=...` joins a network game there, `HW_NET=1` hosts one; `HW_WIDE=1` forces the 800px mode there, whatever the saved option says; `HW_AA=1` forces 2x AA likewise; `HW_STEREO=2` forces the 3D slider down (wide needs it), `1` forces it up (stereo), `0` reads the console's | the same as `3ds` |
 | `test` | nothing: runs the tests; those of the network stay on 127.0.0.1 | SDL3, Vulkan and its validation layer |
 | `test-game` | nothing: compares the game rules with the original code | your disc; slow the first time |
 | `emulator` | nothing: runs the 3DS build off screen | Mandarine (set `MANDARINE`), Xvfb |
@@ -136,11 +136,32 @@ The console's slider works on top of both.
 the same 5:3 shape, twice the horizontal detail. Raising the slider gives the two eyes back, and the mode follows the
 slider itself, not the depth setting, and only after it has really moved. The row is hidden where the screen cannot do
 it: on Linux, and on the Old 2DS (the New 2DS XL takes it). The picture has been checked in the emulator only — the
-window is no judge of a wide picture, but the captured 800x240 frame is. It was measured once on the Old 3DS appliance
+window is no judge of a wide picture, but the captured 800x240 frame is. It was measured on the Old 3DS appliance
 (slider down forced with `HW_STEREO=2`; SPEC §5.11): frame mean 30.35 ms against mono's 28.91 ms (+5%), GPU mean 5.16 ms
-against 3.21 ms (+61%, twice mono's pixels), both clean runs with level-load hitches — a first tour spot-check, not
-steady state, and no wide-vs-stereo comparison. The panel's own crispness and colour, real slider movement, fallback
+against 3.21 ms (+61%, twice mono's pixels), both clean runs with level-load hitches; a later full tour of all 30
+stages (SPEC §5.12) logged `800x240 (wide)` clean across 30 of 30 stages. The panel's own crispness and colour, real slider movement, fallback
 paths, Old 2DS hiding and New 3DS behaviour are still for a person to judge.
+
+**2x AA (3DS).** Port options has a *2x AA* row, off at first and saved as `display.aa_2x`. The picture is drawn with the
+sideways axis at twice its resolution — 480 rows instead of 240 — and the console's own display transfer halves it on the
+way to the panel: the same picture and the same shaders, with the jaggies along that axis visibly softer. Every 3DS-family
+model has the transfer, the Old 2DS included — unlike 800px mode it needs no particular panel, only video memory. It
+doubles the target memory in every mode: the two-target pair — mono and stereo both allocate it — goes from 1.5 MB
+to 3 MB, and the wide target from 1.5 MB to 3 MB, so AA always costs 1.5 MB more. On its own it doubles the pixels sent to the GPU (the same doubling 800px mode
+pays alone); with 800px mode it doubles both axes, four times the pixels of plain mono. It works with stereo, where both
+eyes get it, and with 800px mode;
+where the bigger target cannot be had the port says so in the log and shows the same picture without AA. After a run
+that started, the log carries `memory: linear min …, final …; VRAM min …, final …` after the exit line and before
+`RESULT` where a hardware run prints one, so a run records its own headroom; the minima are sampled once a second
+with the stat line. The row is hidden where it
+can do nothing: on Linux. Checked in the emulator and on the Old 3DS appliance (268 MHz, 256 tier, all 30 stages, one run per setting;
+SPEC §5.12 has the table): the option is kept, off by default, on every 3DS model. AA costs 1.5 MB of video memory in
+every mode (4644 KB free falls to 3144 KB) and about 1.5 to 3.0 ms more GPU a frame, with linear memory unchanged. Mono
+with AA holds 60 fps with no missed vblank; stereo with AA and wide with AA show isolated single-vblank (33 ms) slips,
+more often than without AA and mostly in the heavy late stages, but no sustained frame drops; the renderer reports zero
+dropped draws. The emulator's captured frames match the
+non-AA ones in geometry and are measurably softer at the edges; the panel's own look and the fallback paths are still for
+a person to judge.
 
 **Cheats.** Options, Cheats has what the original hid behind its codes, as switches: infinite lives, weapons and
 firewalls (weapons and firewalls still have to be collected first), keep the kill chain after a crash, start from any

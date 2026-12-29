@@ -93,6 +93,10 @@ void rd_stereo_depth(float factor);
  * two eyes' 400x240, and raising the slider gives stereo back. Only a target that plat_has_wide_mode() answers
  * true for has it; elsewhere this changes nothing. The picture keeps its 5:3 shape either way. */
 void rd_wide_mode(bool enable);
+/* 2x AA: the 3DS's display transfer box-downscales an oversized target to the panel, supersampling 2x1
+ * (the framebuffer's sideways 240 axis doubled). Only a target that plat_has_aa_2x() answers true for has it;
+ * elsewhere this changes nothing. The picture keeps its logical 400x240 shape either way. */
+void rd_aa_2x(bool enable);
 
 n2o_mesh rd_mesh_create(const n2o_vertex* vertices, uint32_t vertex_count,
                         const uint16_t* indices, uint32_t index_count);

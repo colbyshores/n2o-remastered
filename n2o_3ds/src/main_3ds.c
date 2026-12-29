@@ -215,6 +215,11 @@ bool plat_local_players(void) { return false; }   /* one set of buttons: two pla
 static bool s_wide_screen;
 bool plat_has_wide_mode(void) { return s_wide_screen; }
 
+/* 2x AA: the display transfer's 2x1 box-downscale, which every 3DS model has — Old, New, and both 2DSes:
+ * unlike the 800px mode it needs no particular panel, only video memory for the oversized target, and the
+ * renderer falls back to the plain size when that does not fit. */
+bool plat_has_aa_2x(void) { return true; }
+
 static void ask_wide_screen(void)
 {
     u8 model = 0xFF;
@@ -507,6 +512,11 @@ static void prof_report(uint32_t frames) { (void)frames; }
 #endif
 
 typedef struct { uint64_t since, last, cpu, worst; uint32_t frames; } frame_stats;
+/* The least free linear heap and video memory seen since the targets came up: headroom for a profile.
+ * Both are sampled once a second with the stat line, from the same reads it prints — a free-list walk every
+ * frame would skew the very timings a profile measures — so a sub-second dip between stat lines can be
+ * missed. The final values are taken after n2o_app_shutdown(), when the targets are gone. */
+static uint32_t s_linear_min_kb, s_vram_min_kb;
 
 static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_totals* sum, bool bench)
 {
@@ -544,12 +554,18 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
 #endif
     const unsigned long n = s->frames, frame = ticks_to_us(start - s->since) / n, cpu = ticks_to_us(s->cpu) / n;
     const unsigned long worst = ticks_to_us(s->worst), gpu = sum->gpu_us / n;
+    const uint32_t lin_kb = linearSpaceFree() / 1024u, vram_kb = vramSpaceFree() / 1024u;
+    if (lin_kb < s_linear_min_kb)
+        s_linear_min_kb = lin_kb;                   /* the once-a-second minima, from these same reads */
+    if (vram_kb < s_vram_min_kb)
+        s_vram_min_kb = vram_kb;
     log_quiet("stat: frame %lu.%02lu ms (worst %lu.%02lu) cpu %lu.%02lu gpu %lu.%02lu eyes %lu draws %lu verts %lu "
-              "dropped %lu cmd %lu/%lu words dyn %lu linear %lu KB free",
+              "dropped %lu cmd %lu/%lu words dyn %lu linear %lu KB free vram %lu KB",
               frame / 1000, frame % 1000 / 10, worst / 1000, worst % 1000 / 10, cpu / 1000, cpu % 1000 / 10,
               gpu / 1000, gpu % 1000 / 10, (unsigned long)t.eyes, sum->draws / n, sum->vertices / n,
               (unsigned long)sum->dropped, (unsigned long)sum->command_words_peak, (unsigned long)t.command_words,
-              (unsigned long)sum->dynamic_vertices_peak, (unsigned long)linearSpaceFree() / 1024);
+              (unsigned long)sum->dynamic_vertices_peak, (unsigned long)lin_kb,
+              (unsigned long)vram_kb);
     prof_report((uint32_t)n);
     *s = (frame_stats){ .since = start, .last = start };
     memset(sum, 0, sizeof *sum);
@@ -603,6 +619,7 @@ static void run(bool extra_buttons, bool bench)
     log_playing = true;
     s_sd_counting = true;
     rd_c3d_force_wide(N2O_HW_WIDE);
+    rd_c3d_force_aa(N2O_HW_AA);
     while (aptMainLoop()) {
         bottom_dark_again();
         C3D_FrameSync();        /* start every frame at a vblank: the core's clock then steps evenly */
@@ -693,15 +710,18 @@ int main(void)
     config.net_pilot = N2O_HW_NET != 0;
     config.lod = N2O_HW_LOD[0] ? N2O_HW_LOD : NULL;
     plat_log("hw: chain of detailed insects %s", config.lod ? config.lod : "of the target");
-    plat_log("hw: build %s, %d seconds, level %d, stereo %s, 800px %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,
+    plat_log("hw: build %s, %d seconds, level %d, stereo %s, 800px %s, 2x AA %s", N2O_HW_BUILD, N2O_HW_SECONDS, N2O_HW_LEVEL,
              N2O_HW_STEREO == 1 ? "forced up" : N2O_HW_STEREO == 2 ? "forced down" : "by the slider",
-             N2O_HW_WIDE ? "forced" : "by the option");
+             N2O_HW_WIDE ? "forced" : "by the option", N2O_HW_AA ? "forced" : "by the option");
 #endif
 
     bool complete = true;
     const bool started = n2o_app_init(&config);
     if (started) {
-        plat_log("ready: linear %lu KB free", (unsigned long)linearSpaceFree() / 1024);
+        const uint32_t lin0 = (uint32_t)linearSpaceFree() / 1024u, vram0 = (uint32_t)vramSpaceFree() / 1024u;
+        plat_log("ready: linear %lu KB free, video memory %lu KB free", (unsigned long)lin0, (unsigned long)vram0);
+        s_linear_min_kb = lin0;                     /* the minima cover the run from here */
+        s_vram_min_kb = vram0;
 #ifndef N2O_HW_SECONDS
         if (!test_any || test_update)           /* in a test only when it asks for that */
             update_begin();
@@ -716,6 +736,8 @@ int main(void)
 
     /* The reverse of the start: sound threads and GPU users before the services under them. */
     n2o_app_shutdown();
+    const uint32_t linear_final_kb = (uint32_t)linearSpaceFree() / 1024u;   /* the targets are gone now */
+    const uint32_t vram_final_kb = (uint32_t)vramSpaceFree() / 1024u;
     if (R_SUCCEEDED(romfs))
         romfsExit();
     if (extra_buttons)
@@ -726,6 +748,10 @@ int main(void)
     log_playing = false;
     log_flush();
     plat_log("exit: %s", started ? "clean" : "failed to start");
+    if (s_linear_min_kb || s_vram_min_kb)
+        plat_log("memory: linear min %lu KB, final %lu KB; VRAM min %lu KB, final %lu KB",
+                 (unsigned long)s_linear_min_kb, (unsigned long)linear_final_kb,
+                 (unsigned long)s_vram_min_kb, (unsigned long)vram_final_kb);
 #ifdef N2O_HW_SECONDS
     plat_log("RESULT %s %s", complete && (started || !N2O_HW_BENCH) ? "COMPLETE" : "INCOMPLETE", N2O_HW_BUILD);
 #endif

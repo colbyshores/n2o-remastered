@@ -52,15 +52,15 @@ static void row_step(n2o_menu *m, uint16_t pressed, int rows)
 }
 
 /* The rows of the port's own page, those that make sense here: no rumble without a motor, no 800px without the
- * screen for it, no end of the program out of a game. */
-typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_STYLE, PORT_DEPTH, PORT_WIDE, PORT_RUMBLE, PORT_SIGNS, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;
+ * screen for it, no 2x AA without the display transfer for it, no end of the program out of a game. */
+typedef enum { PORT_MUSIC, PORT_EFFECTS, PORT_STYLE, PORT_DEPTH, PORT_WIDE, PORT_AA, PORT_RUMBLE, PORT_SIGNS, PORT_LOOK, PORT_QUIT, PORT_ROWS } port_row;
 
 static int port_rows(const n2o_menu *m, port_row out[PORT_ROWS])
 {
     int n = 0;
     for (int row = 0; row < PORT_ROWS; row++)
         if ((row != PORT_RUMBLE || plat_has_rumble()) && (row != PORT_WIDE || plat_has_wide_mode()) &&
-            (row != PORT_QUIT || m->page != N2O_PAGE_PAUSED))
+            (row != PORT_AA || plat_has_aa_2x()) && (row != PORT_QUIT || m->page != N2O_PAGE_PAUSED))
             out[n++] = (port_row)row;
     return n;
 }
@@ -210,6 +210,9 @@ static void port_step(n2o_menu *m, const menu_keys *k)
     } else if (row == PORT_WIDE && by) {
         m->wide_800 ^= 1;
         n2o_sound_menu(SOUND_CHANGE);
+    } else if (row == PORT_AA && by) {
+        m->aa_2x ^= 1;
+        n2o_sound_menu(SOUND_CHANGE);
     } else if (row == PORT_RUMBLE && by) {
         m->rumble ^= 1;
         heard(m, SOUND_CHANGE);
@@ -230,7 +233,7 @@ static void port_step(n2o_menu *m, const menu_keys *k)
 
 static void port_build(const n2o_menu *m, const menu_ink *ink)
 {
-    static const char *const k_name[PORT_ROWS] = { "Music", "Effects", "3D style", "3D depth", "800px mode", "Rumble", "Buttons", "Look", "Close N2O" };
+    static const char *const k_name[PORT_ROWS] = { "Music", "Effects", "3D style", "3D depth", "800px mode", "2x AA", "Rumble", "Buttons", "Look", "Close N2O" };
     static const char *const k_signs[N2O_SIGNS_COUNT] = { "automatic  ^#@%", "PlayStation  ^#@%", "3DS  ^#@%", "Xbox  ^#@%" };
     port_row rows[PORT_ROWS];
     const int count = port_rows(m, rows);
@@ -245,7 +248,8 @@ static void port_build(const n2o_menu *m, const menu_ink *ink)
         else if (row == PORT_DEPTH)
             n2o_ink_bar(ink, -24.0f, y + 3.0f, m->depth, MENU_DEPTH_MAX, chosen);
         else
-            n2o_ink_left(ink, row == PORT_RUMBLE || row == PORT_WIDE ? ((row == PORT_RUMBLE ? m->rumble : m->wide_800) ? "on" : "off")
+            n2o_ink_left(ink, row == PORT_RUMBLE || row == PORT_WIDE || row == PORT_AA
+                       ? ((row == PORT_RUMBLE ? m->rumble : row == PORT_WIDE ? m->wide_800 : m->aa_2x) ? "on" : "off")
                        : row == PORT_STYLE ? (m->flat_3d ? "classic" : "deep") : row == PORT_SIGNS ? k_signs[m->signs % N2O_SIGNS_COUNT] : "press %", -24.0f, y, 0x4040C0);
     }
     n2o_ink_footer(ink, n2o_text(900), m->row >= port_place(m, PORT_LOOK) ? n2o_text(902) : NULL);

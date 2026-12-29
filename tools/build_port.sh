@@ -11,7 +11,8 @@
 #   tools/build_port.sh cia        build-3ds/n2o.cia, with it; then sdcheck
 #   tools/build_port.sh sdcheck    fails if the 3DS build writes to the SD card in play (in Mandarine); `sdcheck bait` tests the check
 #   tools/build_port.sh hw         build-3ds-hw/n2o.3dsx: runs by itself on a console, then leaves its log
-#                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1|2: 0 reads the slider, 1 forces up, 2 forces down)
+#                                  (HW_SECONDS=60 HW_LEVEL=-1 HW_STEREO=0|1|2: 0 reads the slider, 1 forces up, 2 forces down;
+#                                   HW_WIDE=0|1 forces the 800px mode and HW_AA=0|1 forces 2x AA, whatever the saved options say)
 #   tools/build_port.sh test       core, audio, network and Linux renderer tests; the network's stay on 127.0.0.1
 #   tools/build_port.sh test-game  game rules against the original code (slow the first time)
 #   tools/build_port.sh emulator   run the 3DS build in Mandarine, off screen (more options: n2o_3ds/tools/emurun.sh)

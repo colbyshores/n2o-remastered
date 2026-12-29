@@ -56,7 +56,8 @@ typedef struct { bool flat; n2o_view view; const n2o_draw* draws; uint32_t count
 /* The top screen's three looks: one 400x240 picture, the two eyes' pair, or one 800x240 picture across the
  * whole panel (800px mode). Only the wide boundary rebuilds the targets — mono and stereo share the 400x240
  * pair and only move the mode — and a change waits MODE_STEADY frames at the new wish; targets a failed change
- * left missing come back with the next confirmed one. */
+ * left missing come back with the next confirmed one. 2x AA is a size, not a fourth look: it rebuilds the
+ * targets of whichever look is current, and a change of it is a change of the wish like a change of the look. */
 enum { DISPLAY_MONO, DISPLAY_STEREO, DISPLAY_WIDE };
 enum { MODE_STEADY = 3 };
 
@@ -64,6 +65,7 @@ static struct {
     bool ready, in_frame, gpu_busy, stereo;
     int mode;                               /* which of the three the targets are made for */
     int out_w;                              /* their physical width: 800 in wide mode, else the logical 400 */
+    bool aa;                                /* the targets are the 2x1 supersampled size: the sideways 240 axis doubled */
     bool mode_known;                        /* the first frame sets its mode at once; after that it is debounced */
     DVLB_s* dvlb;
     shaderProgram_s program;
@@ -110,24 +112,59 @@ void rd_stereo_depth(float factor) { depth_factor = n2o_clamp(factor, 0.0f, 2.0f
 static bool wide_asked;                     /* what the core asked for with rd_wide_mode */
 static int forced_wide = -1;                /* the hardware harness's override */
 static bool wide_failed;                    /* the wide target or gfxIsWide did not come up: no retry storm */
-static int mode_wanted, mode_steady;        /* the debouncer: frames the wanted mode has held */
+static bool aa_asked;                       /* what the core asked for with rd_aa_2x */
+static int forced_aa = -1;                  /* the hardware harness's override */
+static bool aa_failed;                      /* the oversized target did not come up: no retry storm */
+static int mode_wanted, mode_steady;        /* the debouncer: frames the wanted mode and AA state have held */
+static bool mode_aa_wanted;
 
 void rd_c3d_force_wide(int on) { forced_wide = on; }
+void rd_c3d_force_aa(int on)
+{
+    if (forced_aa == on)
+        return;
+    forced_aa = on;
+    aa_failed = false;                            /* a fresh forcing may try the oversized target again */
+    mode_steady = 0;
+}
+
+/* The PICA display transfer box-downscales an oversized target to the panel: 2x1 supersampling, the
+ * framebuffer's sideways 240 axis doubled. Every 3DS model has it (plat_has_aa_2x); a target that did not
+ * fit in video memory puts it out for good, until the option is touched again. */
+static bool aa_wanted(void) { return (aa_asked || forced_aa > 0) && plat_has_aa_2x() && !aa_failed; }
 
 /* ---- life cycle ---- */
 
-/* The two eyes' 400x240 targets. Not inside a Citro3D frame. */
-static void drop_targets(void);
-static bool make_normal_targets(void)
+/* The scale bits the display transfer needs for 2x1 supersampling, or none. */
+static u32 transfer_flags(bool aa)
 {
+    return TRANSFER_FLAGS | (aa ? GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_X) : GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
+}
+
+/* The two eyes' 400x240 targets, or 480x400 each with 2x AA (the sideways 240 axis doubled).
+ * Not inside a Citro3D frame. */
+static void drop_targets(void);
+static bool make_normal_targets(bool aa)
+{
+    const u32 flags = transfer_flags(aa);
     for (int eye = 0; eye < 2; eye++) {
-        rd.target[eye] = C3D_RenderTargetCreate(SCREEN_H, SCREEN_W, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+        rd.target[eye] = C3D_RenderTargetCreate(aa ? SCREEN_H * 2 : SCREEN_H, SCREEN_W, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
         if (!rd.target[eye]) {
             drop_targets();                       /* transactional: nothing half-made is left behind */
             return false;
         }
-        C3D_RenderTargetSetOutput(rd.target[eye], GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, TRANSFER_FLAGS);
+        C3D_RenderTargetSetOutput(rd.target[eye], GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, flags);
     }
+    return true;
+}
+
+/* The one 800x240 target of wide mode, or 480x800 with 2x AA. */
+static bool make_wide_target(bool aa)
+{
+    rd.target[0] = C3D_RenderTargetCreate(aa ? SCREEN_H * 2 : SCREEN_H, SCREEN_W * 2, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    if (!rd.target[0])
+        return false;
+    C3D_RenderTargetSetOutput(rd.target[0], GFX_TOP, GFX_LEFT, transfer_flags(aa));
     return true;
 }
 
@@ -149,13 +186,16 @@ bool rd_init(void)
     }
     rd.ready = true;
     rd.out_w = SCREEN_W;
+    rd.aa = false;
     rd.mode = -1;                                 /* unknown: the first frame sets and confirms its mode at once */
     rd.mode_known = false;
     wide_asked = wide_failed = false;
+    aa_asked = aa_failed = false;
     mode_wanted = mode_steady = 0;
-    forced_stereo = forced_wide = -1;
+    mode_aa_wanted = false;
+    forced_stereo = forced_wide = forced_aa = -1;
     depth_factor = 1.0f;
-    if (!make_normal_targets())
+    if (!make_normal_targets(false))
         return false;
     rd.dvlb = DVLB_ParseFile((u32*)(uintptr_t)n2o_shbin, n2o_shbin_size);
     if (!rd.dvlb || R_FAILED(shaderProgramInit(&rd.program)) ||
@@ -260,56 +300,105 @@ void rd_wide_mode(bool enable)
     mode_steady = 0;
 }
 
+void rd_aa_2x(bool enable)
+{
+    if (aa_asked == enable)
+        return;
+    aa_asked = enable;
+    aa_failed = false;                      /* a fresh asking may try the oversized target again */
+    mode_steady = 0;
+}
+
 /* The top screen's mode: one 800x240 target when wide, the two eyes' 400x240 otherwise. gfxSetWide and gfxSet3D
  * write the same libctru mode, and libctru presents asynchronously: the mode is read when the next picture is
  * swapped in, so every change — the mode byte alone as much as a target rebuild — waits for the GPU queue to be
- * empty and runs outside a Citro3D frame. Only the wide boundary rebuilds targets — and a change that finds
- * targets missing, as a failed one may leave them —; mono and stereo share the 400x240 pair and just move the mode. Leaving wide with gfxSetWide(false) already lands in plain 2D, so mono
- * needs no gfxSet3D(false) after it. gfxIsWide confirms libctru's mode, not what a panel can do: a console has
- * not judged the wide picture yet. The mode is committed even when its targets failed — a black frame that says
- * so once, not a retry every frame; the next confirmed change makes targets again. */
+ * empty and runs outside a Citro3D frame. Only a change of the look or of the AA state rebuilds targets — and a
+ * change that finds targets missing, as a failed one may leave them —; mono and stereo share their pair and just
+ * move the mode. The gfx mode byte moves only when the look changes: entering wide calls gfxSetWide(true) once,
+ * with its target; leaving wide calls gfxSetWide(false), then gfxSet3D(true) if stereo; stereo to mono, and the
+ * first mono, call gfxSet3D(false); mono to stereo, and the first stereo, gfxSet3D(true). An AA-only rebuild —
+ * the look unchanged — rebuilds the targets after wait_for_gpu and touches neither gfxSetWide nor gfxSet3D.
+ * Leaving wide with gfxSetWide(false) already lands in plain 2D, so mono after wide needs no second call, and
+ * gfxSet3D(false) is never called while wide. gfxIsWide confirms libctru's mode, not what a panel can do: a
+ * console has not judged the wide picture yet. The mode is committed even when its targets failed — a black
+ * frame that says so once, not a retry every frame; the next confirmed change makes targets again.
+ *
+ * 2x AA makes the targets of the wanted look oversized (the sideways 240 axis doubled) and puts the display
+ * transfer's 2x1 box-downscale on their output. An oversized target that does not fit in video memory is
+ * dropped whole, said once, and the same look is made again without AA (aa_failed: no retry storm); wide
+ * failing even without AA still falls back to mono as before — and a fallback that changes the look moves the
+ * gfx mode byte like any other change of look. */
 static void set_display_mode(int mode)
 {
     if (aptShouldClose())
         return;                                   /* after HOME the GPU belongs to the menu: wait_for_gpu would never return */
     wait_for_gpu();                               /* before any mode change, not only before a reallocation */
-    const int old = rd.mode;
+    const int old = rd.mode;                      /* -1 before the first: that one is the initial look */
     const bool old_wide = old == DISPLAY_WIDE;
+    const bool look_wanted = mode != old;                /* the look asked for differs from the one in force */
+    bool aa = aa_wanted();
     if (mode == DISPLAY_WIDE) {
         /* The target first, the mode after it: a wide screen with no target to show is a black panel. */
         drop_targets();
-        rd.target[0] = C3D_RenderTargetCreate(SCREEN_H, SCREEN_W * 2, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-        if (rd.target[0]) {
-            C3D_RenderTargetSetOutput(rd.target[0], GFX_TOP, GFX_LEFT, TRANSFER_FLAGS);
-            gfxSetWide(true);
+        bool made = make_wide_target(aa);
+        if (!made && aa) {
+            plat_log("render: 800x240 with 2x AA did not come up (no video memory): making it without AA");
+            aa_failed = true;
+            aa = false;
+            made = make_wide_target(false);
         }
-        if (!rd.target[0] || !gfxIsWide()) {
+        bool wide_set = false;
+        if (made && look_wanted) {
+            gfxSetWide(true);                     /* entering wide: once, with its target */
+            wide_set = true;
+        }
+        if (!made || !gfxIsWide()) {
             plat_log("render: 800x240 did not come up (%s): staying at 400x240",
-                     rd.target[0] ? "libctru did not take the wide mode" : "no video memory");
+                     made ? "libctru did not take the wide mode" : "no video memory");
+            if (wide_set)
+                gfxSetWide(false);                /* undo what this call just set: the panel stays as it was */
             drop_targets();
             wide_failed = true;
             mode = DISPLAY_MONO;
         }
     }
     if (mode != DISPLAY_WIDE) {
-        if (old_wide || !rd.target[0] || (mode == DISPLAY_STEREO && !rd.target[1])) {
+        if (old_wide || aa != rd.aa || !rd.target[0] || (mode == DISPLAY_STEREO && !rd.target[1])) {
             drop_targets();
-            if (!make_normal_targets())
-                plat_log("render: no video memory for the 400x240 targets");
+            if (!make_normal_targets(aa)) {
+                if (!aa)
+                    plat_log("render: no video memory for the 400x240 targets");
+                else {
+                    plat_log("render: the 480x400 pair did not come up (no video memory): making the 400x240 pair");
+                    aa_failed = true;
+                    aa = false;
+                    if (!make_normal_targets(false))
+                        plat_log("render: no video memory for the 400x240 targets");
+                }
+            }
         }
-        if (old_wide)
+    }
+    /* The gfx byte moves with the look the panel ends in, counted after any fallback: a wide ask that fell
+     * back to mono moves it even when only AA was asked for. An AA-only rebuild that kept its look: no calls. */
+    if (mode != old && mode != DISPLAY_WIDE) {
+        if (old_wide) {
             gfxSetWide(false);                    /* the plain 2D mode comes back with it */
-        if (mode == DISPLAY_STEREO)
-            gfxSet3D(true);
-        else if (!old_wide)
-            gfxSet3D(false);                      /* stereo -> mono, and the first frame: never while wide */
+            if (mode == DISPLAY_STEREO)
+                gfxSet3D(true);                   /* wide to stereo: the two eyes asked for again */
+        } else if (mode == DISPLAY_STEREO)
+            gfxSet3D(true);                       /* mono to stereo, and the first stereo */
+        else if (old == DISPLAY_STEREO || old < 0)
+            gfxSet3D(false);                      /* stereo to mono, and the first mono: never while wide */
     }
     rd.mode = mode;
     rd.out_w = mode == DISPLAY_WIDE ? SCREEN_W * 2 : SCREEN_W;
+    rd.aa = aa;
     rd.stereo = mode == DISPLAY_STEREO && rd.target[0] && rd.target[1];
-    plat_log("render: display mode %s%s", mode == DISPLAY_WIDE ? "800x240 (wide)"
+    plat_log("render: display mode %s%s%s, video memory %lu KB free", mode == DISPLAY_WIDE ? "800x240 (wide)"
                : mode == DISPLAY_STEREO ? "400x240 stereo" : "400x240 mono",
-             rd.target[0] ? "" : ", no targets: black until the next change");
+             rd.aa ? ", 2x AA" : "",
+             rd.target[0] ? "" : ", no targets: black until the next change",
+             (unsigned long)vramSpaceFree() / 1024u);
 }
 
 void rd_size(int* width, int* height)
@@ -521,13 +610,16 @@ static void set_viewport(const int v[4])
 {
     /* The panel is mounted sideways: framebuffer x runs up the screen, y from right to left. The viewport always
      * comes in logical 400x240 numbers; in 800px mode the framebuffer's y axis has twice the columns, so the
-     * mapping stretches along y alone. The projections keep the logical shape, so nothing is distorted: the
-     * physical pixels are simply half as wide. */
+     * mapping stretches along y alone, and with 2x AA its x axis has twice the rows, so it stretches along x
+     * by two. The projections keep the logical shape, so nothing is distorted: the physical pixels are simply
+     * half as wide, or half as tall, or both. */
+    const int aa = rd.aa ? 2 : 1;
     const int scale = rd.out_w / SCREEN_W;
     if (v[2] <= 0)
-        C3D_SetViewport(0, 0, SCREEN_H, (u32)rd.out_w);
+        C3D_SetViewport(0, 0, SCREEN_H * aa, (u32)rd.out_w);
     else
-        C3D_SetViewport((u32)(SCREEN_H - v[1] - v[3]), (u32)((SCREEN_W - v[0] - v[2]) * scale), (u32)v[3], (u32)(v[2] * scale));
+        C3D_SetViewport((u32)((SCREEN_H - v[1] - v[3]) * aa), (u32)((SCREEN_W - v[0] - v[2]) * scale),
+                        (u32)(v[3] * aa), (u32)(v[2] * scale));
 }
 
 /* Clip space for the sideways panel: clip.x = screen up, clip.y = -(screen right). Depth runs from
@@ -924,13 +1016,16 @@ void rd_frame_end(void)
      * the targets every other frame; the first mode after the start goes through at once. set_display_mode
      * commits what it achieved, so a confirmed change is never retried frame by frame. */
     const bool wide_wanted = (wide_asked || forced_wide > 0) && plat_has_wide_mode() && !wide_failed;
+    const bool aa_w = aa_wanted();
     const int wanted = wide_wanted && raw_slider == 0.0f ? DISPLAY_WIDE
                        : raw_slider > 0.0f ? DISPLAY_STEREO : DISPLAY_MONO;
-    if (wanted == rd.mode) {
+    /* The wish is the look and the AA state together: a change of either debounces and rebuilds alike. */
+    if (wanted == rd.mode && aa_w == rd.aa) {
         mode_steady = 0;
     } else {
-        mode_steady = wanted == mode_wanted ? mode_steady + 1 : 1;
+        mode_steady = wanted == mode_wanted && aa_w == mode_aa_wanted ? mode_steady + 1 : 1;
         mode_wanted = wanted;
+        mode_aa_wanted = aa_w;
         if (mode_steady >= MODE_STEADY || !rd.mode_known) {
             rd.mode_known = true;
             set_display_mode(wanted);
@@ -975,26 +1070,35 @@ void rd_c3d_stats(rd_c3d_totals* out)
 
 /* ---- tests ---- */
 
+/* The last finished frame of one eye as a PPM of the physical size — 400x240, or 800x240 in wide mode —
+ * whatever the target's own size. With 2x AA the target is 480 rows across instead of 240: the same transfer
+ * takes it whole, and each output pixel is the average of the two it stands for, the box the display
+ * transfer would have taken. Geometry and size stay the ones a non-AA capture has, so the two compare. */
 static bool capture_eye(int eye, const char* path)
 {
     if (!rd.target[eye])                          /* wide mode has no right eye; a failed mode change has none at all */
         return false;
-    const u32 out_w = (u32)rd.out_w;         /* 800 in wide mode: the header and every row follow the target */
-    const u32 bytes = out_w * SCREEN_H * 3;
+    const u32 aa = rd.aa ? 2u : 1u;
+    const u32 rows = SCREEN_H * aa;               /* the sideways axis the target may have doubled */
+    const u32 out_w = (u32)rd.out_w;              /* 800 in wide mode: the header and every row follow the target */
+    const u32 bytes = out_w * rows * 3;
     u8* raw = linearAlloc(bytes);
     u8* row = malloc(out_w * 3);
     FILE* file = raw && row ? fopen(path, "wb") : NULL;
     bool ok = file != NULL;
     if (ok) {
-        const u32 dim = GX_BUFFER_DIM(SCREEN_H, out_w);
+        const u32 dim = GX_BUFFER_DIM(rows, out_w);
         GSPGPU_FlushDataCache(raw, bytes);
         C3D_SyncDisplayTransfer(rd.target[eye]->frameBuf.colorBuf, dim, (u32*)(void*)raw, dim, TRANSFER_FLAGS);
         GSPGPU_InvalidateDataCache(raw, bytes);
         ok = fprintf(file, "P6\n%d %d\n255\n", (int)out_w, SCREEN_H) > 0;
         for (int y = 0; ok && y < SCREEN_H; y++) {
             for (u32 x = 0; x < out_w; x++) {          /* columns, bottom pixel first, stored B G R */
-                const u8* p = raw + 3 * (x * SCREEN_H + (SCREEN_H - 1 - y));
-                row[3 * x] = p[2]; row[3 * x + 1] = p[1]; row[3 * x + 2] = p[0];
+                const u8* p = raw + 3 * (x * rows + (rows - 1 - (u32)y * aa));
+                const u8* q = rd.aa ? p - 3 : p;       /* the second of the pair, or the pixel itself without AA */
+                row[3 * x] = (u8)((p[2] + q[2] + 1) / 2);
+                row[3 * x + 1] = (u8)((p[1] + q[1] + 1) / 2);
+                row[3 * x + 2] = (u8)((p[0] + q[0] + 1) / 2);
             }
             ok = fwrite(row, 3, out_w, file) == out_w;
         }

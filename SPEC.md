@@ -565,6 +565,77 @@ work there, while the New 2DS XL takes it; a configuration service that does not
   5:3 and colour on the real panel, physical slider movement and runtime transitions, the fallback paths, Old 2DS
   hiding and New 3DS/New 2DS XL behaviour remain for a person to check.
 
+### 5.12 2x AA: sideways supersampling through the display transfer (2026-12-28)
+
+The PICA's display transfer can halve one axis of a framebuffer on the way to the panel, and the port uses it as free
+2x supersampling along the top screen's sideways axis: the eye target is made 480 rows tall instead of 240 (480x800 in
+800px mode), the viewport doubles along that axis, the projections and the 2D screen stay in logical 400x240 numbers,
+and the transfer halves the picture back with `GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_X)`. A Port options row, off at
+first, saved as `display.aa_2x`; `plat_has_aa_2x()` hides it where there is nothing to gain — Linux. Every
+3DS-family model, the Old 2DS included, has the transfer: unlike the 800px mode it needs no particular panel, only
+video memory for the oversized target. The technique is the banked pattern
+`vault:30-architecture/patterns/3ds-hardware-aa-via-display-transfer-downscale.md`.
+
+- The core's seam is `rd_aa_2x(bool)` (`render.h`), like `rd_wide_mode`: a no-op on Linux. The display wish carries
+  the AA state with the mode, so it changes only after the wish has held three frames, as the mode does. The gfx
+  mode byte moves only with a change of the look the panel ends in, counted after any fallback: entering wide calls `gfxSetWide(true)` once with its target, leaving
+  wide calls `gfxSetWide(false)` and then `gfxSet3D(true)` for stereo, stereo to mono and the first mono call
+  `gfxSet3D(false)`, mono to stereo and the first stereo `gfxSet3D(true)`, and a fallback that changes the look
+  (wide failing to mono) moves it like any other change. An AA-only rebuild — the look unchanged — rebuilds the
+  targets after the GPU queue empties and touches neither `gfxSetWide` nor `gfxSet3D`.
+- The oversized target may not fit — video memory is small and shared. 2x AA doubles the target memory in every
+  mode: the two-target pair — mono and stereo both allocate it — goes from 1.5 MB to 3 MB, and the wide target
+  from 1.5 MB to 3 MB, so AA always costs 1.5 MB more; wide with AA draws four times the mono's pixels. When an allocation fails the port drops the partial targets, logs it, and makes the same picture
+  again without AA (`aa_failed`: no retry storm); a fresh ask may try again. Wide with AA that cannot be had falls
+  back to wide, then to mono, as before.
+- The frame log carries it: `render: display mode 400x240 mono, 2x AA, video memory N KB free`. The ready line logs
+  the free linear heap and video memory when the targets came up; the least free of both is sampled once a second
+  with the stat line, from the same reads it prints — a free-list walk every frame would skew the timings a
+  profile measures — so a sub-second dip between stat lines can be missed; after a run that started, once the
+  shutdown has freed the targets, `memory: linear min N KB, final N KB; VRAM min N KB, final N KB` is logged
+  after the `exit:` line and before `RESULT` where a hardware run prints one — in every build, not only a
+  profile one, and never per frame. The stat line carries the current
+  free video memory with the rest. `make HW=1 HW_AA=1` forces it for a console run, which can carry no settings
+  file.
+- The harness capture reads the raw oversized target and box-averages the pairs itself, so a captured frame is still
+  400x240 (800x240 wide) and comparable with a non-AA frame pixel for pixel.
+- **Checked in the emulator and on the Old 3DS appliance.** Mandarine presents the scaled transfer correctly: its window
+  shows the same 400x240 picture as non-AA, and the captured frames match the non-AA control's geometry (mean difference
+  under 1%) with hard edges measurably softer — the mean gradient at the control's hard edges falls from 87 to 71. Mono,
+  stereo, wide, and wide with the slider up all logged their modes (`400x240 mono, 2x AA`, `400x240 stereo, 2x AA`,
+  `800x240 (wide), 2x AA`) and exited clean; free video memory fell from 4644 KB to 3144 KB.
+
+- **Measured on the Old 3DS appliance (2026-12-29).** Old 3DS at 268 MHz, 256 texture tier, 256-only romfs and no music,
+  a clean hardware build (`HW=1`, `-O2 -ffp-contract=off -Werror`), all 30 stages (`HW_LEVEL=0 HW_TOUR=120`), one run per
+  setting, the slider forced with `HW_STEREO=1` (up, stereo) or `HW_STEREO=2` (down, mono and wide). Every arm ended
+  `RESULT COMPLETE` with a clean exit, 30 of 30 stages, no dropped draws, `sd: 0 writes while playing`, no target fallback
+  and no out-of-video-memory error. Frame times are 1-second stat-window means; the 400 to 900 ms hitches are level-load
+  hitches at each stage transition (29 to 30 a run, plus stage 1's start), identical in every arm and not AA-related, so
+  the load seconds are left out of the 60 fps read; the hitch log prints at most 50 lines, so slip counts marked "+" are
+  lower bounds.
+
+  | arm | display | frame mean/min/max ms | worst ms | CPU mean | GPU mean/max ms | linear min/final KB | VRAM min/final KB |
+  |---|---|---|---|---|---|---|---|
+  | mono, no AA | 400x240 mono | 22.44 / 16.71 / 52.78 | 885.83 | 11.47 | 3.08 / 4.71 | 28061 / 29120 | 4644 / 6144 |
+  | mono, 2x AA | 400x240 mono, 2x AA | 22.37 / 16.71 / 45.58 | 885.82 | 11.52 | 4.53 / 6.54 | 28061 / 29120 | 3144 / 6144 |
+  | stereo, no AA | 400x240 stereo | 22.96 / 16.71 / 45.58 | 902.52 | 12.04 | 6.24 / 8.70 | 28061 / 29120 | 4644 / 6144 |
+  | stereo, 2x AA | 400x240 stereo, 2x AA | 24.08 / 16.71 / 125.35 | 902.54 | 12.18 | 9.05 / 13.69 | 28061 / 29120 | 3144 / 6144 |
+  | wide 800px, no AA | 800x240 wide | 25.52 / 16.71 / 143.25 | 902.56 | 11.68 | 4.99 / 7.10 | 28061 / 29120 | 4644 / 6144 |
+  | wide 800px, 2x AA | 800x240 wide, 2x AA | 25.85 / 16.71 / 143.26 | 902.54 | 11.95 | 8.03 / 13.30 | 28061 / 29120 | 3144 / 6144 |
+  | stereo, 2x AA, 800px option on (wide inactive, slider up) | 400x240 stereo, 2x AA | 24.20 / 16.71 / 125.35 | 902.55 | 12.18 | 9.05 / 13.52 | 28061 / 29120 | 3144 / 6144 |
+
+  Steady frames run at 16.71 ms in every arm. Clean 16.71 ms stat seconds and single-vblank (33 ms) gameplay slips, with
+  the level-load hitches counted apart: mono no AA 33 clean seconds and 0 slips; mono 2x AA 34 clean and 0 slips, so mono
+  holds 60 fps with AA; stereo no AA 37 clean and 4 slips; stereo 2x AA 35 clean and 17+ slips; wide no AA 40 clean and
+  2 slips; wide 2x AA 37 clean and 13+ slips; stereo 2x AA with the 800px option on 32 clean and 15+ slips. So AA costs
+  about 1.5 to 3.0 ms of GPU a frame and 1.5 MB of video memory in every mode (4644 KB free to 3144 KB), linear memory
+  unchanged; mono with AA still holds 60 fps with no missed vblank, while stereo and wide with AA show isolated single-vblank
+  (33 ms) slips, more often than without AA and mostly in the heavy late stages, but no sustained frame drops; the renderer
+  reports zero dropped draws. The 800px option left
+  on but inactive in stereo (slider up) matches stereo AA in mode, GPU and video memory — the option does nothing until
+  the slider is down. One run per setting; the panel's own look and the fallback paths are still for a person to judge.
+  The option is kept, off by default, on every 3DS model.
+
 ## 6. Textures
 
 ### 6.1 Tiers

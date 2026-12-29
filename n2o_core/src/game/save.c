@@ -67,6 +67,7 @@ static void settings(table *t, n2o_menu *m, other *o)
     ADD_WORD(m->flat_3d, k_style, "stereo_3d.style");
     ADD_NUMBER(m->depth, 0, MENU_DEPTH_MAX, "stereo_3d.depth");
     ADD_TRUTH(m->wide_800, "display.wide_800");
+    ADD_TRUTH(m->aa_2x, "display.aa_2x");
     ADD_WORD(m->old_textures, k_look, "look.textures");
     ADD_WORD(m->old_models, k_look, "look.enemy_models");
     ADD_WORD(m->old_walls, k_look, "look.tunnel_walls");
@@ -223,6 +224,7 @@ static void tidy(n2o_menu *m)
     m->mono = m->mono != 0;
     m->rumble = m->rumble != 0;
     m->wide_800 = m->wide_800 != 0;
+    m->aa_2x = m->aa_2x != 0;
     m->help = m->help != 0;
     m->old_textures = m->old_textures != 0;
     m->old_models = m->old_models != 0;
