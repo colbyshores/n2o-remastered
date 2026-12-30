@@ -126,6 +126,9 @@ host has this menu.
 
 **The bottom screen is dark.** Nothing is drawn there, so the 3DS turns its light off while the game is in front,
 to save battery. HOME, sleep and quitting turn it on again, and it goes dark again when you come back to the game.
+The Old 2DS is the exception: its top and bottom share one LCD panel, so powering the bottom off would blank the whole
+display (issue #3, a black screen with sound); there the single backlight stays lit while playing, and the battery
+saving is not available. The New 2DS XL and the 3DS clamshells keep the bottom light off as before.
 
 **3D on the 3DS.** Port options has the style and the depth, which starts at its most. *Deep*, the default, puts your ship and the walls
 beside it in front of the screen and the far end behind it; *classic* keeps nearly everything behind the glass.

@@ -215,12 +215,22 @@ bool plat_local_players(void) { return false; }   /* one set of buttons: two pla
 static bool s_wide_screen;
 bool plat_has_wide_mode(void) { return s_wide_screen; }
 
+/* The Old 2DS (CFG_MODEL_2DS) is one rigid wedge: its top and bottom sections share a single LCD panel and one
+ * backlight, so powering the bottom section off blanks the whole display while the game and its sound keep running
+ * (issue #3, "Black screen although still having sound"). The clamshells - Old 3DS, New 3DS, New 2DS XL - have
+ * separate panels, so their bottom backlight can go dark for battery. Asked once at boot with the model; a console
+ * whose configuration service does not answer is treated as single-panel too, so an unknown model keeps its display
+ * lit rather than risking a black screen. s_old_2ds tells a known Old 2DS from an unknown model (both keep the panel
+ * lit, but the log says which), so the boot line can name the Old 2DS only when it really is one. */
+static bool s_single_panel;
+static bool s_old_2ds;
+
 /* 2x AA: the display transfer's 2x1 box-downscale, which every 3DS model has — Old, New, and both 2DSes:
  * unlike the 800px mode it needs no particular panel, only video memory for the oversized target, and the
  * renderer falls back to the plain size when that does not fit. */
 bool plat_has_aa_2x(void) { return true; }
 
-static void ask_wide_screen(void)
+static void ask_model(void)
 {
     u8 model = 0xFF;
     Result r = cfguInit();
@@ -228,9 +238,13 @@ static void ask_wide_screen(void)
         r = CFGU_GetSystemModel(&model);
         cfguExit();
     }
-    s_wide_screen = R_SUCCEEDED(r) && model != CFG_MODEL_2DS;
-    plat_log("screen: model %u, 800px mode %s", (unsigned)model,
-             R_FAILED(r) ? "hidden (the configuration service did not answer)" : s_wide_screen ? "offered" : "hidden");
+    const bool known = R_SUCCEEDED(r);
+    s_old_2ds = known && model == CFG_MODEL_2DS;
+    s_wide_screen = known && model != CFG_MODEL_2DS;
+    s_single_panel = !known || model == CFG_MODEL_2DS;
+    plat_log("screen: model %u, 800px mode %s, bottom light %s", (unsigned)model,
+             known ? (s_wide_screen ? "offered" : "hidden") : "hidden (the configuration service did not answer)",
+             s_old_2ds ? "stays on (one LCD panel)" : s_single_panel ? "stays on (model unknown)" : "can go dark");
 }
 
 n2o_signs plat_signs(void) { return N2O_SIGNS_3DS; }
@@ -575,12 +589,28 @@ static void count_frame(frame_stats* s, uint64_t start, uint64_t end, rd_c3d_tot
  * As in ../mdk-sdl (and Turok and Perfect Dark before it, on consoles): gsp::Lcd is opened for one command and closed,
  * never held, above all not across HOME or sleep, where a held session deadlocks the change of applet. The HOME Menu
  * needs the screen and the launcher does not light it again, so suspend, sleep and exit light it; coming back only
- * sets a flag, and the frame loop takes it dark again. Emulators do not answer: the screen stays lit, nothing worse. */
+ * sets a flag, and the frame loop takes it dark again. Emulators do not answer: the screen stays lit, nothing worse.
+ * The Old 2DS is the exception (issue #3): its top and bottom share one LCD panel and one backlight, so powering the
+ * bottom section off blanks the whole display while the game and sound keep running - a black screen with audio. On
+ * that model the bottom light is never powered off, and lighting it lights both sections; the battery saving is simply
+ * not available there. s_single_panel (set by ask_model, which runs before the first bottom_light call) decides. */
 static aptHookCookie s_screen_hook;
 static volatile bool s_dark_again;
 
 static bool bottom_light(bool lit)
 {
+    /* The Old 2DS shares one panel: never power the bottom section off, or the whole display goes dark (issue #3).
+     * Lighting it powers the bottom section on, whose bit drives the shared panel - the same call that worked in
+     * v1.04 - so a suspend, sleep, failure screen or exit leaves the display lit. */
+    if (s_single_panel) {
+        if (!lit)
+            return true;                       /* stays lit on purpose: one shared backlight, not a gsp::Lcd failure */
+        if (R_FAILED(gspLcdInit()))
+            return false;
+        const Result result = GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM);
+        gspLcdExit();
+        return R_SUCCEEDED(result);
+    }
     if (R_FAILED(gspLcdInit()))
         return false;
     const Result result = lit ? GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM) : GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM);
@@ -688,10 +718,13 @@ int main(void)
         gfxScreenSwapBuffers(GFX_BOTTOM, false);
         gspWaitForVBlank();
     }
+    ask_model();                                /* sets s_single_panel before the hook or the first bottom_light call */
     aptHook(&s_screen_hook, on_screen_apt, NULL);
-    plat_log("screen: the bottom screen's backlight %s", bottom_light(false) ? "is off" : "stays on (gsp::Lcd did not answer)");
+    plat_log("screen: the bottom screen's backlight %s",
+             s_old_2ds ? "stays on (the Old 2DS shares one LCD panel)"
+             : s_single_panel ? "stays on (model unknown; keeping the panel lit)"
+             : bottom_light(false) ? "is off" : "stays on (gsp::Lcd did not answer)");
     APT_CheckNew3DS(&new_model);
-    ask_wide_screen();
     osSetSpeedupEnable(new_model);              /* 804 MHz and the L2 cache are off until asked for */
     const bool extra_buttons = new_model && R_SUCCEEDED(irrstInit());
     plat_log("boot: N2O 3DS, main heap %lu KB, linear heap %lu KB, stack %lu KB", (unsigned long)__ctru_heap_size / 1024,

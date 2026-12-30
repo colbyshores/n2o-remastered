@@ -636,6 +636,25 @@ video memory for the oversized target. The technique is the banked pattern
   the slider is down. One run per setting; the panel's own look and the fallback paths are still for a person to judge.
   The option is kept, off by default, on every 3DS model.
 
+### 5.13 The Old 2DS keeps its one backlight lit (issue #3, 2026-12-30)
+
+The Old 2DS (`CFG_MODEL_2DS`) is one rigid wedge: its top and bottom sections sit on a single LCD panel with one
+backlight, not two panels like the clamshells. The bottom-backlight battery saving - power the bottom backlight off
+while the game is in front - shipped in v1.03 and was still present in v1.04; on this model it blanks the whole display
+while the game and its sound keep running: the report "Black screen although still having sound" (issue #3).
+
+- The port caches the single-panel status at boot from the same `CFGU_GetSystemModel` query the 800px mode already
+  makes (`ask_model`), before the first backlight call.
+- On the Old 2DS the bottom backlight is never powered off; lighting it uses `GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM)`,
+  whose bit drives the shared panel (the same call that worked in v1.04), so a suspend, sleep, failure screen or exit
+  leaves the display lit. The clamshells - Old 3DS, New 3DS, New 2DS XL - keep powering only the bottom section on and
+  off, exactly as before.
+- A console whose configuration service does not answer is treated as single-panel too, so an unknown model keeps its
+  display lit rather than risking a black screen; the 800px row stays hidden there, as before. The log tells a known
+  Old 2DS ("one LCD panel") from an unknown model ("model unknown").
+- Not yet run on a physical Old 2DS (none available; the shared appliance is an Old 3DS). The clamshell path is
+  unchanged and the emulator keeps the screen lit as it always did.
+
 ## 6. Textures
 
 ### 6.1 Tiers

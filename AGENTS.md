@@ -462,7 +462,9 @@ clock, stereo setting and scene with every number.
   SD write in 150 s of play (the program wraps the card's write function) and fails on one; `cia` runs it, and
   `sdcheck bait` proves it still catches that bug. A CIA for a person is built with `cia`, never `make cia` alone.
 - The bottom backlight is off while the game is in front. Open `gsp::Lcd` for one command and close it; a session
-  held across HOME or sleep deadlocks the console (`../mdk-sdl`). Light it on suspend, sleep and every exit.
+  held across HOME or sleep deadlocks the console (`../mdk-sdl`). Light it on suspend, sleep and every exit. The Old 2DS
+  shares one LCD panel, so powering the bottom off blanks the whole display (issue #3): there the backlight stays lit
+  while playing and lighting the bottom section lights the whole panel.
 
 **Anything that changes the art gets an option** to go back to the original look
 (`SPEC.md` §5.8), saved, working in any mix with the others. New is the default.
