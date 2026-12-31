@@ -2,7 +2,7 @@
  * n2o/platform.h. The library speaks its own language, so this one file does too.
  *
  * Only the installed title has it: a .3dsx cannot replace itself. One check a start, on the library's thread. While it is up it
- * holds 4.1 MB of the main heap and the socket service, which a network game needs as well, so it goes as soon as there is
+ * holds 1.1 MB of the main heap (up to 1.5 MB more in a download) and the socket service, which a network game needs as well, so it goes as soon as there is
  * nothing to offer, and before a level is loaded for play or a network game begins. */
 #include "3ds_updater/updater.h"
 

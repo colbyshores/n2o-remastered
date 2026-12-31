@@ -99,6 +99,8 @@ PORT_SRC += $(HERE)/src/net_3ds.c
 # Updates (src/update_3ds.cpp). The library is not ours and keeps its own warnings to itself.
 LIBS     := -L$(PORTLIBS)/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto $(LIBS) -lz
 LINK     := arm-none-eabi-g++
+# The library's own poll() for curl: without the wrap curl waits inside the socket service and a download crawls.
+LDFLAGS  += -Wl,--wrap=poll
 UPD_OBJ  := $(OUT)/update/update_3ds.o $(OUT)/update/updater_3ds.o
 CXXFLAGS := $(ARCH) -O2 -g -ffunction-sections -fdata-sections -mword-relocations -D__3DS__ -DTHREEDS_UPDATER -std=gnu++17 -fno-exceptions -fno-rtti \
             -fno-math-errno -ffp-contract=off -I$(CORE_DIR)include -I$(HERE)/src -I$(OUT)/update -isystem $(UPDATER)/include \

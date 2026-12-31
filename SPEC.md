@@ -512,8 +512,8 @@ its top lists what a banner may be; the sibling ports found that out on consoles
 
 As in the sibling ports, with their library: one check a start, archive.org first (`n2o-3ds`), then GitHub
 (`colbyshores/n2o-remastered`). The title shows a running line only when there is something newer; Y takes it. The core
-knows only `plat_update` and `plat_update_do` (`platform.h`), and never waits for the network. The updater holds 4.1 MB of
-the 12 MB main heap and the socket service, so it ends as soon as there is nothing to offer, before a level is loaded for
+knows only `plat_update` and `plat_update_do` (`platform.h`), and never waits for the network. The updater holds 1.1 MB of
+the 12 MB main heap (a 1 MB socket arena and a 128 KB stack; a download up to 1.5 MB more) and the socket service, so it ends as soon as there is nothing to offer, before a level is loaded for
 play and before a network game. Releasing: `docs/port/RELEASE.md`.
 
 ---
