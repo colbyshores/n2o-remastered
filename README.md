@@ -17,7 +17,7 @@ with the original look one switch away.
 - **Built from one script.** `tools/build_port.sh` turns your disc into a CIA for the 3DS or a Linux program, and checks
   that a 3DS build never writes to the SD card while you play.
 
-**Where it stands:** version 1.04. The whole game is there: menus, all 30 tunnels, bonus stages, enemies, scoring, sound,
+**Where it stands:** version 1.07. The whole game is there: menus, all 30 tunnels, bonus stages, enemies, scoring, sound,
 saves, cheats and netplay. The owner plays it on a New 3DS, installed as a CIA; on an Old 3DS it has flown every stage by
 itself at close to 60 frames a second in stereo, but nobody has played it there. The original's movies are left out.
 [SPEC.md](SPEC.md) describes the port in full.
@@ -102,7 +102,7 @@ the other set is shown.
 **Updates.** The installed 3DS version looks for a newer one at each start. If there is one, a line runs along the bottom of
 the title: Y installs it, B breaks the download off, and the game then restarts into it. Without a network, or without
 news, it says nothing; `checked=0` in `sdmc:/3ds/n2o/updater.cfg` switches it off. The `.3dsx` and the Linux version do not
-update themselves. No release is public yet ([docs/port/RELEASE.md](docs/port/RELEASE.md)).
+update themselves. They come from the archive.org item [`n2o-3ds`](https://archive.org/details/n2o-3ds) ([docs/port/RELEASE.md](docs/port/RELEASE.md)).
 
 **Logo, icon and banner.** The title's logo and the icon come from [art/](art/README.md). The banner that the 3DS shows in
 its HOME Menu has the logo and the red beetle, whose legs move as in the game, and says "I want you to trip like I do",
